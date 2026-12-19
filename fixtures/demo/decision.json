@@ -1,0 +1,10 @@
+{
+  "v": 1,
+  "grantId": "demo-grant",
+  "milestoneId": "m1",
+  "rulesHash": "a3c41a6747a21e1995f406c7d015df1bd5f3ce7efd7cbfecd7c10507e3de1ff4",
+  "network": "test",
+  "recipient": "utest1pmslle44wr0egglc2ec6dxglu6k3qmca2xkrmpcfr8hl5kqpkt9mwxy5lu00qut7xke3sudxtckm5l0x7f2yk3403peep4hppykhh5jn",
+  "amountZat": "1000000",
+  "memo": "Milestone 1 payout (DEMO)"
+}

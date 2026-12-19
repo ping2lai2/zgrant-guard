@@ -1,0 +1,9 @@
+{
+  "name": "@zgg/zip321",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Strict ZIP-321 parser, validator and builder (copied from Zcash Checkout Inspector @ cb16f34b)",
+  "license": "MIT",
+  "type": "module",
+  "exports": "./src/index.ts"
+}

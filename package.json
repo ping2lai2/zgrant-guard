@@ -1,0 +1,33 @@
+{
+  "name": "zgrant-guard",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "packageManager": "pnpm@12.30.1",
+  "scripts": {
+    "test": "corepack pnpm run test:zip321 && corepack pnpm run test:unit",
+    "test:zip321": "node --test \"packages/zip321/test/**/*.test.ts\"",
+    "test:unit": "vitest run",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "zgg": "node cli/zgg.ts",
+    "dev": "corepack pnpm --filter @zgg/web dev",
+    "build:web": "corepack pnpm --filter @zgg/web build",
+    "gen:vendor": "node scripts/gen-vendor-esm.mjs",
+    "check:web": "corepack pnpm build:web && node scripts/check-web-bundle.mjs",
+    "gen:fixtures": "node scripts/gen-demo-fixtures.ts"
+  },
+  "devDependencies": {
+    "@types/node": "22.15.3",
+    "typescript": "5.8.3",
+    "vitest": "5.1.2"
+  },
+  "dependencies": {
+    "@noble/curves": "2.5.1",
+    "@noble/hashes": "2.5.1",
+    "@zgg/core": "workspace:*"
+  }
+}

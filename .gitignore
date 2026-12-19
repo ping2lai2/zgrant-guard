@@ -1,0 +1,24 @@
+# Dependencies
+node_modules/
+
+# Cached third-party stand assets (never commit unlicensed vendor code)
+.cache/
+
+# Playwright outputs and traces (never commit)
+test-results/
+playwright-report/
+blob-report/
+playwright/.cache/
+*.har
+*.trace.zip
+
+# Build / test artifacts
+dist/
+coverage/
+tmp/
+
+# OS / editor / logs
+.DS_Store
+*.log
+.env
+.env.*

@@ -1,0 +1,8 @@
+Vendored third-party code — Mgarpy/shielded-zec-checkout
+Source: https://github.com/Mgarpy/shielded-zec-checkout/tree/887c6fb2441801351d3709fdcc6206e2fac9a06d
+Files: zip321.js (upstream src/zip321.js), zip321-vectors.json (upstream vectors/zip321-vectors.json)
+License: MIT (Copyright (c) 2026 Mgarpy), full text in ./LICENSE
+Unmodified upstream files are byte-identical to the commit above; package.json only marks this directory as CommonJS so it can be loaded with createRequire from the ESM package.
+Used only for Sapling/Unified address checksum and receiver decoding; all calls are wrapped in try/catch and upstream error text is never surfaced.
+
+zip321.esm.mjs is generated from the unmodified zip321.js by scripts/gen-vendor-esm.mjs (CommonJS -> ESM wrapper) so the package loads in browsers without createRequire. Added for ZGrant Guard.

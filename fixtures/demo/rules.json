@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "grantId": "demo-grant",
+  "members": [
+    {
+      "id": "aliya",
+      "name": "Aliya (DEMO)",
+      "pubkey": "3d4f143135979955c9f11ee875e7afec40de2b7e78e3a4dc886493b586a27f88"
+    },
+    {
+      "id": "boris",
+      "name": "Boris (DEMO)",
+      "pubkey": "4143d07b2e9597e269b394df84c9360f86345374fa2fbb174fb812e87ea51208"
+    },
+    {
+      "id": "dana",
+      "name": "Dana (DEMO)",
+      "pubkey": "020b9339100f04d5415509753d1ae1305b0a38ce57993bbbecff34bee0df4a3f"
+    }
+  ],
+  "threshold": 2,
+  "recusals": [
+    {
+      "milestoneId": "m1",
+      "memberId": "aliya"
+    }
+  ]
+}

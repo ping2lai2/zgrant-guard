@@ -1,0 +1,65 @@
+{
+  "spec": "ZIP-321",
+  "vectors": [
+    {
+      "name": "spec example 1: shielded payment with memo + message",
+      "uri": "zcash:ztestsapling10yy2ex5dcqkclhc7z7yrnjq2z6feyjad56ptwlfgmy77dmaqqrl9gyhprdx59qgmsnyfska2kez?amount=1&memo=VGhpcyBpcyBhIHNpbXBsZSBtZW1vLg&message=Thank%20you%20for%20your%20purchase",
+      "valid": true,
+      "totalZatoshi": "100000000"
+    },
+    {
+      "name": "spec example 2: transparent + shielded multi-payment",
+      "uri": "zcash:?address=tmEZhbWHTpdKMw5it8YDspUXSMGQyFwovpU&amount=123.456&address.1=ztestsapling10yy2ex5dcqkclhc7z7yrnjq2z6feyjad56ptwlfgmy77dmaqqrl9gyhprdx59qgmsnyfska2kez&amount.1=0.789&memo.1=VGhpcyBpcyBhIHVuaWNvZGUgbWVtbyDinKjwn6aE8J-PhvCfjok",
+      "valid": true,
+      "totalZatoshi": "12424500000"
+    },
+    {
+      "name": "memo on transparent address",
+      "uri": "zcash:tmEZhbWHTpdKMw5it8YDspUXSMGQyFwovpU?amount=1&memo=VGhpcyBpcyBhIHNpbXBsZSBtZW1vLg",
+      "valid": false,
+      "errorCode": "MEMO_NOT_SUPPORTED"
+    },
+    {
+      "name": "unknown req- parameter",
+      "uri": "zcash:ztestsapling10yy2ex5dcqkclhc7z7yrnjq2z6feyjad56ptwlfgmy77dmaqqrl9gyhprdx59qgmsnyfska2kez?amount=1&req-foo=bar",
+      "valid": false,
+      "errorCode": "REQ_PARAM_UNKNOWN"
+    },
+    {
+      "name": "duplicate parameter",
+      "uri": "zcash:ztestsapling10yy2ex5dcqkclhc7z7yrnjq2z6feyjad56ptwlfgmy77dmaqqrl9gyhprdx59qgmsnyfska2kez?amount=1&amount=2",
+      "valid": false,
+      "errorCode": "PARAM_DUPLICATE"
+    },
+    {
+      "name": "amount with 9 decimal places",
+      "uri": "zcash:ztestsapling10yy2ex5dcqkclhc7z7yrnjq2z6feyjad56ptwlfgmy77dmaqqrl9gyhprdx59qgmsnyfska2kez?amount=0.123456789",
+      "valid": false,
+      "errorCode": "AMOUNT_INVALID"
+    },
+    {
+      "name": "amount above 21M ZEC",
+      "uri": "zcash:ztestsapling10yy2ex5dcqkclhc7z7yrnjq2z6feyjad56ptwlfgmy77dmaqqrl9gyhprdx59qgmsnyfska2kez?amount=21000000.00000001",
+      "valid": false,
+      "errorCode": "AMOUNT_TOO_LARGE"
+    },
+    {
+      "name": "memo with standard base64 padding",
+      "uri": "zcash:ztestsapling10yy2ex5dcqkclhc7z7yrnjq2z6feyjad56ptwlfgmy77dmaqqrl9gyhprdx59qgmsnyfska2kez?memo=VGhpcyBpcyBhIHNpbXBsZSBtZW1vLg==",
+      "valid": false,
+      "errorCode": "MEMO_INVALID_BASE64URL"
+    },
+    {
+      "name": "parameters without address",
+      "uri": "zcash:?amount.1=1&address=ztestsapling10yy2ex5dcqkclhc7z7yrnjq2z6feyjad56ptwlfgmy77dmaqqrl9gyhprdx59qgmsnyfska2kez",
+      "valid": false,
+      "errorCode": "ADDRESS_MISSING"
+    },
+    {
+      "name": "paramindex with leading zero",
+      "uri": "zcash:?address=ztestsapling10yy2ex5dcqkclhc7z7yrnjq2z6feyjad56ptwlfgmy77dmaqqrl9gyhprdx59qgmsnyfska2kez&amount.01=1",
+      "valid": false,
+      "errorCode": "URI_INVALID"
+    }
+  ]
+}
