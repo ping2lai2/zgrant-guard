@@ -163,7 +163,11 @@ export interface PayoutState {
 }
 
 export interface JournalVerifyResult {
-  ok: boolean; // false => corrupt (code 2)
+  // ok=false only for STRUCTURAL corruption (bundle code 2): bad schema, seq gap, broken prevHash
+  // chain, first entry not rules-fixed, illegal transition order.
+  // SEMANTIC failures (request-opened without quorum for its decisionHash, uri !== buildRequest(decision),
+  // conflict/unreachable) keep ok=true, set state.status='blocked' and are listed in errors (code 1).
+  ok: boolean;
   errors: string[]; // human-readable, no secrets
   head?: { seq: number; hash: Hex };
   state?: PayoutState; // present iff ok
@@ -222,7 +226,9 @@ export interface CoreApi {
     type: K,
     payload: JournalPayloads[K],
     at: string
-  ): JournalEntry[]; // returns a new array; throws if the transition is illegal
+  ): JournalEntry[]; // returns a new array; throws on STRUCTURAL illegality only (order/shape).
+  // Callers (web) must run verifyJournal(newJournal, decisions) and refuse to persist/show a request
+  // unless ok && state.status === 'request-open' with no errors.
   entryHash(entry: JournalEntry): Hex;
   verifyJournal(journal: JournalEntry[], decisions: Decision[]): JournalVerifyResult;
   // bundle.ts (T3)
