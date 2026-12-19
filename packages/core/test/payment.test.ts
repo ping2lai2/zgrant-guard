@@ -39,7 +39,12 @@ describe('paymentMemo and buildRequest', () => {
     expect(uri).toContain('amount=0.01');
 
     const query = uri.slice(uri.indexOf('?') + 1);
-    const params = new Map(query.split('&').map((seg) => seg.split('=') as [string, string]));
+    const params = new Map(
+      query.split('&').map((seg) => {
+        const eq = seg.indexOf('=');
+        return [seg.slice(0, eq), seg.slice(eq + 1)] as [string, string];
+      })
+    );
     expect([...params.keys()]).toEqual(['amount', 'memo']);
 
     const memoParam = params.get('memo') ?? '';
@@ -136,10 +141,22 @@ describe('reconcile', () => {
     expect(dupAmount).toEqual({ ok: false, problems: ['uri-invalid'] });
 
     const dupCaseAmount = reconcile(`${base}&AMOUNT=0.01`, decision);
-    expect(dupCaseAmount).toEqual({ ok: false, problems: ['uri-invalid'] });
+    expect(dupCaseAmount.ok).toBe(false);
+    expect(dupCaseAmount.problems).toContain('uri-invalid');
+    expect(dupCaseAmount.problems).toContain('extra-param');
 
     const upperScheme = reconcile(`ZCASH:${base.slice(6)}`, decision);
     expect(upperScheme).toEqual({ ok: false, problems: ['uri-invalid'] });
+  });
+
+  it('rejects non-lowercase amount/memo key case variants with extra-param', () => {
+    const base = buildRequest(decision);
+
+    const upperAmount = reconcile(base.replace('?amount=', '?Amount='), decision);
+    expect(upperAmount).toEqual({ ok: false, problems: ['extra-param'] });
+
+    const mixedMemo = reconcile(base.replace('&memo=', '&MeMo='), decision);
+    expect(mixedMemo).toEqual({ ok: false, problems: ['extra-param'] });
   });
 
   it('rejects label=, message=, req-*, and address= query form with extra-param', () => {
@@ -280,7 +297,7 @@ describe('checkWalletMemo', () => {
     expect('header' in randomText).toBe(false);
   });
 
-  it('handles empty memo text and mismatched grantId/milestoneId in header', () => {
+  it('handles empty memo, trailing NUL, CRLF normalization, and mismatched grantId/milestoneId in header', () => {
     const emptyDecision: Decision = { ...decision, memo: '' };
     const fp = fingerprintOf(decisionHash(emptyDecision));
     expect(checkWalletMemo(`${paymentMemo(emptyDecision)}\u0000\u0000`, emptyDecision)).toEqual({
@@ -288,11 +305,43 @@ describe('checkWalletMemo', () => {
       header: { grantId: emptyDecision.grantId, milestoneId: emptyDecision.milestoneId, fingerprint: fp },
     });
 
-    const wrongMilestone = checkWalletMemo(
-      `ZGG1;g=${decision.grantId};m=m2;d=${fingerprintOf(decisionHash(decision))}\n${decision.memo}`,
+    // Both sides strip trailing NUL/whitespace identically, so a decision memo ending in NUL matches itself.
+    const trailingNulDecision: Decision = { ...decision, memo: 'Milestone 1 payout\u0000' };
+    expect(checkWalletMemo(paymentMemo(trailingNulDecision), trailingNulDecision)).toEqual({
+      status: 'matches',
+      header: {
+        grantId: trailingNulDecision.grantId,
+        milestoneId: trailingNulDecision.milestoneId,
+        fingerprint: fingerprintOf(decisionHash(trailingNulDecision)),
+      },
+    });
+
+    // Both sides normalize CRLF -> LF identically: signed 'a\r\nb' matches pasted 'a\nb' by design.
+    const crlfDecision: Decision = { ...decision, memo: 'a\r\nb' };
+    const crlfFp = fingerprintOf(decisionHash(crlfDecision));
+    const pastedLf = `ZGG1;g=${crlfDecision.grantId};m=${crlfDecision.milestoneId};d=${crlfFp}\na\nb`;
+    expect(checkWalletMemo(pastedLf, crlfDecision)).toEqual({
+      status: 'matches',
+      header: { grantId: crlfDecision.grantId, milestoneId: crlfDecision.milestoneId, fingerprint: crlfFp },
+    });
+
+    const decisionFp = fingerprintOf(decisionHash(decision));
+    const wrongGrant = checkWalletMemo(
+      `ZGG1;g=other-grant;m=${decision.milestoneId};d=${decisionFp}\n${decision.memo}`,
       decision
     );
-    expect(wrongMilestone.status).toBe('fingerprint-mismatch');
-    expect(wrongMilestone.header?.milestoneId).toBe('m2');
+    expect(wrongGrant).toEqual({
+      status: 'fingerprint-mismatch',
+      header: { grantId: 'other-grant', milestoneId: decision.milestoneId, fingerprint: decisionFp },
+    });
+
+    const wrongMilestone = checkWalletMemo(
+      `ZGG1;g=${decision.grantId};m=m2;d=${decisionFp}\n${decision.memo}`,
+      decision
+    );
+    expect(wrongMilestone).toEqual({
+      status: 'fingerprint-mismatch',
+      header: { grantId: decision.grantId, milestoneId: 'm2', fingerprint: decisionFp },
+    });
   });
 });
