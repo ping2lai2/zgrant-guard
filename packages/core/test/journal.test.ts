@@ -1,0 +1,338 @@
+import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import {
+  appendEntry,
+  buildRequest,
+  decisionHash,
+  entryHash,
+  hexToBytes,
+  rulesHash,
+  signDecision,
+  verifyJournal,
+  ZERO_HASH,
+} from '../src/index.ts';
+import type { Approval, Decision, JournalEntry, JournalPayloads, JournalEntryType, Rules } from '../src/index.ts';
+
+const fx = (name: string) => JSON.parse(readFileSync(new URL(`../../../fixtures/demo/${name}`, import.meta.url), 'utf8'));
+const rules: Rules = fx('rules.json');
+const decision: Decision = fx('decision.json');
+const tampered: Decision = fx('decision.tampered.json');
+type KeyId = 'aliya' | 'boris' | 'dana';
+type KeyFile = { memberId: string; secretKey: string; pubkey: string };
+const keys: Record<KeyId, KeyFile> = {
+  aliya: fx('aliya.DEMO.key.json'),
+  boris: fx('boris.DEMO.key.json'),
+  dana: fx('dana.DEMO.key.json'),
+};
+const sk = (id: KeyId): Uint8Array => hexToBytes(keys[id].secretKey);
+const approve = (memberId: KeyId, target: Decision = decision): Approval =>
+  signDecision(decisionHash(target), memberId, sk(memberId));
+
+const AT = '2026-12-20T00:00:00Z';
+const decisionUri = (target: Decision = decision): string => buildRequest(target);
+
+function startJournal(): JournalEntry[] {
+  return appendEntry([], 'rules-fixed', { rules }, AT);
+}
+
+function approvedJournal(target: Decision = decision): JournalEntry[] {
+  let journal = startJournal();
+  journal = appendEntry(journal, 'approval', approve('boris', target), AT);
+  journal = appendEntry(journal, 'approval', approve('dana', target), AT);
+  return journal;
+}
+
+function requestedJournal(target: Decision = decision): JournalEntry[] {
+  let journal = approvedJournal(target);
+  journal = appendEntry(
+    journal,
+    'request-opened',
+    { decisionHash: decisionHash(target), uri: decisionUri(target) },
+    AT
+  );
+  return journal;
+}
+
+describe('appendEntry and entryHash — structural rules', () => {
+  it('builds a hash chain without mutating the previous array', () => {
+    const j0 = startJournal();
+    const j1 = appendEntry(j0, 'approval', approve('boris'), AT);
+    expect(j0).toHaveLength(1);
+    expect(j1).toHaveLength(2);
+    expect(j1[0]).toBe(j0[0]);
+    expect(j1[1]?.seq).toBe(1);
+    expect(j1[1]?.prevHash).toBe(entryHash(j0[0]!));
+    expect(j0[0]?.prevHash).toBe(ZERO_HASH);
+    expect(j1[1]?.prevHash).not.toBe(ZERO_HASH);
+    expect(entryHash(j1[1]!)).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it('requires rules-fixed first and validates its rules', () => {
+    expect(() => appendEntry([], 'approval', approve('boris'), AT)).toThrow();
+    expect(() => appendEntry([], 'closed', {}, AT)).toThrow();
+    expect(() =>
+      appendEntry([], 'rules-fixed', { rules: { ...rules, threshold: 9 } }, AT)
+    ).toThrow();
+    expect(() =>
+      appendEntry([], 'rules-fixed', { rules, extra: true } as unknown as JournalPayloads['rules-fixed'], AT)
+    ).toThrow();
+  });
+
+  it('validates approval payload shape', () => {
+    const j = startJournal();
+    const badPayloads: unknown[] = [
+      null,
+      {},
+      { memberId: 1, decisionHash: decisionHash(decision), sig: approve('boris').sig },
+      { memberId: 'boris', decisionHash: 'zz'.repeat(32), sig: approve('boris').sig },
+      { memberId: 'boris', decisionHash: decisionHash(decision).slice(0, 62), sig: approve('boris').sig },
+      { memberId: 'boris', decisionHash: decisionHash(decision), sig: '00'.repeat(63) },
+      { memberId: 'boris', decisionHash: decisionHash(decision), sig: approve('boris').sig, extra: 1 },
+    ];
+    for (const payload of badPayloads) {
+      expect(() => appendEntry(j, 'approval', payload as Approval, AT)).toThrow();
+    }
+  });
+
+  it('validates paid-claimed, cancelled, request-opened, closed payloads and at', () => {
+    const open = requestedJournal();
+    expect(() => appendEntry(open, 'paid-claimed', { txid: '', demo: true }, AT)).toThrow();
+    expect(() => appendEntry(open, 'paid-claimed', { txid: 'x'.repeat(129), demo: true }, AT)).toThrow();
+    expect(() => appendEntry(open, 'paid-claimed', { txid: 'tx', demo: 'yes' as unknown as boolean }, AT)).toThrow();
+    expect(() => appendEntry(open, 'paid-claimed', { txid: 'tx' } as unknown as JournalPayloads['paid-claimed'], AT)).toThrow();
+    expect(() => appendEntry(open, 'cancelled', { reason: '' }, AT)).toThrow();
+    expect(() => appendEntry(open, 'cancelled', { reason: 'r'.repeat(201) }, AT)).toThrow();
+    expect(() => appendEntry(open, 'cancelled', { reason: 'ok', extra: 1 } as unknown as JournalPayloads['cancelled'], AT)).toThrow();
+    expect(() => appendEntry(open, 'request-opened', { decisionHash: 'bad', uri: 'zcash:x' }, AT)).toThrow();
+    expect(() => appendEntry(open, 'request-opened', { decisionHash: decisionHash(decision), uri: '' }, AT)).toThrow();
+    const claimed = appendEntry(open, 'paid-claimed', { txid: 'tx-1', demo: true }, AT);
+    expect(() => appendEntry(claimed, 'closed', { extra: true } as unknown as JournalPayloads['closed'], AT)).toThrow();
+    expect(() => appendEntry(startJournal(), 'approval', approve('boris'), '')).toThrow();
+    expect(() => appendEntry(startJournal(), 'approval', approve('boris'), 123 as unknown as string)).toThrow();
+  });
+
+  it('enforces transition order and blocks bad transitions', () => {
+    expect(() => appendEntry(startJournal(), 'paid-claimed', { txid: 'tx', demo: true }, AT)).toThrow();
+    expect(() => appendEntry(startJournal(), 'cancelled', { reason: 'no request' }, AT)).toThrow();
+    expect(() => appendEntry(startJournal(), 'closed', {}, AT)).toThrow();
+    // request-opened without quorum is structurally legal and only fails semantic verification.
+    expect(() =>
+      appendEntry(
+        startJournal(),
+        'request-opened',
+        { decisionHash: decisionHash(decision), uri: decisionUri() },
+        AT
+      )
+    ).not.toThrow();
+
+    const approved = approvedJournal();
+    expect(() => appendEntry(approved, 'closed', {}, AT)).toThrow();
+    expect(() => appendEntry(approved, 'cancelled', { reason: 'x' }, AT)).toThrow();
+
+    const open = requestedJournal();
+    expect(() => appendEntry(open, 'approval', approve('aliya'), AT)).toThrow();
+    expect(() => appendEntry(open, 'rules-fixed', { rules }, AT)).toThrow();
+    expect(() => appendEntry(open, 'closed', {}, AT)).toThrow();
+    expect(() => appendEntry(open, 'paid-claimed', { txid: 'tx', demo: true }, AT)).not.toThrow();
+
+    const claimed = appendEntry(open, 'paid-claimed', { txid: 'tx', demo: true }, AT);
+    expect(() => appendEntry(claimed, 'paid-claimed', { txid: 'tx2', demo: true }, AT)).toThrow();
+    expect(() => appendEntry(claimed, 'cancelled', { reason: 'too late' }, AT)).toThrow();
+    expect(() => appendEntry(claimed, 'approval', approve('aliya'), AT)).toThrow();
+    const closed = appendEntry(claimed, 'closed', {}, AT);
+    expect(() => appendEntry(closed, 'closed', {}, AT)).toThrow();
+    expect(() => appendEntry(closed, 'paid-claimed', { txid: 'tx3', demo: true }, AT)).toThrow();
+
+    const cancelled = appendEntry(open, 'cancelled', { reason: 'retry' }, AT);
+    expect(() => appendEntry(cancelled, 'rules-fixed', { rules }, AT)).toThrow();
+    expect(() => appendEntry(cancelled, 'approval', approve('aliya'), AT)).not.toThrow();
+    expect(() => appendEntry(cancelled, 'cancelled', { reason: 'again' }, AT)).toThrow();
+    expect(() => appendEntry(cancelled, 'closed', {}, AT)).toThrow();
+    expect(() => appendEntry(cancelled, 'paid-claimed', { txid: 'tx', demo: true }, AT)).toThrow();
+  });
+});
+
+describe('verifyJournal — status, invariants and semantics', () => {
+  it('Test 11: after request-opened the state is request-open, open-request is disallowed, and a second request throws', () => {
+    const journal = requestedJournal();
+    const res = verifyJournal(journal, [decision]);
+    expect(res.ok).toBe(true);
+    expect(res.errors).toEqual([]);
+    expect(res.state?.status).toBe('request-open');
+    expect(res.state?.allowed).toEqual(['claim-paid', 'cancel']);
+    expect(res.state?.allowed).not.toContain('open-request');
+    expect(res.state?.verdict.status).toBe('approved');
+    expect(res.state?.verdict.approvedHash).toBe(decisionHash(decision));
+    expect(res.state?.openRequest).toEqual({ decisionHash: decisionHash(decision), uri: decisionUri() });
+    expect(res.state?.claim).toBeUndefined();
+    expect(res.head).toEqual({ seq: journal.length - 1, hash: entryHash(journal[journal.length - 1]!) });
+
+    expect(() =>
+      appendEntry(
+        journal,
+        'request-opened',
+        { decisionHash: decisionHash(decision), uri: decisionUri() },
+        AT
+      )
+    ).toThrow();
+  });
+
+  it('Test 12: after closed every append throws and allowed is empty', () => {
+    let journal = requestedJournal();
+    journal = appendEntry(journal, 'paid-claimed', { txid: 'demo-txid-0001', demo: true }, AT);
+    const claimed = verifyJournal(journal, [decision]);
+    expect(claimed.ok).toBe(true);
+    expect(claimed.state?.status).toBe('sent-claimed');
+    expect(claimed.state?.allowed).toEqual(['close']);
+    expect(claimed.state?.claim).toEqual({ txid: 'demo-txid-0001', demo: true });
+
+    journal = appendEntry(journal, 'closed', {}, AT);
+    const res = verifyJournal(journal, [decision]);
+    expect(res.ok).toBe(true);
+    expect(res.errors).toEqual([]);
+    expect(res.state?.status).toBe('closed');
+    expect(res.state?.allowed).toEqual([]);
+
+    expect(() => appendEntry(journal, 'rules-fixed', { rules }, AT)).toThrow();
+    expect(() => appendEntry(journal, 'approval', approve('aliya'), AT)).toThrow();
+    expect(() =>
+      appendEntry(journal, 'request-opened', { decisionHash: decisionHash(decision), uri: decisionUri() }, AT)
+    ).toThrow();
+    expect(() => appendEntry(journal, 'paid-claimed', { txid: 'tx', demo: true }, AT)).toThrow();
+    expect(() => appendEntry(journal, 'cancelled', { reason: 'late' }, AT)).toThrow();
+    expect(() => appendEntry(journal, 'closed', {}, AT)).toThrow();
+  });
+
+  it('reports voting and approved states with the expected allowed actions', () => {
+    const voting = verifyJournal(startJournal(), [decision]);
+    expect(voting.ok).toBe(true);
+    expect(voting.errors).toEqual([]);
+    expect(voting.state?.status).toBe('voting');
+    expect(voting.state?.allowed).toEqual(['approve']);
+    expect(voting.state?.verdict.status).toBe('pending');
+
+    const approved = verifyJournal(approvedJournal(), [decision]);
+    expect(approved.ok).toBe(true);
+    expect(approved.state?.status).toBe('approved');
+    expect(approved.state?.allowed).toEqual(['approve', 'open-request']);
+  });
+
+  it('rules-fixed again before any request resets votes as rules-mismatch and stays pending', () => {
+    const newRules: Rules = {
+      ...rules,
+      recusals: [...rules.recusals, { milestoneId: 'm2', memberId: 'dana' }],
+    };
+    expect(rulesHash(newRules)).not.toBe(rulesHash(rules));
+    let journal = approvedJournal();
+    journal = appendEntry(journal, 'rules-fixed', { rules: newRules }, AT);
+    const res = verifyJournal(journal, [decision]);
+    expect(res.ok).toBe(true);
+    expect(res.errors).toEqual([]);
+    expect(res.state?.verdict.status).toBe('pending');
+    expect(res.state?.verdict.rulesHash).toBe(rulesHash(newRules));
+    expect(res.state?.verdict.perVote.map((v) => v.status)).toEqual(['rules-mismatch', 'rules-mismatch']);
+    expect(res.state?.verdict.tallies[0]?.counted).toBe(0);
+    expect(res.state?.status).toBe('voting');
+    expect(res.state?.allowed).toEqual(['approve']);
+  });
+
+  it('cancelled then re-open re-checks quorum and uri', () => {
+    let journal = requestedJournal();
+    journal = appendEntry(journal, 'cancelled', { reason: 're-issue' }, AT);
+    const validReopen = appendEntry(
+      journal,
+      'request-opened',
+      { decisionHash: decisionHash(decision), uri: decisionUri() },
+      AT
+    );
+    const okRes = verifyJournal(validReopen, [decision]);
+    expect(okRes.ok).toBe(true);
+    expect(okRes.errors).toEqual([]);
+    expect(okRes.state?.status).toBe('request-open');
+    expect(okRes.state?.openRequest).toEqual({ decisionHash: decisionHash(decision), uri: decisionUri() });
+
+    const badUriReopen = appendEntry(
+      journal,
+      'request-opened',
+      { decisionHash: decisionHash(decision), uri: decisionUri(tampered) },
+      AT
+    );
+    const badRes = verifyJournal(badUriReopen, [decision]);
+    expect(badRes.ok).toBe(true);
+    expect(badRes.errors.join('\n')).toContain('uri does not match');
+    expect(badRes.state?.status).toBe('blocked');
+    expect(badRes.state?.allowed).toEqual([]);
+
+    // No approvals at either request-opened: both entries fail quorum on replay.
+    let noQuorum = startJournal();
+    noQuorum = appendEntry(
+      noQuorum,
+      'request-opened',
+      { decisionHash: decisionHash(decision), uri: decisionUri() },
+      AT
+    );
+    noQuorum = appendEntry(noQuorum, 'cancelled', { reason: 'retry' }, AT);
+    noQuorum = appendEntry(
+      noQuorum,
+      'request-opened',
+      { decisionHash: decisionHash(decision), uri: decisionUri() },
+      AT
+    );
+    const noQuorumRes = verifyJournal(noQuorum, [decision]);
+    expect(noQuorumRes.ok).toBe(true);
+    expect(noQuorumRes.errors.filter((e) => e.includes('quorum is not approved'))).toHaveLength(2);
+    expect(noQuorumRes.state?.status).toBe('blocked');
+    expect(noQuorumRes.state?.allowed).toEqual([]);
+  });
+
+  it('treats structurally broken chains, seq gaps, and malformed shapes as structural (ok=false)', () => {
+    const journal = requestedJournal();
+    const tamperedMiddle: JournalEntry[] = journal.map((entry, index) =>
+      index === 1 ? ({ ...entry, payload: { ...(entry.payload as Approval), sig: '00'.repeat(64) } } as JournalEntry) : entry
+    );
+    const resMiddle = verifyJournal(tamperedMiddle, [decision]);
+    expect(resMiddle.ok).toBe(false);
+    expect(resMiddle.state).toBeUndefined();
+    expect(resMiddle.errors.length).toBeGreaterThan(0);
+
+    const shifted = journal.map((entry, index) => (index === 2 ? { ...entry, seq: 7 } : entry)) as JournalEntry[];
+    expect(verifyJournal(shifted, [decision]).ok).toBe(false);
+
+    expect(verifyJournal([{ ...journal[0], prevHash: '0'.repeat(63) }] as unknown as JournalEntry[], [decision]).ok).toBe(false);
+    expect(verifyJournal(journal, [{ ...decision, milestoneId: 'm2' }, decision] as Decision[]).ok).toBe(false);
+    expect(verifyJournal(journal, [{ ...decision, amountZat: '00' }] as unknown as Decision[]).ok).toBe(false);
+    expect(verifyJournal([], [decision]).ok).toBe(false);
+    expect(verifyJournal(null as unknown as JournalEntry[], [decision]).ok).toBe(false);
+    expect(verifyJournal(journal, null as unknown as Decision[]).ok).toBe(false);
+  });
+
+  it('never throws on garbage journal or decision input', () => {
+    const journal = requestedJournal();
+    const garbage: unknown[] = [null, undefined, 42, 'journal', {}, [{}, 1], [null]];
+    for (const input of garbage) {
+      expect(() => verifyJournal(input as JournalEntry[], [decision])).not.toThrow();
+      expect(verifyJournal(input as JournalEntry[], [decision]).ok).toBe(false);
+    }
+    const garbageDecisions: unknown[] = [null, undefined, 42, 'decisions', {}, [null], [{}]];
+    for (const input of garbageDecisions) {
+      expect(() => verifyJournal(journal, input as Decision[])).not.toThrow();
+      expect(verifyJournal(journal, input as Decision[]).ok).toBe(false);
+    }
+  });
+
+  it('keeps decisionHash-like middle entries semantic when re-hashed, and flags conflict as blocked', () => {
+    // A second decision version signed by the same two members creates a conflict.
+    const second: Decision = { ...decision, amountZat: '1000001' };
+    let journal = startJournal();
+    journal = appendEntry(journal, 'approval', approve('boris', decision), AT);
+    journal = appendEntry(journal, 'approval', approve('dana', decision), AT);
+    journal = appendEntry(journal, 'approval', approve('boris', second), AT);
+    journal = appendEntry(journal, 'approval', approve('dana', second), AT);
+    const res = verifyJournal(journal, [decision, second]);
+    expect(res.ok).toBe(true);
+    expect(res.state?.verdict.status).toBe('conflict');
+    expect(res.state?.status).toBe('blocked');
+    expect(res.state?.allowed).toEqual([]);
+    expect(res.errors.join('\n')).toContain('conflict');
+  });
+});
