@@ -16,6 +16,11 @@ function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
   return true;
 }
 
+/** Normalize wallet and decision memo text identically: CRLF->LF, strip trailing NUL and whitespace. */
+function normalizeMemoText(value: string): string {
+  return value.replace(/\r\n/g, '\n').replace(/[\u0000\s]+$/, '');
+}
+
 /** Exact payment memo text bound to the decision hash fingerprint (D-09). */
 export function paymentMemo(decision: Decision): string {
   return formatPaymentMemo(
@@ -86,13 +91,14 @@ export function reconcile(uri: string, decision: Decision): ReconcileResult {
             add('uri-invalid');
             continue;
           }
-          const lowerKey = segment.slice(0, eq).toLowerCase();
+          const rawKey = segment.slice(0, eq);
+          const lowerKey = rawKey.toLowerCase();
           if (seenKeys.has(lowerKey)) {
             add('uri-invalid');
           } else {
             seenKeys.add(lowerKey);
           }
-          if (lowerKey !== 'amount' && lowerKey !== 'memo') {
+          if (rawKey !== 'amount' && rawKey !== 'memo') {
             add('extra-param');
           }
         }
@@ -194,7 +200,7 @@ export function checkWalletMemo(text: string, decision: Decision): WalletMemoRes
   if (typeof text !== 'string') {
     return { status: 'malformed' };
   }
-  const normalized = text.replace(/\r\n/g, '\n').replace(/[\u0000\s]+$/, '');
+  const normalized = normalizeMemoText(text);
   const nl = normalized.indexOf('\n');
   const firstLine = nl === -1 ? normalized : normalized.slice(0, nl);
   const match = HEADER_RE.exec(firstLine);
@@ -215,7 +221,7 @@ export function checkWalletMemo(text: string, decision: Decision): WalletMemoRes
     return { status: 'fingerprint-mismatch', header };
   }
   const remainder = nl === -1 ? '' : normalized.slice(nl + 1);
-  const expectedText = decision.memo.replace(/\r\n/g, '\n').trimEnd();
+  const expectedText = normalizeMemoText(decision.memo);
   if (remainder !== expectedText) {
     return { status: 'text-mismatch', header };
   }
