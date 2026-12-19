@@ -71,6 +71,7 @@ Full details: [ARCHITECTURE.md](ARCHITECTURE.md), decisions: [DECISIONS.md](DECI
 - Hidden relationships and collusion are not detected.
 - A committee signature is **not** a transaction signature. Guard checks the *payment request*, not the built transaction (PCZT-level checks are out of scope).
 - The journal is local: sending outside Guard, or repeating the request from another device, is not controlled.
+- Several browser tabs are guarded by compare-before-write and reload on change; truly simultaneous writes from two tabs (sub-millisecond race) are not serialized. Use one tab.
 - The 16-byte memo fingerprint only *identifies* the decision; authority is proven by the full bundle.
 - A matching memo does not prove funds arrived. "Received" requires the txid, amount and confirmations seen in the recipient's wallet.
 - Committee keys are unrelated to wallet keys. **DEMO keys in `fixtures/demo` are public test fixtures, never use them for anything real.** All data is fictional, testnet only.
