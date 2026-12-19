@@ -13,12 +13,12 @@
 | T2 | `paymentMemo`, `buildRequest`, `reconcile`, `checkWalletMemo` | antigravity | `packages/core/src/payment.ts`, `packages/core/test/payment.test.ts` | T0 | Тесты 8, 9, 16. `reconcile` требует ноль issues, ровно один платёж с индексом 0, только `address`/`amount`/`memo`, точный адрес, сумму BigInt и полный memo. Отказ: пустой сегмент, дубль `amount`, `label`/`message`/`req-`, сумма ±1 zat, 9-й знак после запятой, переполнение, другая сеть, нет Orchard, изменён текст memo при том же отпечатке. Граница memo: 511/512 байт с многобайтовыми символами | done (`d941fd1` + правки `c1e136c`) |
 | T5a | Ревью T1 + T2 | Codex | только чтение | T1, T2 | Нет открытых Critical/High | done (`ctx_d65f2989f97c`: 0 Critical/High, 2 Medium, 2 Low → авторам) |
 | M1 | Слияние T1 + T2, SHA для этапа 3 | Opus | — | T5a | `pnpm test` зелёный | done (`c615959`, 27 + 48 тестов зелёные) |
-| T3 | `journal`, `bundle`, `cli/zgg.ts` (`verify`, `sign`, `demo-keys`) | dsh | `packages/core/src/{journal,bundle}.ts`, их тесты, `cli/**` | M1 | Тесты 11–15; инварианты ARCHITECTURE §5; код 2 на порчу последней записи; код 1 на структурно целый пакет с чужим URI; `--expect-rules` | done (`8696807`, слит `b91b463`) |
-| T4 | Одностраничный веб: комиссия, казначей, проверка memo, QR, разница, статусы, баннер | antigravity | `apps/web/**` | M1; заглушки по `types.ts`, приёмка после слияния T3 | Сценарий ТЗ §9 руками; перезагрузка после `request-opened` → «требуется сверка»; запись в журнал до показа QR | in-progress (`ctx_d7a0d744249a`, wt `zgg-t4-web`) |
-| I1 | Слияние T3, T4, генерация пакетов-фикстур, `pnpm test`, `zgg verify` 0/1/2 | Opus | корень, `fixtures/demo/bundle.*` | T3, T4 | Всё зелёное на объединённом SHA | todo |
-| T5b | Ревью объединённого диффа | Codex | только чтение | I1 | Нет открытых Critical/High | todo |
+| T3 | `journal`, `bundle`, `cli/zgg.ts` (`verify`, `sign`, `demo-keys`) | dsh | `packages/core/src/{journal,bundle}.ts`, их тесты, `cli/**` | M1 | Тесты 11–15; инварианты ARCHITECTURE §5; код 2 на порчу последней записи; код 1 на структурно целый пакет с чужим URI; `--expect-rules` | done (`8696807` + правки `980dba8`) |
+| T4 | Одностраничный веб: комиссия, казначей, проверка memo, QR, разница, статусы, баннер | antigravity | `apps/web/**` | M1; заглушки по `types.ts`, приёмка после слияния T3 | Сценарий ТЗ §9 руками; перезагрузка после `request-opened` → «требуется сверка»; запись в журнал до показа QR | done (`a390a39`, проверен в браузере Opus) |
+| I1 | Слияние T3, T4, генерация пакетов-фикстур, `pnpm test`, `zgg verify` 0/1/2 | Opus | корень, `fixtures/demo/bundle.*` | T3, T4 | Всё зелёное на объединённом SHA | done (`a8d246d`, verify 0/0/1/2) |
+| T5b | Ревью объединённого диффа | Codex | только чтение | I1 | Нет открытых Critical/High | in-progress (T3: `ctx_5a5315467f4e` done, 1 High исправлен; веб: `ctx_e51221cb37db`) |
 | W1 | Платёж 0,01 TAZ и проверка memo | Евгений | — | I1, TAZ | «memo соответствует решению» на реальном memo | todo (по желанию) |
-| I2 | README, `docs/manual-test-plan.ru.md`, чистый клон, SHA | Opus | `README.md`, `docs/` | T5b | Запуск одной командой из чистого клона | todo |
+| I2 | README, `docs/manual-test-plan.ru.md`, чистый клон, SHA | Opus | `README.md`, `docs/` | T5b | Запуск одной командой из чистого клона | in-progress (README, план ручной проверки готовы; чистый клон — после T5b) |
 | V1 | Ролик и подача | Евгений | — | I2 | Ролик ≤ 3 мин, подтверждение подачи | todo |
 
 ## Общие правила (вставляются в каждое задание)

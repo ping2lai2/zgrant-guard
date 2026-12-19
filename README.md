@@ -1,0 +1,88 @@
+# ZGrant Guard
+
+**Zcash Build Weekend · Category IV — Governance & Coordination · testnet only**
+
+The treasurer's wallet shows **exactly** the payment that was approved by the people **who had the right to vote**. A 2-of-3 grant committee signs the amount, recipient and memo. A member with a declared conflict of interest is not counted. The payment itself carries a **fingerprint of the decision in its encrypted memo** (`ZGG1;g=<grant>;m=<milestone>;d=<128-bit decision hash>`), so the payout can be matched to the decision by anyone holding the viewing key.
+
+> Question it answers: *who, and on what terms, authorized paying exactly this amount to exactly this recipient?*
+
+## How Zcash is used
+
+1. **Decision fingerprint in the shielded memo.** The ZIP-321 request built from the approved decision puts `ZGG1;…;d=<hash>` into the memo. The recipient, or an auditor with a viewing key, sees in the payment itself which decision authorized it. Encrypted memos readable only with a viewing key exist only in Zcash.
+2. **Strict ZIP-321 with independent parsing.** The request is generated, then parsed back by an independent strict parser and reconciled field by field: exactly one payment, only `address`/`amount`/`memo`, exact zatoshi amount, exact memo bytes. Anything extra is rejected.
+3. **Testnet unified addresses with an Orchard receiver**, checked with a real UA decoder. Sapling-only, transparent, TEX and mainnet recipients are refused before voting, since NU8 testnet no longer accepts new Sapling payments. The memo is capped at **511 UTF-8 bytes** including the header, because Zingo caps memos at 511.
+4. **Wallet memo check.** Paste the memo from the recipient's wallet and Guard tells you whether it matches the approved decision. This **does not prove receipt of funds.**
+
+## Quick start
+
+Requires Node ≥ 22.18 (type stripping) and Corepack.
+
+```sh
+corepack pnpm install
+corepack pnpm test            # 27 ZIP-321 tests (node:test) + core/journal/CLI tests (Vitest)
+corepack pnpm dev             # web UI at http://127.0.0.1:5173
+corepack pnpm zgg verify fixtures/demo/bundle.valid.json   # exit 0
+```
+
+### Demo script (web UI)
+
+1. Sign as **Aliya** and **Boris**. Aliya is recused on milestone `m1`, so the result is **"1 of 2 — payout stopped"**.
+2. Sign as **Dana** → **Quorum reached**.
+3. **Edit a copy** and change the recipient. The copy has **0 votes**, and the diff shows `recipient`. Go back to the original.
+4. **Open payment request**: a `zcash:` link and QR appear, and the ZIP-321 reconciliation shows all checks green. Open the link in a testnet wallet (tested target: Zingo PC 3.1.1-210, *Pay URI*, Ctrl+Shift+P): amount 0.01 TAZ and memo `ZGG1;…`.
+5. Reload the page → **"Needs reconciliation"**: enter a txid or cancel with a reason. A second request is impossible.
+6. Enter a txid (tick **demo txid** if no real payment was made) → **Close milestone**. Reload → closed.
+7. Paste the memo from the wallet into **Verify memo** → "Memo matches the approved decision".
+8. **Export bundle.json**, then run `corepack pnpm zgg verify <file>` → exit 0.
+
+Reset with **Reset demo** (top right). Step-by-step manual checks are in Russian in [`docs/manual-test-plan.ru.md`](docs/manual-test-plan.ru.md).
+
+### CLI
+
+```
+zgg verify <bundle.json> [--expect-rules <64hex>]   exit 0 ok · 1 check failed · 2 corrupt/usage
+zgg sign <decision.json> --key <key.json>          prints an Approval (real mode: each member signs on their own machine)
+zgg keygen <memberId>                              new ed25519 key (keep secretKey private)
+zgg demo-keys                                      lists the public DEMO keys
+```
+
+Without `--expect-rules` the result is marked *internal consistency only*: compare the printed `rulesHash` with the published one.
+
+| Fixture | `zgg verify` |
+|---|---|
+| `fixtures/demo/bundle.valid.json` (full flow, demo txid) | 0 `payment-request-checked` |
+| `fixtures/demo/bundle.approval-only.json` | 0 `approval-only` |
+| `fixtures/demo/bundle.tampered.json` (request pays another address) | 1 |
+| `fixtures/demo/bundle.broken.json` (last journal entry edited) | 2 |
+
+## Model
+
+- **Rules**: members, ed25519 public keys, threshold 2, recusals. `rulesHash = sha256(JCS(rules))`, fixed in the journal before voting. Changing a recusal produces new rules, and old votes no longer count.
+- **Decision**: `{grantId, milestoneId, rulesHash, network:"test", recipient, amountZat, memo}`. `decisionHash = sha256(JCS(decision))` per RFC 8785. Members sign the 32 raw hash bytes.
+- **Quorum**: a signature is checked with the key registered for that member. Duplicates count once. Recused votes are shown but not counted. Votes are grouped by decision version. Quorum for two versions → **conflict, stop**. Fewer eligible members than the threshold → **unreachable**; the threshold is never lowered. A vote for a version missing from the bundle → blocked.
+- **Journal**: append-only and hash-chained (`seq`, `prevHash`). Rules, votes and requests come **only** from the journal. Payout status is derived from it: `approved → request-open → sent (claimed) → closed`. A request is written to the journal **before** the link/QR is shown.
+
+Full details: [ARCHITECTURE.md](ARCHITECTURE.md), decisions: [DECISIONS.md](DECISIONS.md), plan and tasks: [PLAN.md](PLAN.md), [TASKS.md](TASKS.md).
+
+## Trust boundaries (honest limits)
+
+- Rules are fixed by whoever keeps the journal; the committee does not sign them in this MVP. A substituted committee could "approve" its own bundle, so pin the published `rulesHash` with `--expect-rules`.
+- Rollback or full rewrite of the local journal is not detected without an external record of the head hash.
+- Hidden relationships and collusion are not detected.
+- A committee signature is **not** a transaction signature. Guard checks the *payment request*, not the built transaction (PCZT-level checks are out of scope).
+- The journal is local: sending outside Guard, or repeating the request from another device, is not controlled.
+- The 16-byte memo fingerprint only *identifies* the decision; authority is proven by the full bundle.
+- A matching memo does not prove funds arrived. "Received" requires the txid, amount and confirmations seen in the recipient's wallet.
+- Committee keys are unrelated to wallet keys. **DEMO keys in `fixtures/demo` are public test fixtures, never use them for anything real.** All data is fictional, testnet only.
+
+## Provenance
+
+- Built during the hackathon weekend. The `packages/zip321` parser is copied from our own *Zcash Checkout Inspector*, written the same weekend. It vendors the MIT-licensed UA decoder from `Mgarpy/shielded-zec-checkout` (see `packages/zip321/vendor/mgarpy/NOTICE`), loaded through a generated ESM wrapper so it also runs in the browser.
+- Dependencies: `@noble/curves` / `@noble/hashes` 2.5.1, `canonicalize` 5.1.0, React, Vite, `qrcode-generator` (local QR, no external services).
+
+## Team and AI usage
+
+- Team: _to be filled in by the team before submission._
+- AI usage: Claude Opus coordinated the work: architecture, contract, integration and this README. Implementation was done by DeepSeek Harness (core quorum, journal, CLI) and Antigravity (payment layer, web UI). ChatGPT Codex did the research, plan critique and code reviews. All of this ran as supervised Orca workers. A human owner set the scope, ran the testnet wallet checks and made the submission.
+
+License: MIT.
