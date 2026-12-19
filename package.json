@@ -18,7 +18,8 @@
     "build:web": "corepack pnpm --filter @zgg/web build",
     "gen:vendor": "node scripts/gen-vendor-esm.mjs",
     "check:web": "corepack pnpm build:web && node scripts/check-web-bundle.mjs",
-    "gen:fixtures": "node scripts/gen-demo-fixtures.ts"
+    "gen:fixtures": "node scripts/gen-demo-fixtures.ts",
+    "gen:bundles": "node scripts/gen-demo-bundles.ts"
   },
   "devDependencies": {
     "@types/node": "22.15.3",
