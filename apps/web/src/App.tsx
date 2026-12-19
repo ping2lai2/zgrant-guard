@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
 import {
   MAX_MEMO_BYTES,
@@ -18,6 +18,7 @@ import {
   rulesHash,
   signDecision,
   validateDecision,
+  validateRules,
   verifyBundle,
   verifyJournal,
 } from './core.ts';
@@ -35,12 +36,14 @@ import type {
 import { DEMO_DECISION, DEMO_KEYS, DEMO_RULES, DEMO_TAMPERED_DECISION } from './demo-fixtures.ts';
 import { QrCode } from './QrCode.tsx';
 import {
-  clearStoredData,
+  EMPTY_SNAPSHOT_TOKEN,
+  STORAGE_KEY,
   createInitialDemoData,
-  loadStoredData,
+  isStrictExtension,
+  readStorageSnapshot,
   saveStoredData,
 } from './storage.ts';
-import type { StoredData } from './storage.ts';
+import type { StorageSnapshot, StoredData } from './storage.ts';
 
 const UTF8_ENCODER = new TextEncoder();
 
@@ -107,12 +110,34 @@ function payoutBadgeInfo(
 
 function getLatestRules(journal: JournalEntry[]): Rules | null {
   for (let i = journal.length - 1; i >= 0; i--) {
-    const entry = journal[i];
-    if (entry && entry.type === 'rules-fixed' && entry.payload?.rules) {
-      return entry.payload.rules;
+    const entry = journal[i] as unknown;
+    if (
+      typeof entry === 'object' &&
+      entry !== null &&
+      (entry as JournalEntry).type === 'rules-fixed' &&
+      typeof (entry as JournalEntry).payload === 'object' &&
+      (entry as JournalEntry).payload !== null
+    ) {
+      const candidate = ((entry as JournalEntry).payload as { rules?: unknown }).rules;
+      const checked = validateRules(candidate);
+      if (checked.ok) return checked.value;
     }
   }
   return null;
+}
+
+function safeFirstDecisionHash(decisions: Decision[]): Hex {
+  if (!Array.isArray(decisions)) return '';
+  for (const d of decisions) {
+    if (typeof d === 'object' && d !== null) {
+      try {
+        return decisionHash(d);
+      } catch {
+        // skip invalid decision
+      }
+    }
+  }
+  return '';
 }
 
 function splitPaymentMemo(memo: string): { header: string; body: string } {
@@ -129,23 +154,31 @@ interface Notice {
 interface InitialBoot {
   data: StoredData;
   storageError: string | null;
+  snapshotToken: string;
 }
 
 function bootState(): InitialBoot {
-  const loaded = loadStoredData();
-  if (!loaded.ok) {
+  const snap = readStorageSnapshot();
+  if (!snap.load.ok) {
     return {
       data: { journal: [], decisions: [] },
-      storageError: loaded.error,
+      storageError: snap.load.error,
+      snapshotToken: snap.token,
     };
   }
-  if (loaded.fresh) {
+  if (snap.load.fresh) {
     // Persist initial demo state so storage key zgg:v1 is initialized cleanly.
-    saveStoredData(loaded.data);
+    const saved = saveStoredData(snap.load.data);
+    return {
+      data: snap.load.data,
+      storageError: null,
+      snapshotToken: saved.ok ? saved.token : EMPTY_SNAPSHOT_TOKEN,
+    };
   }
   return {
-    data: loaded.data,
+    data: snap.load.data,
     storageError: null,
+    snapshotToken: snap.token,
   };
 }
 
@@ -153,15 +186,12 @@ export function App() {
   const [boot] = useState<InitialBoot>(bootState);
   const [data, setData] = useState<StoredData>(boot.data);
   const [storageError, setStorageError] = useState<string | null>(boot.storageError);
-  const [selectedHash, setSelectedHash] = useState<Hex>(() => {
-    const first = boot.data.decisions[0];
-    if (!first) return '';
-    try {
-      return decisionHash(first);
-    } catch {
-      return '';
-    }
-  });
+  const [selectedHash, setSelectedHash] = useState<Hex>(() =>
+    safeFirstDecisionHash(boot.data.decisions)
+  );
+
+  // Snapshot token of localStorage that current UI state was built from.
+  const snapshotTokenRef = useRef<string>(boot.snapshotToken);
 
   // Session-only flag: NOT stored in localStorage. Resets to false on page reload or bundle import.
   const [openedInThisSession, setOpenedInThisSession] = useState(false);
@@ -193,6 +223,80 @@ export function App() {
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  const clearTreasurerDrafts = useCallback(() => {
+    setTxidInput('');
+    setIsDemoTxid(false);
+    setCancelReason('');
+    setTreasurerError(null);
+  }, []);
+
+  const applyLoadedSnapshot = useCallback(
+    (snap: StorageSnapshot, reloadNotice?: string) => {
+      snapshotTokenRef.current = snap.token;
+      setOpenedInThisSession(false);
+      setEditingCopy(false);
+      setEditErrors([]);
+      setConfirmReset(false);
+      clearTreasurerDrafts();
+
+      if (!snap.load.ok) {
+        setStorageError(snap.load.error);
+        setData({ journal: [], decisions: [] });
+        setSelectedHash('');
+      } else {
+        const nextData = snap.load.data;
+        setStorageError(null);
+        setData(nextData);
+        setSelectedHash((prev) => {
+          if (prev) {
+            const exists = nextData.decisions.some((d) => {
+              if (typeof d !== 'object' || d === null) return false;
+              try {
+                return decisionHash(d) === prev;
+              } catch {
+                return false;
+              }
+            });
+            if (exists) return prev;
+          }
+          return safeFirstDecisionHash(nextData.decisions);
+        });
+      }
+
+      if (reloadNotice) {
+        setNotice({ tone: 'warn', text: reloadNotice });
+      }
+    },
+    [clearTreasurerDrafts]
+  );
+
+  // Synchronously verify localStorage has not changed since UI state was loaded.
+  const ensureFreshBeforeMutation = useCallback(
+    (expectedToken?: string): StorageSnapshot | null => {
+      const expected = expectedToken ?? snapshotTokenRef.current;
+      const current = readStorageSnapshot();
+      if (current.token !== expected || current.token !== snapshotTokenRef.current) {
+        applyLoadedSnapshot(current, 'State changed in another tab — reloaded');
+        return null;
+      }
+      return current;
+    },
+    [applyLoadedSnapshot]
+  );
+
+  // Cross-tab synchronization via window 'storage' event.
+  useEffect(() => {
+    function handleStorageEvent(e: StorageEvent) {
+      if (e.key !== null && e.key !== STORAGE_KEY) return;
+      const current = readStorageSnapshot();
+      if (current.token !== snapshotTokenRef.current) {
+        applyLoadedSnapshot(current, 'State changed in another tab — reloaded');
+      }
+    }
+    window.addEventListener('storage', handleStorageEvent);
+    return () => window.removeEventListener('storage', handleStorageEvent);
+  }, [applyLoadedSnapshot]);
+
   // Always derive verification & payout state strictly from the journal.
   const journalVerify: JournalVerifyResult = useMemo(() => {
     if (storageError) {
@@ -201,33 +305,51 @@ export function App() {
     return verifyJournal(data.journal, data.decisions);
   }, [data.journal, data.decisions, storageError]);
 
+  const isCorrupt = !journalVerify.ok;
+  const hasSemanticErrors = journalVerify.ok && journalVerify.errors.length > 0;
   const state = journalVerify.ok ? journalVerify.state : undefined;
   const verdict = state?.verdict;
-  const latestRules = useMemo(
-    () => getLatestRules(data.journal) ?? DEMO_RULES,
-    [data.journal]
-  );
+
+  // Reset treasurer drafts whenever open request identity (decisionHash / uri) changes.
+  const openRequestIdentity = state?.openRequest
+    ? `${state.openRequest.decisionHash}:${state.openRequest.uri}`
+    : '';
+  const prevOpenRequestIdentityRef = useRef<string>(openRequestIdentity);
+  useEffect(() => {
+    if (prevOpenRequestIdentityRef.current !== openRequestIdentity) {
+      prevOpenRequestIdentityRef.current = openRequestIdentity;
+      clearTreasurerDrafts();
+    }
+  }, [openRequestIdentity, clearTreasurerDrafts]);
+
+  const latestRules = useMemo(() => {
+    if (isCorrupt) return DEMO_RULES;
+    return getLatestRules(data.journal) ?? DEMO_RULES;
+  }, [isCorrupt, data.journal]);
 
   const currentRulesHash = useMemo(() => {
+    if (isCorrupt) return '';
     if (verdict?.rulesHash) return verdict.rulesHash;
     try {
       return rulesHash(latestRules);
     } catch {
       return '';
     }
-  }, [verdict, latestRules]);
+  }, [isCorrupt, verdict, latestRules]);
 
   const decisionEntries = useMemo(() => {
-    return data.decisions.map((decision, idx) => {
-      let hash: Hex = '';
+    if (isCorrupt) return [];
+    const out: { decision: Decision; hash: Hex; index: number }[] = [];
+    data.decisions.forEach((decision, idx) => {
+      if (typeof decision !== 'object' || decision === null) return;
       try {
-        hash = decisionHash(decision);
+        out.push({ decision, hash: decisionHash(decision), index: idx });
       } catch {
-        hash = `invalid-${idx}`;
+        // skip non-hashable entries defensively
       }
-      return { decision, hash, index: idx };
     });
-  }, [data.decisions]);
+    return out;
+  }, [isCorrupt, data.decisions]);
 
   const originalEntry = decisionEntries[0];
   const activeEntry =
@@ -269,10 +391,14 @@ export function App() {
   const isViewingModified =
     Boolean(activeEntry && originalEntry && activeEntry.hash !== originalEntry.hash);
 
+  // Compare selected decision hash against the APPROVED decision hash (not original).
+  const isSelectedDifferentFromApproved =
+    Boolean(approvedEntry && activeEntry && activeEntry.hash !== approvedEntry.hash);
+
   const activeDiffs = useMemo(() => {
-    if (!isViewingModified || !originalEntry || !activeEntry) return [];
+    if (isCorrupt || !isViewingModified || !originalEntry || !activeEntry) return [];
     return diffDecisions(originalEntry.decision, activeEntry.decision);
-  }, [isViewingModified, originalEntry, activeEntry]);
+  }, [isCorrupt, isViewingModified, originalEntry, activeEntry]);
 
   // Verdict text required by the demo script & spec
   const verdictDisplay = useMemo(() => {
@@ -297,11 +423,12 @@ export function App() {
 
   // Reconcile the open request (when present)
   const openReconcile = useMemo(() => {
-    if (!state?.openRequest || !openRequestEntry) return null;
+    if (isCorrupt || !state?.openRequest || !openRequestEntry) return null;
     return reconcile(state.openRequest.uri, openRequestEntry.decision);
-  }, [state?.openRequest, openRequestEntry]);
+  }, [isCorrupt, state?.openRequest, openRequestEntry]);
 
   const activePaymentMemo = useMemo(() => {
+    if (isCorrupt) return null;
     const target = openRequestEntry ?? approvedEntry;
     if (!target) return null;
     try {
@@ -309,29 +436,15 @@ export function App() {
     } catch {
       return null;
     }
-  }, [openRequestEntry, approvedEntry]);
+  }, [isCorrupt, openRequestEntry, approvedEntry]);
 
   // Target decision for Section 3 (Verify memo)
   const verifyMemoTarget = approvedEntry ?? openRequestEntry ?? activeEntry;
   const walletMemoResult = useMemo(() => {
-    if (!verifyMemoTarget || walletMemoInput.trim().length === 0) return null;
+    if (isCorrupt || !verifyMemoTarget || walletMemoInput.trim().length === 0) return null;
     return checkWalletMemo(walletMemoInput, verifyMemoTarget.decision);
-  }, [walletMemoInput, verifyMemoTarget]);
+  }, [isCorrupt, walletMemoInput, verifyMemoTarget]);
 
-  // Live memo byte length for Edit a copy form
-  const draftMemoBytes = useMemo(() => {
-    if (!editingCopy || !originalEntry) return 0;
-    const sample = formatPaymentMemo(
-      originalEntry.decision.grantId,
-      originalEntry.decision.milestoneId,
-      '0'.repeat(32),
-      draftMemo
-    );
-    return UTF8_ENCODER.encode(sample).length;
-  }, [editingCopy, originalEntry, draftMemo]);
-
-  const isCorrupt = !journalVerify.ok;
-  const hasSemanticErrors = journalVerify.ok && journalVerify.errors.length > 0;
   const canApprove =
     journalVerify.ok &&
     Boolean(state?.allowed.includes('approve')) &&
@@ -348,6 +461,26 @@ export function App() {
     verdict?.status === 'approved' &&
     Boolean(state?.allowed.includes('open-request')) &&
     Boolean(approvedEntry);
+
+  // Close pending edit form whenever editing becomes disallowed.
+  useEffect(() => {
+    if (!canEditCopy && editingCopy) {
+      setEditingCopy(false);
+      setEditErrors([]);
+    }
+  }, [canEditCopy, editingCopy]);
+
+  // Live memo byte length for Edit a copy form
+  const draftMemoBytes = useMemo(() => {
+    if (!editingCopy || !canEditCopy || !originalEntry) return 0;
+    const sample = formatPaymentMemo(
+      originalEntry.decision.grantId,
+      originalEntry.decision.milestoneId,
+      '0'.repeat(32),
+      draftMemo
+    );
+    return UTF8_ENCODER.encode(sample).length;
+  }, [editingCopy, canEditCopy, originalEntry, draftMemo]);
 
   const badge = payoutBadgeInfo(journalVerify.ok, state?.status, openedInThisSession);
 
@@ -368,6 +501,7 @@ export function App() {
       setNotice({ tone: 'error', text: res.error });
       return false;
     }
+    snapshotTokenRef.current = res.token;
     setStorageError(null);
     setData(nextData);
     return true;
@@ -378,6 +512,8 @@ export function App() {
     setNotice(null);
     setTreasurerError(null);
     if (!canApprove || !activeEntry) return;
+    if (!ensureFreshBeforeMutation()) return;
+
     const keyFixture = DEMO_KEYS[memberId];
     if (!keyFixture) {
       setNotice({ tone: 'error', text: `No DEMO key loaded for member "${memberId}".` });
@@ -416,7 +552,9 @@ export function App() {
 
   function handleSaveCopy(e: FormEvent) {
     e.preventDefault();
-    if (!originalEntry) return;
+    if (!canEditCopy || !originalEntry) return;
+    if (!ensureFreshBeforeMutation()) return;
+
     const candidate: Decision = {
       ...originalEntry.decision,
       recipient: draftRecipient.trim(),
@@ -449,6 +587,7 @@ export function App() {
     setTreasurerError(null);
     setNotice(null);
     if (!canOpenRequest || !approvedEntry) return;
+    if (!ensureFreshBeforeMutation()) return;
 
     try {
       const uri = buildRequest(approvedEntry.decision);
@@ -462,7 +601,9 @@ export function App() {
       if (!check.ok || check.state?.status !== 'request-open' || check.errors.length > 0) {
         setTreasurerError(
           `Refused to open payment request: ${
-            check.errors.length > 0 ? check.errors.join('; ') : `unexpected status ${check.state?.status ?? 'none'}`
+            check.errors.length > 0
+              ? check.errors.join('; ')
+              : `unexpected status ${check.state?.status ?? 'none'}`
           }`
         );
         return;
@@ -470,12 +611,14 @@ export function App() {
       // Persist FIRST — only show link/QR after localStorage write succeeds (ARCHITECTURE.md §5).
       const saved = saveStoredData({ journal: nextJournal, decisions: data.decisions });
       if (!saved.ok) {
-        setTreasurerError(
-          `Storage write failed — payment request NOT shown. ${saved.error}`
-        );
+        setTreasurerError(`Storage write failed — payment request NOT shown. ${saved.error}`);
         return;
       }
+      snapshotTokenRef.current = saved.token;
       setData({ journal: nextJournal, decisions: data.decisions });
+      setEditingCopy(false);
+      setEditErrors([]);
+      clearTreasurerDrafts();
       setOpenedInThisSession(true);
     } catch (err) {
       setTreasurerError(
@@ -488,6 +631,8 @@ export function App() {
     e.preventDefault();
     setTreasurerError(null);
     if (!journalVerify.ok || !state?.allowed.includes('claim-paid')) return;
+    if (!ensureFreshBeforeMutation()) return;
+
     const trimmed = txidInput.trim();
     if (trimmed.length === 0) {
       setTreasurerError('Enter a txid (or a demo txid) before recording payment.');
@@ -506,8 +651,7 @@ export function App() {
         return;
       }
       if (persistNext({ journal: nextJournal, decisions: data.decisions })) {
-        setTxidInput('');
-        setIsDemoTxid(false);
+        clearTreasurerDrafts();
         setOpenedInThisSession(false);
       }
     } catch (err) {
@@ -521,6 +665,8 @@ export function App() {
     e.preventDefault();
     setTreasurerError(null);
     if (!journalVerify.ok || !state?.allowed.includes('cancel')) return;
+    if (!ensureFreshBeforeMutation()) return;
+
     const reason = cancelReason.trim();
     if (reason.length === 0) {
       setTreasurerError('Provide a reason to cancel the open payment request.');
@@ -539,7 +685,7 @@ export function App() {
         return;
       }
       if (persistNext({ journal: nextJournal, decisions: data.decisions })) {
-        setCancelReason('');
+        clearTreasurerDrafts();
         setOpenedInThisSession(false);
       }
     } catch (err) {
@@ -552,6 +698,8 @@ export function App() {
   function handleCloseMilestone() {
     setTreasurerError(null);
     if (!journalVerify.ok || !state?.allowed.includes('close')) return;
+    if (!ensureFreshBeforeMutation()) return;
+
     try {
       const nextJournal = appendEntry(
         data.journal,
@@ -565,6 +713,9 @@ export function App() {
         return;
       }
       if (persistNext({ journal: nextJournal, decisions: data.decisions })) {
+        setEditingCopy(false);
+        setEditErrors([]);
+        clearTreasurerDrafts();
         setOpenedInThisSession(false);
       }
     } catch (err) {
@@ -608,17 +759,25 @@ export function App() {
     e.target.value = '';
     if (!file) return;
 
-    // Never overwrite a local journal whose status is closed (D-21).
-    if (journalVerify.ok && state?.status === 'closed') {
+    // Capture the snapshot token BEFORE async file read.
+    const expectedToken = snapshotTokenRef.current;
+
+    let text: string;
+    try {
+      text = await file.text();
+    } catch (err) {
       setNotice({
         tone: 'error',
-        text: 'Import refused: local milestone journal is already closed and cannot be overwritten.',
+        text: `Failed to read ${file.name}: ${err instanceof Error ? err.message : String(err)}`,
       });
       return;
     }
 
+    // Re-check localStorage synchronously AFTER awaiting file.text().
+    const freshSnap = ensureFreshBeforeMutation(expectedToken);
+    if (!freshSnap) return;
+
     try {
-      const text = await file.text();
       const verified = verifyBundle(text);
       if (verified.code === 2) {
         setNotice({
@@ -629,30 +788,86 @@ export function App() {
       }
 
       const parsed = parseStrictJson(text) as Bundle;
-      const check = verifyJournal(parsed.journal, parsed.decisions);
-      if (!check.ok) {
+      const importCheck = verifyJournal(parsed.journal, parsed.decisions);
+      if (!importCheck.ok) {
         setNotice({
           tone: 'error',
-          text: `Import rejected: ${check.errors.join('; ')}`,
+          text: `Import rejected: ${importCheck.errors.join('; ')}`,
         });
         return;
       }
 
-      const saved = saveStoredData({ journal: parsed.journal, decisions: parsed.decisions });
+      // Enforce local-journal import policy against freshly read storage.
+      if (!freshSnap.load.ok) {
+        setNotice({
+          tone: 'error',
+          text: 'Import refused: local storage is corrupt; use Reset demo first.',
+        });
+        return;
+      }
+      const localData = freshSnap.load.data;
+      const localVerify = verifyJournal(localData.journal, localData.decisions);
+      if (!localVerify.ok || !localVerify.state) {
+        setNotice({
+          tone: 'error',
+          text: 'Import refused: local journal is corrupt; use Reset demo first.',
+        });
+        return;
+      }
+
+      const localStatus = localVerify.state.status;
+      const everRequestedLocally = localData.journal.some(
+        (entry) => entry && entry.type === 'request-opened'
+      );
+      const canReplace =
+        (localStatus === 'voting' || localStatus === 'approved' || localStatus === 'blocked') &&
+        !everRequestedLocally;
+      const importedData: StoredData = {
+        journal: parsed.journal,
+        decisions: parsed.decisions,
+      };
+      const extendsLocal = isStrictExtension(localData, importedData);
+
+      if (!canReplace && !extendsLocal) {
+        if (localStatus === 'closed') {
+          setNotice({
+            tone: 'error',
+            text: 'Import refused: local milestone is closed and cannot be overwritten.',
+          });
+        } else if (localStatus === 'sent-claimed') {
+          setNotice({
+            tone: 'error',
+            text: 'Import refused: local status is sent-claimed; only a strict extension of the local journal is allowed.',
+          });
+        } else if (localStatus === 'request-open') {
+          setNotice({
+            tone: 'error',
+            text: 'Import refused: local status is request-open (needs reconciliation); only a strict extension of the local journal is allowed.',
+          });
+        } else {
+          setNotice({
+            tone: 'error',
+            text: 'Import refused: a payment request was already opened locally; only a strict extension of the local journal is allowed.',
+          });
+        }
+        return;
+      }
+
+      const saved = saveStoredData(importedData);
       if (!saved.ok) {
         setNotice({ tone: 'error', text: saved.error });
         return;
       }
 
+      snapshotTokenRef.current = saved.token;
       setStorageError(null);
-      setData({ journal: parsed.journal, decisions: parsed.decisions });
+      setData(importedData);
       setOpenedInThisSession(false);
       setEditingCopy(false);
-      setTreasurerError(null);
-      const firstDecision = parsed.decisions[0];
-      if (firstDecision) {
-        setSelectedHash(decisionHash(firstDecision));
-      }
+      setEditErrors([]);
+      clearTreasurerDrafts();
+      setSelectedHash(safeFirstDecisionHash(importedData.decisions));
+
       if (verified.code === 0) {
         setNotice({
           tone: 'success',
@@ -673,20 +888,24 @@ export function App() {
   }
 
   function handleConfirmReset() {
-    clearStoredData();
+    if (!ensureFreshBeforeMutation()) return;
     const fresh = createInitialDemoData();
-    saveStoredData(fresh);
+    // Replace atomically and update UI ONLY after storage write succeeds.
+    const saved = saveStoredData(fresh);
+    if (!saved.ok) {
+      setConfirmReset(false);
+      setNotice({ tone: 'error', text: `Reset failed: ${saved.error}` });
+      return;
+    }
+    snapshotTokenRef.current = saved.token;
     setStorageError(null);
     setData(fresh);
-    setSelectedHash(decisionHash(fresh.decisions[0]));
+    setSelectedHash(safeFirstDecisionHash(fresh.decisions));
     setOpenedInThisSession(false);
     setConfirmReset(false);
     setEditingCopy(false);
     setEditErrors([]);
-    setTxidInput('');
-    setIsDemoTxid(false);
-    setCancelReason('');
-    setTreasurerError(null);
+    clearTreasurerDrafts();
     setWalletMemoInput('');
     setNotice({ tone: 'info', text: 'Demo journal reset to initial rules-fixed state.' });
   }
@@ -705,9 +924,111 @@ export function App() {
       { label: 'Orchard receiver', ok: !has('no-orchard') },
       { label: 'Recipient matches approved decision', ok: !has('recipient') },
       { label: 'Amount matches approved decision (exact zat)', ok: !has('amount') },
-      { label: 'Memo matches decision fingerprint & text', ok: !has('memo', 'memo-missing', 'memo-too-long') },
+      {
+        label: 'Memo matches decision fingerprint & text',
+        ok: !has('memo', 'memo-missing', 'memo-too-long'),
+      },
     ];
   }, [openReconcile]);
+
+  // SAFE RECOVERY VIEW for structurally corrupt storage/journal (never dereferences bad entries)
+  if (isCorrupt) {
+    return (
+      <div className="app-shell">
+        <header className="top-header">
+          <div className="header-brand">
+            <div className="brand-row">
+              <h1>ZGrant Guard</h1>
+              <span className="pill pill-demo">TESTNET DEMO</span>
+            </div>
+            <div className="meta-row">
+              <span className="meta-item">
+                <span className="meta-label">Storage</span>
+                <code className="mono">{STORAGE_KEY}</code>
+              </span>
+            </div>
+          </div>
+
+          <div className="header-right">
+            <div className="status-cluster">
+              <span className="status-badge tone-danger" data-testid="header-status">
+                Corrupt journal
+              </span>
+            </div>
+
+            <div className="bundle-actions">
+              <button type="button" className="btn btn-secondary" disabled>
+                Export bundle.json
+              </button>
+              <button type="button" className="btn btn-secondary" disabled>
+                Import bundle.json
+              </button>
+              {!confirmReset ? (
+                <button
+                  type="button"
+                  className="btn btn-ghost-danger"
+                  onClick={() => setConfirmReset(true)}
+                >
+                  Reset demo
+                </button>
+              ) : (
+                <div className="inline-confirm" role="group" aria-label="Confirm reset demo">
+                  <span className="confirm-prompt">Clear local journal?</span>
+                  <button
+                    type="button"
+                    className="btn btn-danger btn-sm"
+                    onClick={handleConfirmReset}
+                  >
+                    Confirm reset
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => setConfirmReset(false)}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </header>
+
+        <div className="banner banner-danger" role="alert">
+          <strong>
+            Journal integrity failure (verifyJournal ok=false) — all actions disabled
+          </strong>
+          <ul className="error-list">
+            {journalVerify.errors.map((err, i) => (
+              <li key={i}>{err}</li>
+            ))}
+          </ul>
+        </div>
+
+        {notice && (
+          <div className={`banner banner-${notice.tone}`} role="status">
+            <span>{notice.text}</span>
+            <button type="button" className="btn-tiny" onClick={() => setNotice(null)}>
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        <main className="card recovery-card">
+          <h2>Safe Recovery Mode</h2>
+          <p>
+            The stored journal in <code className="mono">{STORAGE_KEY}</code> failed structural
+            verification and cannot be trusted. All committee signing, decision editing, payment
+            request, and export actions are disabled.
+          </p>
+          <p className="muted">
+            Use <strong>Reset demo</strong> in the header above to replace the corrupted local
+            storage with a fresh demo journal.
+          </p>
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div className="app-shell">
@@ -752,16 +1073,13 @@ export function App() {
             <span className={`status-badge tone-${badge.tone}`} data-testid="header-status">
               {badge.label}
             </span>
-            {state?.claim?.demo && (
-              <span className="pill pill-warn">DEMO TXID</span>
-            )}
+            {state?.claim?.demo && <span className="pill pill-warn">DEMO TXID</span>}
           </div>
 
           <div className="bundle-actions">
             <button
               type="button"
               className="btn btn-secondary"
-              disabled={isCorrupt}
               onClick={handleExportBundle}
             >
               Export bundle.json
@@ -777,12 +1095,7 @@ export function App() {
             <button
               type="button"
               className="btn btn-secondary"
-              disabled={state?.status === 'closed'}
-              title={
-                state?.status === 'closed'
-                  ? 'Local milestone is closed and cannot be overwritten'
-                  : 'Import a bundle.json file'
-              }
+              title="Import a bundle.json file"
               onClick={() => fileInputRef.current?.click()}
             >
               Import bundle.json
@@ -819,14 +1132,10 @@ export function App() {
         </div>
       </header>
 
-      {/* RED INTEGRITY / SEMANTIC ERROR BANNER */}
-      {(isCorrupt || hasSemanticErrors) && (
+      {/* RED SEMANTIC ERROR BANNER */}
+      {hasSemanticErrors && (
         <div className="banner banner-danger" role="alert">
-          <strong>
-            {isCorrupt
-              ? 'Journal integrity failure (verifyJournal ok=false) — all actions disabled'
-              : 'Journal semantic error — payout blocked'}
-          </strong>
+          <strong>Journal semantic error — payout blocked</strong>
           <ul className="error-list">
             {journalVerify.errors.map((err, i) => (
               <li key={i}>{err}</li>
@@ -839,11 +1148,7 @@ export function App() {
       {notice && (
         <div className={`banner banner-${notice.tone}`} role="status">
           <span>{notice.text}</span>
-          <button
-            type="button"
-            className="btn-tiny"
-            onClick={() => setNotice(null)}
-          >
+          <button type="button" className="btn-tiny" onClick={() => setNotice(null)}>
             Dismiss
           </button>
         </div>
@@ -856,7 +1161,9 @@ export function App() {
           <div className="section-head">
             <div>
               <span className="section-kicker">1 · Committee</span>
-              <h2 id="sec-committee">Quorum &amp; Approvals ({latestRules.threshold} of {latestRules.members.length})</h2>
+              <h2 id="sec-committee">
+                Quorum &amp; Approvals ({latestRules.threshold} of {latestRules.members.length})
+              </h2>
             </div>
             <div className={`verdict-pill tone-${verdictDisplay.tone}`} data-testid="verdict-text">
               {verdictDisplay.text}
@@ -886,9 +1193,7 @@ export function App() {
                       <div className="member-name-row">
                         <strong>{member.name}</strong>
                         {isRecused && (
-                          <span className="pill pill-warn">
-                            Recused on {milestoneId}
-                          </span>
+                          <span className="pill pill-warn">Recused on {milestoneId}</span>
                         )}
                         {hasEquivocated && (
                           <span className="pill pill-danger">Equivocation</span>
@@ -973,8 +1278,8 @@ export function App() {
               })}
             </div>
 
-            {/* Edit a copy inline form */}
-            {editingCopy && (
+            {/* Edit a copy inline form (strictly gated on canEditCopy) */}
+            {editingCopy && canEditCopy && (
               <form className="edit-form" onSubmit={handleSaveCopy}>
                 <div className="edit-form-head">
                   <strong>Create modified decision copy</strong>
@@ -1057,7 +1362,8 @@ export function App() {
                   <dd className="mono break-all">
                     {activeEntry.hash}
                     <span className="tally-inline">
-                      ({tallyByHash.get(activeEntry.hash)?.counted ?? 0} of {latestRules.threshold} votes)
+                      ({tallyByHash.get(activeEntry.hash)?.counted ?? 0} of {latestRules.threshold}{' '}
+                      votes)
                     </span>
                   </dd>
                 </div>
@@ -1069,7 +1375,10 @@ export function App() {
                   <dt>Amount</dt>
                   <dd>
                     <strong className="mono">{activeEntry.decision.amountZat} zat</strong>{' '}
-                    <span className="muted">({formatTaz(activeEntry.decision.amountZat)}, network: {activeEntry.decision.network})</span>
+                    <span className="muted">
+                      ({formatTaz(activeEntry.decision.amountZat)}, network:{' '}
+                      {activeEntry.decision.network})
+                    </span>
                   </dd>
                 </div>
                 <div className="kv-row">
@@ -1084,7 +1393,8 @@ export function App() {
               <div className="diff-panel">
                 <div className="diff-head">
                   <strong>
-                    Changes vs original decision — {tallyByHash.get(activeEntry.hash)?.counted ?? 0} of {latestRules.threshold} votes
+                    Changes vs original decision — {tallyByHash.get(activeEntry.hash)?.counted ?? 0}{' '}
+                    of {latestRules.threshold} votes
                   </strong>
                   <span className="muted">Approvals from the original hash do not transfer.</span>
                 </div>
@@ -1099,7 +1409,9 @@ export function App() {
                   <tbody>
                     {activeDiffs.map((diff) => (
                       <tr key={diff.field}>
-                        <td><code className="mono field-badge">{diff.field}</code></td>
+                        <td>
+                          <code className="mono field-badge">{diff.field}</code>
+                        </td>
                         <td className="mono break-all diff-before">{diff.before}</td>
                         <td className="mono break-all diff-after">{diff.after}</td>
                       </tr>
@@ -1115,7 +1427,8 @@ export function App() {
             <div className="subblock-head">
               <h3>Recorded votes</h3>
               <span className="muted">
-                Eligible on {milestoneId}: {verdict?.eligibleMembers.length ?? 0} of {latestRules.members.length}
+                Eligible on {milestoneId}: {verdict?.eligibleMembers.length ?? 0} of{' '}
+                {latestRules.members.length}
               </span>
             </div>
             <table className="data-table">
@@ -1138,11 +1451,7 @@ export function App() {
                   verdict.perVote.map((vote) => {
                     const decIdx = decisionEntries.findIndex((d) => d.hash === vote.decisionHash);
                     const decLabel =
-                      decIdx === 0
-                        ? 'Original'
-                        : decIdx > 0
-                          ? `Copy #${decIdx}`
-                          : 'Unknown';
+                      decIdx === 0 ? 'Original' : decIdx > 0 ? `Copy #${decIdx}` : 'Unknown';
                     return (
                       <tr key={vote.index}>
                         <td className="mono">{vote.index + 1}</td>
@@ -1253,7 +1562,7 @@ export function App() {
                   <button
                     type="button"
                     className="btn btn-primary"
-                    disabled={!journalVerify.ok || !state.allowed.includes('close')}
+                    disabled={!state.allowed.includes('close')}
                     onClick={handleCloseMilestone}
                   >
                     Close milestone
@@ -1266,13 +1575,19 @@ export function App() {
             {state?.status === 'request-open' && state.openRequest && (
               <div className="treasurer-block">
                 {!openedInThisSession && (
-                  <div className="callout callout-warn" role="alert" data-testid="reconciliation-banner">
+                  <div
+                    className="callout callout-warn"
+                    role="alert"
+                    data-testid="reconciliation-banner"
+                  >
                     <strong>
-                      Needs reconciliation — enter the txid or cancel with a reason; a new request is not possible
+                      Needs reconciliation — enter the txid or cancel with a reason; a new request
+                      is not possible
                     </strong>
                     <p>
                       A payment request was already opened in the journal before this page load
-                      (decision <code className="mono">{shortHash(state.openRequest.decisionHash)}</code>).
+                      (decision{' '}
+                      <code className="mono">{shortHash(state.openRequest.decisionHash)}</code>).
                       Confirm whether it was sent or cancel it before proceeding.
                     </p>
                   </div>
@@ -1369,9 +1684,7 @@ export function App() {
                       type="submit"
                       className="btn btn-primary btn-sm"
                       disabled={
-                        !journalVerify.ok ||
-                        !state.allowed.includes('claim-paid') ||
-                        txidInput.trim().length === 0
+                        !state.allowed.includes('claim-paid') || txidInput.trim().length === 0
                       }
                     >
                       Mark as sent (paid-claimed)
@@ -1395,9 +1708,7 @@ export function App() {
                       type="submit"
                       className="btn btn-secondary btn-sm"
                       disabled={
-                        !journalVerify.ok ||
-                        !state.allowed.includes('cancel') ||
-                        cancelReason.trim().length === 0
+                        !state.allowed.includes('cancel') || cancelReason.trim().length === 0
                       }
                     >
                       Cancel request
@@ -1415,28 +1726,43 @@ export function App() {
               <div className="treasurer-block">
                 {state?.status === 'approved' && approvedEntry ? (
                   <>
-                    <div className="callout callout-success">
-                      <strong>Ready to open ZIP-321 payment request</strong>
-                      <p>
-                        Approved decision <code className="mono">{shortHash(approvedEntry.hash)}</code>{' '}
-                        for <strong className="mono">{approvedEntry.decision.amountZat} zat</strong>{' '}
-                        ({formatTaz(approvedEntry.decision.amountZat)}).
-                      </p>
+                    <div className="callout callout-success" data-testid="approved-summary">
+                      <strong>Approved decision ready for ZIP-321 payment request</strong>
+                      <div className="approved-details">
+                        <div>
+                          <span className="meta-label">Hash: </span>
+                          <code className="mono" title={approvedEntry.hash}>
+                            {shortHash(approvedEntry.hash)}
+                          </code>
+                        </div>
+                        <div>
+                          <span className="meta-label">Amount: </span>
+                          <strong className="mono">{approvedEntry.decision.amountZat} zat</strong>{' '}
+                          <span>({formatTaz(approvedEntry.decision.amountZat)})</span>
+                        </div>
+                        <div>
+                          <span className="meta-label">Recipient: </span>
+                          <code className="mono break-all">{approvedEntry.decision.recipient}</code>
+                        </div>
+                      </div>
                     </div>
-                    {isViewingModified && (
-                      <div className="callout callout-warn">
-                        You are viewing an unapproved modified copy in Committee. Opening a request
-                        always uses the approved decision only.
+                    {isSelectedDifferentFromApproved && activeEntry && (
+                      <div className="callout callout-warn" data-testid="selection-mismatch-warn">
+                        <strong>Selected version differs from the approved decision</strong>
+                        <p>
+                          Committee is currently displaying{' '}
+                          <code className="mono">{shortHash(activeEntry.hash)}</code>, which is not
+                          approved. Opening a payment request targets the approved decision{' '}
+                          <code className="mono">{shortHash(approvedEntry.hash)}</code> shown above.
+                        </p>
                       </div>
                     )}
                   </>
                 ) : (
                   <p className="muted">
-                    {isCorrupt
-                      ? 'Actions disabled until journal integrity error is resolved.'
-                      : state?.status === 'blocked'
-                        ? 'Payout is blocked. Resolve conflict or journal error before opening a request.'
-                        : 'Waiting for committee quorum. Payment request opens only when one decision reaches threshold.'}
+                    {state?.status === 'blocked'
+                      ? 'Payout is blocked. Resolve conflict or journal error before opening a request.'
+                      : 'Waiting for committee quorum. Payment request opens only when one decision reaches threshold.'}
                   </p>
                 )}
 
@@ -1541,14 +1867,17 @@ export function App() {
                     <strong>Malformed memo — no valid ZGG1 header found</strong>
                     <p>
                       Expected line 1 in format{' '}
-                      <code className="mono">ZGG1;g=&lt;grant&gt;;m=&lt;milestone&gt;;d=&lt;32 hex&gt;</code>.
+                      <code className="mono">
+                        ZGG1;g=&lt;grant&gt;;m=&lt;milestone&gt;;d=&lt;32 hex&gt;
+                      </code>
+                      .
                     </p>
                   </>
                 )}
                 {walletMemoResult.header && (
                   <div className="header-parsed mono">
-                    g={walletMemoResult.header.grantId} · m={walletMemoResult.header.milestoneId} · d=
-                    {walletMemoResult.header.fingerprint}
+                    g={walletMemoResult.header.grantId} · m={walletMemoResult.header.milestoneId} ·
+                    d={walletMemoResult.header.fingerprint}
                   </div>
                 )}
               </div>
@@ -1585,7 +1914,9 @@ export function App() {
                 return (
                   <tr key={idx}>
                     <td className="mono">{entry.seq}</td>
-                    <td><code className="mono">{entry.type}</code></td>
+                    <td>
+                      <code className="mono">{entry.type}</code>
+                    </td>
                     <td className="mono muted">{entry.at}</td>
                     <td className="mono">{hash}</td>
                   </tr>

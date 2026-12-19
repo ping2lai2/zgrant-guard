@@ -808,6 +808,18 @@ code,
   font-size: 13px;
 }
 
+.approved-details {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12.5px;
+  margin-top: 2px;
+}
+
+.recovery-card {
+  gap: 10px;
+}
+
 .callout-success {
   background: var(--success-bg);
   border-color: var(--success-border);
