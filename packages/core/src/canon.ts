@@ -163,8 +163,16 @@ export function parseStrictJson(text: string): unknown {
     if (ch === '"') return parseString();
     const m = /^(?:true|false|null|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?)/.exec(text.slice(i, i + 400));
     if (!m) return fail('unexpected token');
-    i += m[0].length;
-    return JSON.parse(m[0]);
+    const tok = m[0];
+    // Our documents carry only small integers (amounts are strings). Reject fractions/exponents
+    // and unsafe integers at the token level: Number conversion would silently round them
+    // (e.g. 2.00000000000000001 -> 2, 1e-400 -> 0) and make a forged value look valid.
+    if (tok !== 'true' && tok !== 'false' && tok !== 'null') {
+      if (!/^-?(?:0|[1-9]\d*)$/.test(tok)) fail('only integer numbers are allowed');
+      if (tok === '-0' || !Number.isSafeInteger(Number(tok))) fail('number out of safe integer range');
+    }
+    i += tok.length;
+    return JSON.parse(tok);
   };
   const value = parseValue(0);
   ws();

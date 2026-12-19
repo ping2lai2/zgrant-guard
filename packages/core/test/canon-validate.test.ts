@@ -36,11 +36,16 @@ describe('canon', () => {
     expect(rulesHash({ ...rules, recusals: [] })).not.toBe(rulesHash(rules));
   });
   it('parseStrictJson matches JSON.parse and rejects duplicate keys', () => {
-    const text = JSON.stringify({ a: [1, { b: 'x\\"y' }], c: null, d: true, e: -1.5e3 });
+    const text = JSON.stringify({ a: [1, { b: 'x\\"y' }], c: null, d: true, e: -1500 });
     expect(parseStrictJson(text)).toEqual(JSON.parse(text));
     expect(() => parseStrictJson('{"a":1,"a":2}')).toThrow(/duplicate/);
     expect(() => parseStrictJson('{"a":{"b":1,"b":1}}')).toThrow(/duplicate/);
     expect(() => parseStrictJson('{"a":1} x')).toThrow();
+    // fractions/exponents/unsafe integers would be rounded by Number(): reject at token level
+    for (const bad of ['{"t":2.00000000000000001}', '{"s":1e-400}', '{"s":0.0}', '{"s":1E2}', '{"s":9007199254740993}', '{"s":-0}']) {
+      expect(() => parseStrictJson(bad), bad).toThrow();
+    }
+    expect(parseStrictJson('{"s":-7,"t":9007199254740991}')).toEqual({ s: -7, t: 9007199254740991 });
     const proto = parseStrictJson('{"__proto__":{"x":1}}') as Record<string, unknown>;
     expect(Object.keys(proto)).toEqual(['__proto__']);
     expect(({} as Record<string, unknown>).x).toBeUndefined();
