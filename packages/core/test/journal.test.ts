@@ -103,8 +103,24 @@ describe('appendEntry and entryHash — structural rules', () => {
     expect(() => appendEntry(open, 'cancelled', { reason: '' }, AT)).toThrow();
     expect(() => appendEntry(open, 'cancelled', { reason: 'r'.repeat(201) }, AT)).toThrow();
     expect(() => appendEntry(open, 'cancelled', { reason: 'ok', extra: 1 } as unknown as JournalPayloads['cancelled'], AT)).toThrow();
-    expect(() => appendEntry(open, 'request-opened', { decisionHash: 'bad', uri: 'zcash:x' }, AT)).toThrow();
-    expect(() => appendEntry(open, 'request-opened', { decisionHash: decisionHash(decision), uri: '' }, AT)).toThrow();
+    const approved = approvedJournal();
+    expect(() =>
+      appendEntry(approved, 'request-opened', { decisionHash: 'bad', uri: 'zcash:x' }, AT)
+    ).toThrow(/decisionHash must be 64 lowercase hex/);
+    expect(() =>
+      appendEntry(approved, 'request-opened', { decisionHash: decisionHash(decision), uri: '' }, AT)
+    ).toThrow(/uri must be a non-empty string/);
+    expect(() =>
+      appendEntry(
+        approved,
+        'request-opened',
+        { decisionHash: decisionHash(decision) } as unknown as JournalPayloads['request-opened'],
+        AT
+      )
+    ).toThrow(/must have only decisionHash and uri/);
+    expect(() =>
+      appendEntry(approved, 'request-opened', { decisionHash: 'bad', uri: '' }, AT)
+    ).toThrow(/decisionHash must be 64 lowercase hex/);
     const claimed = appendEntry(open, 'paid-claimed', { txid: 'tx-1', demo: true }, AT);
     expect(() => appendEntry(claimed, 'closed', { extra: true } as unknown as JournalPayloads['closed'], AT)).toThrow();
     expect(() => appendEntry(startJournal(), 'approval', approve('boris'), '')).toThrow();
@@ -334,5 +350,27 @@ describe('verifyJournal — status, invariants and semantics', () => {
     expect(res.state?.status).toBe('blocked');
     expect(res.state?.allowed).toEqual([]);
     expect(res.errors.join('\n')).toContain('conflict');
+  });
+
+  it('semantic errors take priority over closed and sent-claimed statuses', () => {
+    let journal = approvedJournal();
+    journal = appendEntry(
+      journal,
+      'request-opened',
+      { decisionHash: decisionHash(decision), uri: decisionUri(tampered) },
+      AT
+    );
+    journal = appendEntry(journal, 'paid-claimed', { txid: 'demo-txid-0001', demo: true }, AT);
+    const claimed = verifyJournal(journal, [decision]);
+    expect(claimed.ok).toBe(true);
+    expect(claimed.state?.status).toBe('blocked');
+    expect(claimed.state?.allowed).toEqual([]);
+
+    journal = appendEntry(journal, 'closed', {}, AT);
+    const closed = verifyJournal(journal, [decision]);
+    expect(closed.ok).toBe(true);
+    expect(closed.errors.join('\n')).toContain('uri does not match');
+    expect(closed.state?.status).toBe('blocked');
+    expect(closed.state?.allowed).toEqual([]);
   });
 });

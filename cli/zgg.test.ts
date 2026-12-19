@@ -50,6 +50,11 @@ function runCli(args: string[]) {
   return spawnSync(process.execPath, [CLI, ...args], { cwd: ROOT, encoding: 'utf8' });
 }
 
+const RAW_CONTROL_RE = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/;
+function expectNoRawControls(text: string): void {
+  expect(text).not.toMatch(RAW_CONTROL_RE);
+}
+
 const AT = '2026-12-20T00:00:00Z';
 const approval = (memberId: 'aliya' | 'boris' | 'dana', target: Decision = decision): Approval =>
   signDecision(decisionHash(target), memberId, hexToBytes(keys[memberId].secretKey));
@@ -99,6 +104,16 @@ describe('zgg CLI — verify', () => {
     expect(wrong.stdout).toContain('failed');
     expect(wrong.stdout).toContain('pinned: false');
     expect(wrong.stdout).toContain('rulesHash does not match --expect-rules');
+
+    for (const malformed of ['oops', 'A'.repeat(64), '0'.repeat(63)]) {
+      const badPin = runCli(['verify', bundlePath, '--expect-rules', malformed]);
+      expect(badPin.status).toBe(2);
+      expect(badPin.stderr).toContain('Usage:');
+      expect(badPin.stdout).toBe('');
+    }
+    const badPinEq = runCli(['verify', bundlePath, `--expect-rules=${'oops'}`]);
+    expect(badPinEq.status).toBe(2);
+    expect(badPinEq.stderr).toContain('Usage:');
   });
 
   it('verify prints approval-only for a quorum without a request', () => {
@@ -144,6 +159,34 @@ describe('zgg CLI — verify', () => {
     const dup = runCli(['verify', dupPath]);
     expect(dup.status).toBe(2);
     expect(dup.stdout).toContain('corrupt');
+
+    const tamperedFixturePath = fileURLToPath(
+      new URL('../fixtures/demo/bundle.tampered.json', import.meta.url)
+    );
+    const tamperedFixture = runCli(['verify', tamperedFixturePath]);
+    expect(tamperedFixture.status).toBe(1);
+    expect(tamperedFixture.stdout).toContain('failed');
+    expect(tamperedFixture.stdout).toContain('state: blocked');
+  });
+
+  it('escapes control characters in bundle diagnostics and unreadable paths', () => {
+    const weirdMissing = join(dir, 'missing\n\u001b[31m.json');
+    const missing = runCli(['verify', weirdMissing]);
+    expect(missing.status).toBe(2);
+    expect(missing.stderr).toContain('cannot read');
+    expectNoRawControls(missing.stderr);
+    expect(missing.stderr).toContain('\\u001b');
+
+    const dupWeirdText = JSON.stringify(exportBundle(fullJournal(), [decision])).replace(
+      '"v":1',
+      '"v":1,"x\\n\\u001bdup":1,"x\\n\\u001bdup":2'
+    );
+    const dupWeirdPath = tempFile('dup-weird.bundle.json', dupWeirdText);
+    const dupWeird = runCli(['verify', dupWeirdPath]);
+    expect(dupWeird.status).toBe(2);
+    expect(dupWeird.stdout).toContain('corrupt');
+    expectNoRawControls(dupWeird.stdout);
+    expect(dupWeird.stdout).toContain('\\u001b');
   });
 });
 
@@ -175,6 +218,52 @@ describe('zgg CLI — sign, keygen, demo-keys and usage', () => {
     const missingKey = runCli(['sign', decisionPath]);
     expect(missingKey.status).toBe(2);
     expect(missingKey.stderr).toContain('Usage:');
+
+    const evilKey = 'x\n\u001b[31mINJECTED';
+    const evilDecisionPath = tempFile(
+      'evil-decision.json',
+      JSON.stringify({ ...decision, [evilKey]: 1 })
+    );
+    const evilDecision = runCli(['sign', evilDecisionPath, '--key', keyPath]);
+    expect(evilDecision.status).toBe(2);
+    expect(evilDecision.stderr).toContain('invalid decision');
+    expect(evilDecision.stderr).not.toContain('\u001b');
+    expect(evilDecision.stderr).toContain('\\u001b');
+    expectNoRawControls(evilDecision.stderr);
+    expect(evilDecision.stdout).toBe('');
+  });
+
+  it('sign never prints key-file contents or raw controls from key-file errors', () => {
+    const decisionPath = tempFile('decision.json', fixtureText('decision.json'));
+
+    const dupMarker = tempFile(
+      'dup-marker.key.json',
+      '{"memberId":"boris","secretKey":"MARKER_KEY_ONE","secretKey":"MARKER_KEY_TWO"}'
+    );
+    const dupRes = runCli(['sign', decisionPath, '--key', dupMarker]);
+    expect(dupRes.status).toBe(2);
+    expect(dupRes.stderr).toContain('invalid key JSON');
+    expect(dupRes.stderr).not.toContain('MARKER_KEY');
+    expect(dupRes.stderr).not.toContain('secretKey');
+    expectNoRawControls(dupRes.stderr);
+
+    const markerPath = tempFile(
+      'marker.key.json',
+      JSON.stringify({ memberId: 'boris', secretKey: 'MARKER_KEY_THREE' })
+    );
+    const markerRes = runCli(['sign', decisionPath, '--key', markerPath]);
+    expect(markerRes.status).toBe(2);
+    expect(markerRes.stderr).not.toContain('MARKER_KEY');
+    expectNoRawControls(markerRes.stderr);
+
+    const evilDupText = '{"memberId":"boris","bad\\n\\u001b":1,"bad\\n\\u001b":2}';
+    const evilDupPath = tempFile('evil-dup.key.json', evilDupText);
+    const evilDup = runCli(['sign', decisionPath, '--key', evilDupPath]);
+    expect(evilDup.status).toBe(2);
+    expect(evilDup.stderr).toContain('invalid key JSON');
+    expect(evilDup.stderr).not.toContain('\\u001b');
+    expect(evilDup.stderr).not.toContain('\u001b');
+    expectNoRawControls(evilDup.stderr);
   });
 
   it('keygen prints a fresh key pair and warns to keep the secret key private', () => {
