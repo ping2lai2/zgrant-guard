@@ -1,3 +1,13 @@
-// Placeholder app entry — replaced by T4 (single-page UI).
-const root = document.getElementById('root');
-if (root) root.textContent = 'ZGrant Guard — UI coming in T4';
+import { StrictMode } from 'react';
+import { createRoot } from 'react-dom/client';
+import { App } from './App.tsx';
+import './styles.css';
+
+const rootEl = document.getElementById('root');
+if (rootEl) {
+  createRoot(rootEl).render(
+    <StrictMode>
+      <App />
+    </StrictMode>
+  );
+}

@@ -1,0 +1,1630 @@
+import { useMemo, useRef, useState } from 'react';
+import type { ChangeEvent, FormEvent } from 'react';
+import {
+  MAX_MEMO_BYTES,
+  appendEntry,
+  buildRequest,
+  checkWalletMemo,
+  decisionHash,
+  diffDecisions,
+  entryHash,
+  exportBundle,
+  fingerprintOf,
+  formatPaymentMemo,
+  hexToBytes,
+  parseStrictJson,
+  paymentMemo,
+  reconcile,
+  rulesHash,
+  signDecision,
+  validateDecision,
+  verifyBundle,
+  verifyJournal,
+} from './core.ts';
+import type {
+  Bundle,
+  Decision,
+  Hex,
+  JournalEntry,
+  JournalVerifyResult,
+  PayoutStatus,
+  ReconcileProblem,
+  Rules,
+  VoteStatus,
+} from './core.ts';
+import { DEMO_DECISION, DEMO_KEYS, DEMO_RULES, DEMO_TAMPERED_DECISION } from './demo-fixtures.ts';
+import { QrCode } from './QrCode.tsx';
+import {
+  clearStoredData,
+  createInitialDemoData,
+  loadStoredData,
+  saveStoredData,
+} from './storage.ts';
+import type { StoredData } from './storage.ts';
+
+const UTF8_ENCODER = new TextEncoder();
+
+function shortHash(hex: string): string {
+  if (hex.length <= 18) return hex;
+  return `${hex.slice(0, 10)}…${hex.slice(-8)}`;
+}
+
+function formatTaz(amountZat: string): string {
+  try {
+    const zat = BigInt(amountZat);
+    const whole = zat / 100_000_000n;
+    const frac = (zat % 100_000_000n).toString().padStart(8, '0').replace(/0+$/, '');
+    return frac.length > 0 ? `${whole.toString()}.${frac} TAZ` : `${whole.toString()} TAZ`;
+  } catch {
+    return `${amountZat} zat`;
+  }
+}
+
+function memberShortName(name: string): string {
+  return name.replace(/\s*\(DEMO\)$/i, '');
+}
+
+function voteStatusLabel(status: VoteStatus): string {
+  switch (status) {
+    case 'counted':
+      return 'Counted';
+    case 'recused':
+      return 'Recused — not counted: conflict of interest';
+    case 'duplicate':
+      return 'Duplicate (already counted)';
+    case 'rejected':
+      return 'Rejected (invalid signature or unknown key)';
+    case 'rules-mismatch':
+      return 'Rules mismatch (old rules version)';
+    case 'unknown-decision':
+      return 'Unknown decision';
+  }
+}
+
+function payoutBadgeInfo(
+  ok: boolean,
+  status: PayoutStatus | undefined,
+  openedInThisSession: boolean
+): { label: string; tone: string } {
+  if (!ok || !status) return { label: 'Corrupt journal', tone: 'danger' };
+  switch (status) {
+    case 'voting':
+      return { label: 'Voting', tone: 'info' };
+    case 'approved':
+      return { label: 'Approved', tone: 'success' };
+    case 'request-open':
+      return openedInThisSession
+        ? { label: 'Request open', tone: 'warn' }
+        : { label: 'Needs reconciliation', tone: 'warn' };
+    case 'sent-claimed':
+      return { label: 'Sent (claimed)', tone: 'info' };
+    case 'closed':
+      return { label: 'Closed', tone: 'closed' };
+    case 'blocked':
+      return { label: 'Blocked', tone: 'danger' };
+  }
+}
+
+function getLatestRules(journal: JournalEntry[]): Rules | null {
+  for (let i = journal.length - 1; i >= 0; i--) {
+    const entry = journal[i];
+    if (entry && entry.type === 'rules-fixed' && entry.payload?.rules) {
+      return entry.payload.rules;
+    }
+  }
+  return null;
+}
+
+function splitPaymentMemo(memo: string): { header: string; body: string } {
+  const nl = memo.indexOf('\n');
+  if (nl === -1) return { header: memo, body: '' };
+  return { header: memo.slice(0, nl), body: memo.slice(nl + 1) };
+}
+
+interface Notice {
+  tone: 'info' | 'success' | 'warn' | 'error';
+  text: string;
+}
+
+interface InitialBoot {
+  data: StoredData;
+  storageError: string | null;
+}
+
+function bootState(): InitialBoot {
+  const loaded = loadStoredData();
+  if (!loaded.ok) {
+    return {
+      data: { journal: [], decisions: [] },
+      storageError: loaded.error,
+    };
+  }
+  if (loaded.fresh) {
+    // Persist initial demo state so storage key zgg:v1 is initialized cleanly.
+    saveStoredData(loaded.data);
+  }
+  return {
+    data: loaded.data,
+    storageError: null,
+  };
+}
+
+export function App() {
+  const [boot] = useState<InitialBoot>(bootState);
+  const [data, setData] = useState<StoredData>(boot.data);
+  const [storageError, setStorageError] = useState<string | null>(boot.storageError);
+  const [selectedHash, setSelectedHash] = useState<Hex>(() => {
+    const first = boot.data.decisions[0];
+    if (!first) return '';
+    try {
+      return decisionHash(first);
+    } catch {
+      return '';
+    }
+  });
+
+  // Session-only flag: NOT stored in localStorage. Resets to false on page reload or bundle import.
+  const [openedInThisSession, setOpenedInThisSession] = useState(false);
+
+  // Copy-to-clipboard transient state
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  // Bundle / action feedback notice
+  const [notice, setNotice] = useState<Notice | null>(null);
+
+  // Inline two-step reset confirmation (never use window.confirm)
+  const [confirmReset, setConfirmReset] = useState(false);
+
+  // Committee "Edit a copy" form state
+  const [editingCopy, setEditingCopy] = useState(false);
+  const [draftRecipient, setDraftRecipient] = useState('');
+  const [draftAmountZat, setDraftAmountZat] = useState('');
+  const [draftMemo, setDraftMemo] = useState('');
+  const [editErrors, setEditErrors] = useState<string[]>([]);
+
+  // Treasurer inputs
+  const [txidInput, setTxidInput] = useState('');
+  const [isDemoTxid, setIsDemoTxid] = useState(false);
+  const [cancelReason, setCancelReason] = useState('');
+  const [treasurerError, setTreasurerError] = useState<string | null>(null);
+
+  // Section 3: Verify memo input
+  const [walletMemoInput, setWalletMemoInput] = useState('');
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Always derive verification & payout state strictly from the journal.
+  const journalVerify: JournalVerifyResult = useMemo(() => {
+    if (storageError) {
+      return { ok: false, errors: [storageError] };
+    }
+    return verifyJournal(data.journal, data.decisions);
+  }, [data.journal, data.decisions, storageError]);
+
+  const state = journalVerify.ok ? journalVerify.state : undefined;
+  const verdict = state?.verdict;
+  const latestRules = useMemo(
+    () => getLatestRules(data.journal) ?? DEMO_RULES,
+    [data.journal]
+  );
+
+  const currentRulesHash = useMemo(() => {
+    if (verdict?.rulesHash) return verdict.rulesHash;
+    try {
+      return rulesHash(latestRules);
+    } catch {
+      return '';
+    }
+  }, [verdict, latestRules]);
+
+  const decisionEntries = useMemo(() => {
+    return data.decisions.map((decision, idx) => {
+      let hash: Hex = '';
+      try {
+        hash = decisionHash(decision);
+      } catch {
+        hash = `invalid-${idx}`;
+      }
+      return { decision, hash, index: idx };
+    });
+  }, [data.decisions]);
+
+  const originalEntry = decisionEntries[0];
+  const activeEntry =
+    decisionEntries.find((d) => d.hash === selectedHash) ?? originalEntry;
+  const approvedEntry = verdict?.approvedHash
+    ? decisionEntries.find((d) => d.hash === verdict.approvedHash)
+    : undefined;
+  const openRequestEntry = state?.openRequest
+    ? decisionEntries.find((d) => d.hash === state.openRequest?.decisionHash)
+    : undefined;
+
+  const milestoneId = originalEntry?.decision.milestoneId ?? DEMO_DECISION.milestoneId;
+  const recusedSet = useMemo(() => {
+    return new Set(
+      latestRules.recusals
+        .filter((r) => r.milestoneId === milestoneId)
+        .map((r) => r.memberId)
+    );
+  }, [latestRules, milestoneId]);
+
+  const memberNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const m of latestRules.members) {
+      map.set(m.id, m.name);
+    }
+    return map;
+  }, [latestRules]);
+
+  const tallyByHash = useMemo(() => {
+    const map = new Map<Hex, { counted: number; memberIds: string[] }>();
+    if (verdict) {
+      for (const t of verdict.tallies) {
+        map.set(t.decisionHash, { counted: t.counted, memberIds: t.memberIds });
+      }
+    }
+    return map;
+  }, [verdict]);
+
+  const isViewingModified =
+    Boolean(activeEntry && originalEntry && activeEntry.hash !== originalEntry.hash);
+
+  const activeDiffs = useMemo(() => {
+    if (!isViewingModified || !originalEntry || !activeEntry) return [];
+    return diffDecisions(originalEntry.decision, activeEntry.decision);
+  }, [isViewingModified, originalEntry, activeEntry]);
+
+  // Verdict text required by the demo script & spec
+  const verdictDisplay = useMemo(() => {
+    if (!verdict) {
+      return { text: 'Journal invalid — verdict unavailable', tone: 'danger' };
+    }
+    if (verdict.status === 'approved') {
+      return { text: 'Quorum reached', tone: 'success' };
+    }
+    if (verdict.status === 'conflict') {
+      return { text: 'Conflict of decisions — payout stopped', tone: 'danger' };
+    }
+    if (verdict.status === 'unreachable') {
+      return { text: 'Quorum unreachable', tone: 'danger' };
+    }
+    const maxCounted = verdict.tallies.reduce((acc, t) => Math.max(acc, t.counted), 0);
+    return {
+      text: `${maxCounted} of ${verdict.threshold} — payout stopped`,
+      tone: 'warn',
+    };
+  }, [verdict]);
+
+  // Reconcile the open request (when present)
+  const openReconcile = useMemo(() => {
+    if (!state?.openRequest || !openRequestEntry) return null;
+    return reconcile(state.openRequest.uri, openRequestEntry.decision);
+  }, [state?.openRequest, openRequestEntry]);
+
+  const activePaymentMemo = useMemo(() => {
+    const target = openRequestEntry ?? approvedEntry;
+    if (!target) return null;
+    try {
+      return paymentMemo(target.decision);
+    } catch {
+      return null;
+    }
+  }, [openRequestEntry, approvedEntry]);
+
+  // Target decision for Section 3 (Verify memo)
+  const verifyMemoTarget = approvedEntry ?? openRequestEntry ?? activeEntry;
+  const walletMemoResult = useMemo(() => {
+    if (!verifyMemoTarget || walletMemoInput.trim().length === 0) return null;
+    return checkWalletMemo(walletMemoInput, verifyMemoTarget.decision);
+  }, [walletMemoInput, verifyMemoTarget]);
+
+  // Live memo byte length for Edit a copy form
+  const draftMemoBytes = useMemo(() => {
+    if (!editingCopy || !originalEntry) return 0;
+    const sample = formatPaymentMemo(
+      originalEntry.decision.grantId,
+      originalEntry.decision.milestoneId,
+      '0'.repeat(32),
+      draftMemo
+    );
+    return UTF8_ENCODER.encode(sample).length;
+  }, [editingCopy, originalEntry, draftMemo]);
+
+  const isCorrupt = !journalVerify.ok;
+  const hasSemanticErrors = journalVerify.ok && journalVerify.errors.length > 0;
+  const canApprove =
+    journalVerify.ok &&
+    Boolean(state?.allowed.includes('approve')) &&
+    Boolean(activeEntry);
+  const canEditCopy =
+    journalVerify.ok &&
+    Boolean(originalEntry) &&
+    state?.status !== 'closed' &&
+    state?.status !== 'request-open' &&
+    state?.status !== 'sent-claimed';
+  const canOpenRequest =
+    journalVerify.ok &&
+    journalVerify.errors.length === 0 &&
+    verdict?.status === 'approved' &&
+    Boolean(state?.allowed.includes('open-request')) &&
+    Boolean(approvedEntry);
+
+  const badge = payoutBadgeInfo(journalVerify.ok, state?.status, openedInThisSession);
+
+  function copyText(text: string, key: string) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      void navigator.clipboard.writeText(text).then(() => {
+        setCopiedKey(key);
+        window.setTimeout(() => {
+          setCopiedKey((prev) => (prev === key ? null : prev));
+        }, 1600);
+      });
+    }
+  }
+
+  function persistNext(nextData: StoredData): boolean {
+    const res = saveStoredData(nextData);
+    if (!res.ok) {
+      setNotice({ tone: 'error', text: res.error });
+      return false;
+    }
+    setStorageError(null);
+    setData(nextData);
+    return true;
+  }
+
+  // --- Committee actions ---
+  function handleSign(memberId: string) {
+    setNotice(null);
+    setTreasurerError(null);
+    if (!canApprove || !activeEntry) return;
+    const keyFixture = DEMO_KEYS[memberId];
+    if (!keyFixture) {
+      setNotice({ tone: 'error', text: `No DEMO key loaded for member "${memberId}".` });
+      return;
+    }
+    try {
+      const approval = signDecision(activeEntry.hash, memberId, hexToBytes(keyFixture.secretKey));
+      const nextJournal = appendEntry(
+        data.journal,
+        'approval',
+        approval,
+        new Date().toISOString()
+      );
+      const check = verifyJournal(nextJournal, data.decisions);
+      if (!check.ok) {
+        setNotice({ tone: 'error', text: `Approval rejected: ${check.errors.join('; ')}` });
+        return;
+      }
+      persistNext({ journal: nextJournal, decisions: data.decisions });
+    } catch (err) {
+      setNotice({
+        tone: 'error',
+        text: `Failed to sign: ${err instanceof Error ? err.message : String(err)}`,
+      });
+    }
+  }
+
+  function handleStartEditCopy() {
+    if (!canEditCopy || !originalEntry) return;
+    setDraftRecipient(originalEntry.decision.recipient);
+    setDraftAmountZat(originalEntry.decision.amountZat);
+    setDraftMemo(originalEntry.decision.memo);
+    setEditErrors([]);
+    setEditingCopy(true);
+  }
+
+  function handleSaveCopy(e: FormEvent) {
+    e.preventDefault();
+    if (!originalEntry) return;
+    const candidate: Decision = {
+      ...originalEntry.decision,
+      recipient: draftRecipient.trim(),
+      amountZat: draftAmountZat.trim(),
+      memo: draftMemo,
+    };
+    const checked = validateDecision(candidate, latestRules);
+    if (!checked.ok) {
+      setEditErrors(checked.errors);
+      return;
+    }
+    const nextHash = decisionHash(checked.value);
+    const alreadyExists = decisionEntries.some((d) => d.hash === nextHash);
+    if (alreadyExists) {
+      setSelectedHash(nextHash);
+      setEditingCopy(false);
+      setEditErrors([]);
+      return;
+    }
+    const nextDecisions = [...data.decisions, checked.value];
+    if (persistNext({ journal: data.journal, decisions: nextDecisions })) {
+      setSelectedHash(nextHash);
+      setEditingCopy(false);
+      setEditErrors([]);
+    }
+  }
+
+  // --- Treasurer actions ---
+  function handleOpenPaymentRequest() {
+    setTreasurerError(null);
+    setNotice(null);
+    if (!canOpenRequest || !approvedEntry) return;
+
+    try {
+      const uri = buildRequest(approvedEntry.decision);
+      const nextJournal = appendEntry(
+        data.journal,
+        'request-opened',
+        { decisionHash: approvedEntry.hash, uri },
+        new Date().toISOString()
+      );
+      const check = verifyJournal(nextJournal, data.decisions);
+      if (!check.ok || check.state?.status !== 'request-open' || check.errors.length > 0) {
+        setTreasurerError(
+          `Refused to open payment request: ${
+            check.errors.length > 0 ? check.errors.join('; ') : `unexpected status ${check.state?.status ?? 'none'}`
+          }`
+        );
+        return;
+      }
+      // Persist FIRST — only show link/QR after localStorage write succeeds (ARCHITECTURE.md §5).
+      const saved = saveStoredData({ journal: nextJournal, decisions: data.decisions });
+      if (!saved.ok) {
+        setTreasurerError(
+          `Storage write failed — payment request NOT shown. ${saved.error}`
+        );
+        return;
+      }
+      setData({ journal: nextJournal, decisions: data.decisions });
+      setOpenedInThisSession(true);
+    } catch (err) {
+      setTreasurerError(
+        `Failed to build payment request: ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
+  }
+
+  function handleClaimPaid(e: FormEvent) {
+    e.preventDefault();
+    setTreasurerError(null);
+    if (!journalVerify.ok || !state?.allowed.includes('claim-paid')) return;
+    const trimmed = txidInput.trim();
+    if (trimmed.length === 0) {
+      setTreasurerError('Enter a txid (or a demo txid) before recording payment.');
+      return;
+    }
+    try {
+      const nextJournal = appendEntry(
+        data.journal,
+        'paid-claimed',
+        { txid: trimmed, demo: isDemoTxid },
+        new Date().toISOString()
+      );
+      const check = verifyJournal(nextJournal, data.decisions);
+      if (!check.ok || check.errors.length > 0) {
+        setTreasurerError(`Cannot record payment: ${check.errors.join('; ')}`);
+        return;
+      }
+      if (persistNext({ journal: nextJournal, decisions: data.decisions })) {
+        setTxidInput('');
+        setIsDemoTxid(false);
+        setOpenedInThisSession(false);
+      }
+    } catch (err) {
+      setTreasurerError(
+        `Failed to record paid-claimed: ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
+  }
+
+  function handleCancelRequest(e: FormEvent) {
+    e.preventDefault();
+    setTreasurerError(null);
+    if (!journalVerify.ok || !state?.allowed.includes('cancel')) return;
+    const reason = cancelReason.trim();
+    if (reason.length === 0) {
+      setTreasurerError('Provide a reason to cancel the open payment request.');
+      return;
+    }
+    try {
+      const nextJournal = appendEntry(
+        data.journal,
+        'cancelled',
+        { reason },
+        new Date().toISOString()
+      );
+      const check = verifyJournal(nextJournal, data.decisions);
+      if (!check.ok || check.errors.length > 0) {
+        setTreasurerError(`Cannot cancel request: ${check.errors.join('; ')}`);
+        return;
+      }
+      if (persistNext({ journal: nextJournal, decisions: data.decisions })) {
+        setCancelReason('');
+        setOpenedInThisSession(false);
+      }
+    } catch (err) {
+      setTreasurerError(
+        `Failed to cancel request: ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
+  }
+
+  function handleCloseMilestone() {
+    setTreasurerError(null);
+    if (!journalVerify.ok || !state?.allowed.includes('close')) return;
+    try {
+      const nextJournal = appendEntry(
+        data.journal,
+        'closed',
+        {},
+        new Date().toISOString()
+      );
+      const check = verifyJournal(nextJournal, data.decisions);
+      if (!check.ok || check.errors.length > 0) {
+        setTreasurerError(`Cannot close milestone: ${check.errors.join('; ')}`);
+        return;
+      }
+      if (persistNext({ journal: nextJournal, decisions: data.decisions })) {
+        setOpenedInThisSession(false);
+      }
+    } catch (err) {
+      setTreasurerError(
+        `Failed to close milestone: ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
+  }
+
+  // --- Bundle actions ---
+  function handleExportBundle() {
+    setNotice(null);
+    if (!journalVerify.ok) return;
+    try {
+      const bundle = exportBundle(data.journal, data.decisions);
+      const json = JSON.stringify(bundle, null, 2) + '\n';
+      const blob = new Blob([json], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `bundle-${latestRules.grantId}-${milestoneId}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      setNotice({
+        tone: 'success',
+        text: `Exported bundle-${latestRules.grantId}-${milestoneId}.json (head seq ${bundle.head.seq}, ${shortHash(bundle.head.hash)}).`,
+      });
+    } catch (err) {
+      setNotice({
+        tone: 'error',
+        text: `Export failed: ${err instanceof Error ? err.message : String(err)}`,
+      });
+    }
+  }
+
+  async function handleImportBundle(e: ChangeEvent<HTMLInputElement>) {
+    setNotice(null);
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    // Never overwrite a local journal whose status is closed (D-21).
+    if (journalVerify.ok && state?.status === 'closed') {
+      setNotice({
+        tone: 'error',
+        text: 'Import refused: local milestone journal is already closed and cannot be overwritten.',
+      });
+      return;
+    }
+
+    try {
+      const text = await file.text();
+      const verified = verifyBundle(text);
+      if (verified.code === 2) {
+        setNotice({
+          tone: 'error',
+          text: `Import rejected (corrupt bundle, code 2): ${verified.reasons.join('; ')}`,
+        });
+        return;
+      }
+
+      const parsed = parseStrictJson(text) as Bundle;
+      const check = verifyJournal(parsed.journal, parsed.decisions);
+      if (!check.ok) {
+        setNotice({
+          tone: 'error',
+          text: `Import rejected: ${check.errors.join('; ')}`,
+        });
+        return;
+      }
+
+      const saved = saveStoredData({ journal: parsed.journal, decisions: parsed.decisions });
+      if (!saved.ok) {
+        setNotice({ tone: 'error', text: saved.error });
+        return;
+      }
+
+      setStorageError(null);
+      setData({ journal: parsed.journal, decisions: parsed.decisions });
+      setOpenedInThisSession(false);
+      setEditingCopy(false);
+      setTreasurerError(null);
+      const firstDecision = parsed.decisions[0];
+      if (firstDecision) {
+        setSelectedHash(decisionHash(firstDecision));
+      }
+      if (verified.code === 0) {
+        setNotice({
+          tone: 'success',
+          text: `Imported ${file.name} (code 0: ${verified.kind}).`,
+        });
+      } else {
+        setNotice({
+          tone: 'warn',
+          text: `Imported ${file.name} (code 1 — structurally intact, verification warnings: ${verified.reasons.join('; ')}).`,
+        });
+      }
+    } catch (err) {
+      setNotice({
+        tone: 'error',
+        text: `Import failed: ${err instanceof Error ? err.message : String(err)}`,
+      });
+    }
+  }
+
+  function handleConfirmReset() {
+    clearStoredData();
+    const fresh = createInitialDemoData();
+    saveStoredData(fresh);
+    setStorageError(null);
+    setData(fresh);
+    setSelectedHash(decisionHash(fresh.decisions[0]));
+    setOpenedInThisSession(false);
+    setConfirmReset(false);
+    setEditingCopy(false);
+    setEditErrors([]);
+    setTxidInput('');
+    setIsDemoTxid(false);
+    setCancelReason('');
+    setTreasurerError(null);
+    setWalletMemoInput('');
+    setNotice({ tone: 'info', text: 'Demo journal reset to initial rules-fixed state.' });
+  }
+
+  // Build reconcile checklist items
+  const reconcileChecks = useMemo(() => {
+    if (!openReconcile) return [];
+    const has = (...codes: ReconcileProblem[]) =>
+      codes.some((c) => openReconcile.problems.includes(c));
+    return [
+      {
+        label: 'ZIP-321 single payment & strict parameters',
+        ok: !has('uri-invalid', 'payment-count', 'extra-param'),
+      },
+      { label: 'Network (testnet)', ok: !has('network') },
+      { label: 'Orchard receiver', ok: !has('no-orchard') },
+      { label: 'Recipient matches approved decision', ok: !has('recipient') },
+      { label: 'Amount matches approved decision (exact zat)', ok: !has('amount') },
+      { label: 'Memo matches decision fingerprint & text', ok: !has('memo', 'memo-missing', 'memo-too-long') },
+    ];
+  }, [openReconcile]);
+
+  return (
+    <div className="app-shell">
+      {/* HEADER */}
+      <header className="top-header">
+        <div className="header-brand">
+          <div className="brand-row">
+            <h1>ZGrant Guard</h1>
+            <span className="pill pill-demo">TESTNET DEMO</span>
+          </div>
+          <div className="meta-row">
+            <span className="meta-item">
+              <span className="meta-label">Grant</span>
+              <code className="mono">{latestRules.grantId}</code>
+            </span>
+            <span className="meta-sep">·</span>
+            <span className="meta-item">
+              <span className="meta-label">Milestone</span>
+              <code className="mono">{milestoneId}</code>
+            </span>
+            <span className="meta-sep">·</span>
+            <span className="meta-item">
+              <span className="meta-label">rulesHash</span>
+              <code className="mono" title={currentRulesHash}>
+                {currentRulesHash ? shortHash(currentRulesHash) : '—'}
+              </code>
+              {currentRulesHash && (
+                <button
+                  type="button"
+                  className="btn-tiny"
+                  onClick={() => copyText(currentRulesHash, 'rulesHash')}
+                >
+                  {copiedKey === 'rulesHash' ? 'Copied' : 'Copy'}
+                </button>
+              )}
+            </span>
+          </div>
+        </div>
+
+        <div className="header-right">
+          <div className="status-cluster">
+            <span className={`status-badge tone-${badge.tone}`} data-testid="header-status">
+              {badge.label}
+            </span>
+            {state?.claim?.demo && (
+              <span className="pill pill-warn">DEMO TXID</span>
+            )}
+          </div>
+
+          <div className="bundle-actions">
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={isCorrupt}
+              onClick={handleExportBundle}
+            >
+              Export bundle.json
+            </button>
+
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".json,application/json"
+              hidden
+              onChange={handleImportBundle}
+            />
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={state?.status === 'closed'}
+              title={
+                state?.status === 'closed'
+                  ? 'Local milestone is closed and cannot be overwritten'
+                  : 'Import a bundle.json file'
+              }
+              onClick={() => fileInputRef.current?.click()}
+            >
+              Import bundle.json
+            </button>
+
+            {!confirmReset ? (
+              <button
+                type="button"
+                className="btn btn-ghost-danger"
+                onClick={() => setConfirmReset(true)}
+              >
+                Reset demo
+              </button>
+            ) : (
+              <div className="inline-confirm" role="group" aria-label="Confirm reset demo">
+                <span className="confirm-prompt">Clear local journal?</span>
+                <button
+                  type="button"
+                  className="btn btn-danger btn-sm"
+                  onClick={handleConfirmReset}
+                >
+                  Confirm reset
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setConfirmReset(false)}
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      </header>
+
+      {/* RED INTEGRITY / SEMANTIC ERROR BANNER */}
+      {(isCorrupt || hasSemanticErrors) && (
+        <div className="banner banner-danger" role="alert">
+          <strong>
+            {isCorrupt
+              ? 'Journal integrity failure (verifyJournal ok=false) — all actions disabled'
+              : 'Journal semantic error — payout blocked'}
+          </strong>
+          <ul className="error-list">
+            {journalVerify.errors.map((err, i) => (
+              <li key={i}>{err}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {/* TRANSIENT NOTICE */}
+      {notice && (
+        <div className={`banner banner-${notice.tone}`} role="status">
+          <span>{notice.text}</span>
+          <button
+            type="button"
+            className="btn-tiny"
+            onClick={() => setNotice(null)}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {/* MAIN THREE SECTIONS */}
+      <main className="sections-grid">
+        {/* SECTION 1: COMMITTEE */}
+        <section className="card section-committee" aria-labelledby="sec-committee">
+          <div className="section-head">
+            <div>
+              <span className="section-kicker">1 · Committee</span>
+              <h2 id="sec-committee">Quorum &amp; Approvals ({latestRules.threshold} of {latestRules.members.length})</h2>
+            </div>
+            <div className={`verdict-pill tone-${verdictDisplay.tone}`} data-testid="verdict-text">
+              {verdictDisplay.text}
+            </div>
+          </div>
+
+          {/* Committee Members + DEMO signing */}
+          <div className="subblock">
+            <div className="subblock-head">
+              <h3>Members</h3>
+              <span className="demo-warning-tag">
+                DEMO keys — public test fixtures only
+              </span>
+            </div>
+            <div className="members-grid">
+              {latestRules.members.map((member) => {
+                const isRecused = recusedSet.has(member.id);
+                const shortName = memberShortName(member.name);
+                const hasKey = Boolean(DEMO_KEYS[member.id]);
+                const hasEquivocated = Boolean(verdict?.equivocators.includes(member.id));
+                return (
+                  <div
+                    key={member.id}
+                    className={`member-card ${isRecused ? 'member-recused' : ''}`}
+                  >
+                    <div className="member-info">
+                      <div className="member-name-row">
+                        <strong>{member.name}</strong>
+                        {isRecused && (
+                          <span className="pill pill-warn">
+                            Recused on {milestoneId}
+                          </span>
+                        )}
+                        {hasEquivocated && (
+                          <span className="pill pill-danger">Equivocation</span>
+                        )}
+                      </div>
+                      <div className="member-key mono" title={member.pubkey}>
+                        pk: {shortHash(member.pubkey)}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={!canApprove || !hasKey}
+                      onClick={() => handleSign(member.id)}
+                    >
+                      Sign as {shortName}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Decision version selector + details + Edit a copy */}
+          <div className="subblock">
+            <div className="subblock-head">
+              <h3>Decision under review</h3>
+              <div className="btn-row">
+                {isViewingModified && originalEntry && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => {
+                      setSelectedHash(originalEntry.hash);
+                      setEditingCopy(false);
+                    }}
+                  >
+                    Back to original
+                  </button>
+                )}
+                {!editingCopy && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    disabled={!canEditCopy}
+                    onClick={handleStartEditCopy}
+                  >
+                    Edit a copy
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Version pills & per-version tallies */}
+            <div className="version-tabs" role="tablist" aria-label="Decision versions">
+              {decisionEntries.map((entry) => {
+                const tally = tallyByHash.get(entry.hash);
+                const count = tally?.counted ?? 0;
+                const isSelected = activeEntry?.hash === entry.hash;
+                const isApproved = verdict?.approvedHash === entry.hash;
+                const label = entry.index === 0 ? 'Original' : `Modified copy #${entry.index}`;
+                return (
+                  <button
+                    key={entry.hash}
+                    type="button"
+                    role="tab"
+                    aria-selected={isSelected}
+                    className={`version-tab ${isSelected ? 'active' : ''}`}
+                    onClick={() => {
+                      setSelectedHash(entry.hash);
+                      setEditingCopy(false);
+                    }}
+                  >
+                    <span className="version-tab-title">{label}</span>
+                    <code className="mono">{entry.hash.slice(0, 8)}</code>
+                    <span className={`tally-chip ${isApproved ? 'tally-approved' : ''}`}>
+                      {count} of {latestRules.threshold}
+                    </span>
+                    {isApproved && <span className="pill pill-success">Approved</span>}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Edit a copy inline form */}
+            {editingCopy && (
+              <form className="edit-form" onSubmit={handleSaveCopy}>
+                <div className="edit-form-head">
+                  <strong>Create modified decision copy</strong>
+                  <button
+                    type="button"
+                    className="btn-tiny"
+                    onClick={() => setDraftRecipient(DEMO_TAMPERED_DECISION.recipient)}
+                  >
+                    Fill alternate testnet UA
+                  </button>
+                </div>
+
+                <label className="field">
+                  <span>Recipient (testnet Orchard UA)</span>
+                  <input
+                    type="text"
+                    className="input mono"
+                    value={draftRecipient}
+                    onChange={(e) => setDraftRecipient(e.target.value)}
+                    required
+                  />
+                </label>
+
+                <div className="field-row">
+                  <label className="field">
+                    <span>Amount (zat) — {formatTaz(draftAmountZat)}</span>
+                    <input
+                      type="text"
+                      className="input mono"
+                      value={draftAmountZat}
+                      onChange={(e) => setDraftAmountZat(e.target.value)}
+                      required
+                    />
+                  </label>
+
+                  <label className="field">
+                    <span>
+                      Memo ({draftMemoBytes} / {MAX_MEMO_BYTES} UTF-8 bytes with ZGG1 header)
+                    </span>
+                    <input
+                      type="text"
+                      className="input"
+                      value={draftMemo}
+                      onChange={(e) => setDraftMemo(e.target.value)}
+                    />
+                  </label>
+                </div>
+
+                {editErrors.length > 0 && (
+                  <div className="inline-error" role="alert">
+                    {editErrors.map((err, i) => (
+                      <div key={i}>{err}</div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="btn-row">
+                  <button type="submit" className="btn btn-primary btn-sm">
+                    Add modified copy
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => {
+                      setEditingCopy(false);
+                      setEditErrors([]);
+                    }}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {/* Selected decision fields */}
+            {activeEntry && (
+              <dl className="kv-grid">
+                <div className="kv-row">
+                  <dt>decisionHash</dt>
+                  <dd className="mono break-all">
+                    {activeEntry.hash}
+                    <span className="tally-inline">
+                      ({tallyByHash.get(activeEntry.hash)?.counted ?? 0} of {latestRules.threshold} votes)
+                    </span>
+                  </dd>
+                </div>
+                <div className="kv-row">
+                  <dt>Recipient</dt>
+                  <dd className="mono break-all">{activeEntry.decision.recipient}</dd>
+                </div>
+                <div className="kv-row">
+                  <dt>Amount</dt>
+                  <dd>
+                    <strong className="mono">{activeEntry.decision.amountZat} zat</strong>{' '}
+                    <span className="muted">({formatTaz(activeEntry.decision.amountZat)}, network: {activeEntry.decision.network})</span>
+                  </dd>
+                </div>
+                <div className="kv-row">
+                  <dt>Memo</dt>
+                  <dd>{activeEntry.decision.memo}</dd>
+                </div>
+              </dl>
+            )}
+
+            {/* Diff vs original when viewing modified copy */}
+            {isViewingModified && activeEntry && (
+              <div className="diff-panel">
+                <div className="diff-head">
+                  <strong>
+                    Changes vs original decision — {tallyByHash.get(activeEntry.hash)?.counted ?? 0} of {latestRules.threshold} votes
+                  </strong>
+                  <span className="muted">Approvals from the original hash do not transfer.</span>
+                </div>
+                <table className="data-table diff-table">
+                  <thead>
+                    <tr>
+                      <th>Field</th>
+                      <th>Before (original)</th>
+                      <th>After (modified copy)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {activeDiffs.map((diff) => (
+                      <tr key={diff.field}>
+                        <td><code className="mono field-badge">{diff.field}</code></td>
+                        <td className="mono break-all diff-before">{diff.before}</td>
+                        <td className="mono break-all diff-after">{diff.after}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          {/* Votes table */}
+          <div className="subblock">
+            <div className="subblock-head">
+              <h3>Recorded votes</h3>
+              <span className="muted">
+                Eligible on {milestoneId}: {verdict?.eligibleMembers.length ?? 0} of {latestRules.members.length}
+              </span>
+            </div>
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Member</th>
+                  <th>Decision</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {!verdict || verdict.perVote.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} className="empty-cell">
+                      No approvals recorded yet. Sign with the DEMO committee keys above.
+                    </td>
+                  </tr>
+                ) : (
+                  verdict.perVote.map((vote) => {
+                    const decIdx = decisionEntries.findIndex((d) => d.hash === vote.decisionHash);
+                    const decLabel =
+                      decIdx === 0
+                        ? 'Original'
+                        : decIdx > 0
+                          ? `Copy #${decIdx}`
+                          : 'Unknown';
+                    return (
+                      <tr key={vote.index}>
+                        <td className="mono">{vote.index + 1}</td>
+                        <td>{memberNameById.get(vote.memberId) ?? vote.memberId}</td>
+                        <td>
+                          <span>{decLabel}</span>{' '}
+                          <code className="mono muted">{vote.decisionHash.slice(0, 8)}</code>
+                        </td>
+                        <td>
+                          <span className={`vote-pill vote-${vote.status}`}>
+                            {voteStatusLabel(vote.status)}
+                          </span>
+                          {vote.equivocation && (
+                            <span className="pill pill-danger ml-xs">Equivocation</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        {/* RIGHT COLUMN: SECTION 2 (TREASURER) + SECTION 3 (VERIFY MEMO) */}
+        <div className="right-stack">
+          {/* SECTION 2: TREASURER */}
+          <section className="card section-treasurer" aria-labelledby="sec-treasurer">
+            <div className="section-head">
+              <div>
+                <span className="section-kicker">2 · Treasurer</span>
+                <h2 id="sec-treasurer">Payment Request &amp; Payout Status</h2>
+              </div>
+              <span className={`status-badge tone-${badge.tone}`}>{badge.label}</span>
+            </div>
+
+            {treasurerError && (
+              <div className="inline-error" role="alert">
+                {treasurerError}
+              </div>
+            )}
+
+            {/* CLOSED STATE */}
+            {state?.status === 'closed' && (
+              <div className="treasurer-block">
+                <div className="callout callout-closed" data-testid="closed-banner">
+                  <strong>Milestone closed — a second request is impossible</strong>
+                  <p>
+                    This milestone has been finalized in the hash-chained journal. No new payment
+                    request can be opened, and importing another bundle cannot overwrite a closed
+                    local journal.
+                  </p>
+                </div>
+                {state.claim && (
+                  <div className="claim-summary">
+                    <span className="meta-label">Recorded txid</span>
+                    <div className="claim-row">
+                      <code className="mono break-all">{state.claim.txid}</code>
+                      {state.claim.demo && (
+                        <span className="pill pill-warn">DEMO TXID (no real payment)</span>
+                      )}
+                    </div>
+                  </div>
+                )}
+                {activePaymentMemo && (
+                  <MemoDisplay
+                    memo={activePaymentMemo}
+                    copied={copiedKey === 'memo'}
+                    onCopy={() => copyText(activePaymentMemo, 'memo')}
+                  />
+                )}
+              </div>
+            )}
+
+            {/* SENT-CLAIMED STATE */}
+            {state?.status === 'sent-claimed' && (
+              <div className="treasurer-block">
+                <div className="callout callout-info">
+                  <strong>Payment sent (claimed by treasurer)</strong>
+                  <p>
+                    Status is based on the treasurer&apos;s claim — funds are not marked as received
+                    without wallet verification (D-17).
+                  </p>
+                </div>
+
+                {state.claim && (
+                  <div className="claim-summary">
+                    <span className="meta-label">Claimed txid</span>
+                    <div className="claim-row">
+                      <code className="mono break-all">{state.claim.txid}</code>
+                      {state.claim.demo && (
+                        <span className="pill pill-warn">DEMO TXID (no real payment)</span>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {activePaymentMemo && (
+                  <MemoDisplay
+                    memo={activePaymentMemo}
+                    copied={copiedKey === 'memo'}
+                    onCopy={() => copyText(activePaymentMemo, 'memo')}
+                  />
+                )}
+
+                <div className="btn-row">
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={!journalVerify.ok || !state.allowed.includes('close')}
+                    onClick={handleCloseMilestone}
+                  >
+                    Close milestone
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* REQUEST-OPEN STATE */}
+            {state?.status === 'request-open' && state.openRequest && (
+              <div className="treasurer-block">
+                {!openedInThisSession && (
+                  <div className="callout callout-warn" role="alert" data-testid="reconciliation-banner">
+                    <strong>
+                      Needs reconciliation — enter the txid or cancel with a reason; a new request is not possible
+                    </strong>
+                    <p>
+                      A payment request was already opened in the journal before this page load
+                      (decision <code className="mono">{shortHash(state.openRequest.decisionHash)}</code>).
+                      Confirm whether it was sent or cancel it before proceeding.
+                    </p>
+                  </div>
+                )}
+
+                {openedInThisSession && (
+                  <>
+                    <div className="request-visual">
+                      <QrCode value={state.openRequest.uri} />
+                      <div className="request-links">
+                        <div className="btn-row">
+                          <a
+                            href={state.openRequest.uri}
+                            className="btn btn-primary uri-cta"
+                            data-testid="zcash-link"
+                          >
+                            Open in Zcash wallet (zcash:)
+                          </a>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => copyText(state.openRequest!.uri, 'uri')}
+                          >
+                            {copiedKey === 'uri' ? 'Copied' : 'Copy URI'}
+                          </button>
+                        </div>
+                        <div className="uri-box">
+                          <code className="mono break-all">{state.openRequest.uri}</code>
+                        </div>
+                      </div>
+                    </div>
+
+                    {openReconcile && (
+                      <div className="reconcile-box">
+                        <div className="reconcile-head">
+                          <strong>ZIP-321 independent reconciliation</strong>
+                          <span
+                            className={`pill ${openReconcile.ok ? 'pill-success' : 'pill-danger'}`}
+                            data-testid="reconcile-status"
+                          >
+                            {openReconcile.ok ? 'All checks passed' : 'Mismatch detected'}
+                          </span>
+                        </div>
+                        <ul className="checklist">
+                          {reconcileChecks.map((item) => (
+                            <li
+                              key={item.label}
+                              className={item.ok ? 'check-ok' : 'check-fail'}
+                            >
+                              <span className="check-icon" aria-hidden="true">
+                                {item.ok ? '✓' : '✗'}
+                              </span>
+                              <span>{item.label}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                    {activePaymentMemo && (
+                      <MemoDisplay
+                        memo={activePaymentMemo}
+                        copied={copiedKey === 'memo'}
+                        onCopy={() => copyText(activePaymentMemo, 'memo')}
+                      />
+                    )}
+                  </>
+                )}
+
+                {/* Record txid or cancel */}
+                <div className="reconcile-forms">
+                  <form className="action-form" onSubmit={handleClaimPaid}>
+                    <h4>Record payment (paid-claimed)</h4>
+                    <label className="field">
+                      <span>Transaction ID (txid)</span>
+                      <input
+                        type="text"
+                        className="input mono"
+                        maxLength={128}
+                        placeholder="Paste testnet txid or e.g. demo-tx-001"
+                        value={txidInput}
+                        onChange={(e) => setTxidInput(e.target.value)}
+                      />
+                    </label>
+                    <label className="checkbox-row">
+                      <input
+                        type="checkbox"
+                        checked={isDemoTxid}
+                        onChange={(e) => setIsDemoTxid(e.target.checked)}
+                      />
+                      <span>demo txid (no real payment)</span>
+                    </label>
+                    <button
+                      type="submit"
+                      className="btn btn-primary btn-sm"
+                      disabled={
+                        !journalVerify.ok ||
+                        !state.allowed.includes('claim-paid') ||
+                        txidInput.trim().length === 0
+                      }
+                    >
+                      Mark as sent (paid-claimed)
+                    </button>
+                  </form>
+
+                  <form className="action-form" onSubmit={handleCancelRequest}>
+                    <h4>Cancel open request</h4>
+                    <label className="field">
+                      <span>Reason</span>
+                      <input
+                        type="text"
+                        className="input"
+                        maxLength={200}
+                        placeholder="e.g. Wallet closed before broadcast"
+                        value={cancelReason}
+                        onChange={(e) => setCancelReason(e.target.value)}
+                      />
+                    </label>
+                    <button
+                      type="submit"
+                      className="btn btn-secondary btn-sm"
+                      disabled={
+                        !journalVerify.ok ||
+                        !state.allowed.includes('cancel') ||
+                        cancelReason.trim().length === 0
+                      }
+                    >
+                      Cancel request
+                    </button>
+                  </form>
+                </div>
+              </div>
+            )}
+
+            {/* VOTING / BLOCKED / APPROVED (NO OPEN REQUEST YET) */}
+            {(!state ||
+              state.status === 'voting' ||
+              state.status === 'approved' ||
+              state.status === 'blocked') && (
+              <div className="treasurer-block">
+                {state?.status === 'approved' && approvedEntry ? (
+                  <>
+                    <div className="callout callout-success">
+                      <strong>Ready to open ZIP-321 payment request</strong>
+                      <p>
+                        Approved decision <code className="mono">{shortHash(approvedEntry.hash)}</code>{' '}
+                        for <strong className="mono">{approvedEntry.decision.amountZat} zat</strong>{' '}
+                        ({formatTaz(approvedEntry.decision.amountZat)}).
+                      </p>
+                    </div>
+                    {isViewingModified && (
+                      <div className="callout callout-warn">
+                        You are viewing an unapproved modified copy in Committee. Opening a request
+                        always uses the approved decision only.
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <p className="muted">
+                    {isCorrupt
+                      ? 'Actions disabled until journal integrity error is resolved.'
+                      : state?.status === 'blocked'
+                        ? 'Payout is blocked. Resolve conflict or journal error before opening a request.'
+                        : 'Waiting for committee quorum. Payment request opens only when one decision reaches threshold.'}
+                  </p>
+                )}
+
+                <div className="btn-row">
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={!canOpenRequest}
+                    onClick={handleOpenPaymentRequest}
+                  >
+                    Open payment request
+                  </button>
+                </div>
+              </div>
+            )}
+          </section>
+
+          {/* SECTION 3: VERIFY MEMO */}
+          <section className="card section-verify" aria-labelledby="sec-verify">
+            <div className="section-head">
+              <div>
+                <span className="section-kicker">3 · Verify Memo</span>
+                <h2 id="sec-verify">Check Wallet Memo Fingerprint</h2>
+              </div>
+              {verifyMemoTarget && (
+                <code className="mono muted" title={verifyMemoTarget.hash}>
+                  target: {verifyMemoTarget.hash.slice(0, 10)}…
+                </code>
+              )}
+            </div>
+
+            <label className="field">
+              <span>Paste the memo from the recipient&apos;s wallet</span>
+              <textarea
+                className="textarea mono"
+                rows={3}
+                placeholder={`ZGG1;g=${latestRules.grantId};m=${milestoneId};d=...\n${DEMO_DECISION.memo}`}
+                value={walletMemoInput}
+                onChange={(e) => setWalletMemoInput(e.target.value)}
+              />
+            </label>
+
+            {walletMemoInput.length > 0 && (
+              <div className="btn-row">
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setWalletMemoInput('')}
+                >
+                  Clear
+                </button>
+              </div>
+            )}
+
+            {walletMemoResult && (
+              <div
+                className={`callout ${
+                  walletMemoResult.status === 'matches'
+                    ? 'callout-success'
+                    : walletMemoResult.status === 'text-mismatch'
+                      ? 'callout-warn'
+                      : 'callout-danger'
+                }`}
+                data-testid="memo-verify-result"
+              >
+                {walletMemoResult.status === 'matches' && (
+                  <>
+                    <strong>
+                      {approvedEntry
+                        ? 'Memo matches the approved decision'
+                        : 'Memo matches the selected decision (not yet approved)'}
+                    </strong>
+                    <p>
+                      Note: this does not prove that funds were received. Confirm the txid, amount,
+                      and confirmations directly in the recipient&apos;s wallet.
+                    </p>
+                  </>
+                )}
+                {walletMemoResult.status === 'fingerprint-mismatch' && (
+                  <>
+                    <strong>Fingerprint mismatch — memo belongs to a different decision</strong>
+                    <p>
+                      Expected fingerprint{' '}
+                      <code className="mono">
+                        {verifyMemoTarget ? fingerprintOf(verifyMemoTarget.hash) : '—'}
+                      </code>
+                      , got{' '}
+                      <code className="mono">{walletMemoResult.header?.fingerprint ?? '—'}</code>.
+                    </p>
+                  </>
+                )}
+                {walletMemoResult.status === 'text-mismatch' && (
+                  <>
+                    <strong>Header matches, but memo text differs</strong>
+                    <p>
+                      The ZGG1 fingerprint matches the decision, but the text body does not match.
+                    </p>
+                  </>
+                )}
+                {walletMemoResult.status === 'malformed' && (
+                  <>
+                    <strong>Malformed memo — no valid ZGG1 header found</strong>
+                    <p>
+                      Expected line 1 in format{' '}
+                      <code className="mono">ZGG1;g=&lt;grant&gt;;m=&lt;milestone&gt;;d=&lt;32 hex&gt;</code>.
+                    </p>
+                  </>
+                )}
+                {walletMemoResult.header && (
+                  <div className="header-parsed mono">
+                    g={walletMemoResult.header.grantId} · m={walletMemoResult.header.milestoneId} · d=
+                    {walletMemoResult.header.fingerprint}
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
+        </div>
+      </main>
+
+      {/* COMPACT JOURNAL DISCLOSURE + TRUST BOUNDARIES FOOTER */}
+      <footer className="app-footer">
+        <details className="journal-details">
+          <summary>
+            Hash-chained journal ({data.journal.length}{' '}
+            {data.journal.length === 1 ? 'entry' : 'entries'}
+            {journalVerify.head ? ` · head ${shortHash(journalVerify.head.hash)}` : ''})
+          </summary>
+          <table className="data-table journal-table">
+            <thead>
+              <tr>
+                <th>seq</th>
+                <th>type</th>
+                <th>at</th>
+                <th>entryHash</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.journal.map((entry, idx) => {
+                let hash = '—';
+                try {
+                  hash = shortHash(entryHash(entry));
+                } catch {
+                  hash = 'invalid';
+                }
+                return (
+                  <tr key={idx}>
+                    <td className="mono">{entry.seq}</td>
+                    <td><code className="mono">{entry.type}</code></td>
+                    <td className="mono muted">{entry.at}</td>
+                    <td className="mono">{hash}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </details>
+
+        <p className="trust-note">
+          Local-only journal (<code>localStorage</code>) · Committee signatures authorize a payment
+          request, not a blockchain transaction · Memo match does not prove receipt of funds ·
+          DEMO keys are public test fixtures.
+        </p>
+      </footer>
+    </div>
+  );
+}
+
+interface MemoDisplayProps {
+  memo: string;
+  copied: boolean;
+  onCopy: () => void;
+}
+
+function MemoDisplay({ memo, copied, onCopy }: MemoDisplayProps) {
+  const { header, body } = splitPaymentMemo(memo);
+  return (
+    <div className="memo-preview">
+      <div className="memo-preview-head">
+        <strong>Payment memo (bound to decision hash)</strong>
+        <button type="button" className="btn-tiny" onClick={onCopy}>
+          {copied ? 'Copied' : 'Copy memo'}
+        </button>
+      </div>
+      <div className="memo-box mono" data-testid="payment-memo">
+        <div className="memo-zgg1-header">{header}</div>
+        {body && <div className="memo-body">{body}</div>}
+      </div>
+    </div>
+  );
+}
