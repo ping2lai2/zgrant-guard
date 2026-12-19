@@ -60,7 +60,7 @@ corepack pnpm dev
 | 3.8 | Перезагрузить страницу | Closed; новый запрос невозможен |
 | 3.9 | Кнопка **Copy memo** → вставить в «Verify memo» | «Memo matches the approved decision» с оговоркой, что это не доказывает получение средств |
 | 3.10 | **Export bundle.json** → `node cli/zgg.ts verify ~/Downloads/<файл>` | `exit 0`, `payment-request-checked` |
-| 3.11 | **Import bundle.json** → `fixtures/demo/bundle.broken.json` | Импорт отклонён |
+| 3.11 | До открытия запроса (или после **Reset demo**): **Import bundle.json** → `fixtures/demo/bundle.broken.json` | Импорт отклонён (код 2). После закрытия этапа импорт заблокирован намеренно |
 
 ## 4. Кошелёк testnet (W0/W1, 5–15 мин)
 
