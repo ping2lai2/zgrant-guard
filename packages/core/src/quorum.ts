@@ -4,11 +4,34 @@ import { verifyApproval } from './sign.ts';
 import type { Approval, Decision, DecisionTally, Rules, Verdict, VoteResult, VoteStatus } from './types.ts';
 import { validateDecision, validateRules } from './validate.ts';
 
+function decisionMilestone(value: unknown): unknown {
+  if (typeof value !== 'object' || value === null) return undefined;
+  return (value as Record<string, unknown>).milestoneId;
+}
+
+function approvalStringField(value: unknown, key: 'memberId' | 'decisionHash'): string {
+  if (typeof value !== 'object' || value === null) return '';
+  const field = (value as Record<string, unknown>)[key];
+  return typeof field === 'string' ? field : '';
+}
+
 export function evaluate(rules: Rules, decisions: Decision[], approvals: Approval[]): Verdict {
   const rulesCheck = validateRules(rules);
   if (!rulesCheck.ok) throw new TypeError(`invalid rules: ${rulesCheck.errors.join('; ')}`);
   const validRules = rulesCheck.value;
   const rh = rulesHash(validRules);
+
+  // Check the milestone on every supplied decision, valid or not, before filtering.
+  let milestoneId: string | undefined;
+  if (decisions.length > 0) {
+    const first = decisionMilestone(decisions[0]);
+    for (const decision of decisions) {
+      if (decisionMilestone(decision) !== first) {
+        throw new TypeError('decisions must all share the same milestoneId');
+      }
+    }
+    if (typeof first === 'string') milestoneId = first;
+  }
 
   // Validate and dedupe decisions by their recomputed hash, preserving input order.
   const decisionByHash = new Map<string, Decision>();
@@ -21,10 +44,6 @@ export function evaluate(rules: Rules, decisions: Decision[], approvals: Approva
     decisionByHash.set(hash, check.value);
     orderedHashes.push(hash);
   }
-
-  const milestones = new Set([...decisionByHash.values()].map((d) => d.milestoneId));
-  if (milestones.size > 1) throw new TypeError('decisions must all share the same milestoneId');
-  const milestoneId = milestones.size === 1 ? [...milestones][0] : undefined;
 
   const recused = new Set(
     milestoneId === undefined
@@ -43,9 +62,8 @@ export function evaluate(rules: Rules, decisions: Decision[], approvals: Approva
   const perVote: VoteResult[] = [];
 
   approvals.forEach((approval, index) => {
-    const raw = approval as unknown as Record<string, unknown> | null | undefined;
-    const memberId = typeof raw?.memberId === 'string' ? raw.memberId : String(raw?.memberId ?? '');
-    const hash = typeof raw?.decisionHash === 'string' ? raw.decisionHash : String(raw?.decisionHash ?? '');
+    const memberId = approvalStringField(approval, 'memberId');
+    const hash = approvalStringField(approval, 'decisionHash');
 
     const decision = decisionByHash.get(hash);
     let status: VoteStatus;

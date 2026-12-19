@@ -147,6 +147,34 @@ describe('evaluate — additional semantics', () => {
     expect(() => evaluate(rules, [decision, { ...decision, milestoneId: 'm2' }], [])).toThrow(TypeError);
   });
 
+  it('checks milestoneId across all supplied decisions, including invalid ones', () => {
+    const approvals = [approve('boris'), approve('dana')];
+    const invalidOtherMilestone: Decision = { ...decision, milestoneId: 'm2', amountZat: '0' };
+    expect(validateDecision(invalidOtherMilestone, rules).ok).toBe(false);
+    expect(() => evaluate(rules, [decision, invalidOtherMilestone], approvals)).toThrow(TypeError);
+    expect(() => evaluate(rules, [invalidOtherMilestone, decision], approvals)).toThrow(TypeError);
+  });
+
+  it('uses the shared milestone for recusals even when every decision is invalid', () => {
+    const twoRecusals: Rules = {
+      ...rules,
+      recusals: [
+        { milestoneId: 'm1', memberId: 'aliya' },
+        { milestoneId: 'm1', memberId: 'boris' },
+      ],
+    };
+    const invalidM1: Decision = { ...decision, amountZat: '0' };
+    expect(validateDecision(invalidM1, twoRecusals).ok).toBe(false);
+    const verdict = evaluate(twoRecusals, [invalidM1], []);
+    expect(verdict.eligibleMembers).toEqual(['dana']);
+    expect(verdict.tallies).toEqual([]);
+    expect(verdict.perVote).toEqual([]);
+    expect(verdict.threshold).toBe(2);
+    expect(verdict.status).toBe('unreachable');
+    expect(verdict.approvedHash).toBeUndefined();
+    expect('approvedHash' in verdict).toBe(false);
+  });
+
   it('new rules with an extra recusal change rulesHash and make old-decision votes rules-mismatch', () => {
     const newRules: Rules = {
       ...rules,
@@ -258,6 +286,40 @@ describe('evaluate — additional semantics', () => {
     ]);
     expect(verdict.perVote.map((v) => v.memberId)).toEqual(['aliya', 'boris', 'boris', 'boris']);
     expect(verdict.tallies[0].counted).toBe(1);
+  });
+
+  it('treats non-string approval fields as empty without coercion or throwing', () => {
+    const good = approve('boris');
+    const malformed = [
+      { memberId: { toString: 0 }, decisionHash: good.decisionHash, sig: good.sig },
+      { memberId: 'boris', decisionHash: [good.decisionHash], sig: good.sig },
+      { memberId: 'boris', decisionHash: good.decisionHash, sig: 123 },
+      { memberId: ['boris'], decisionHash: good.decisionHash, sig: good.sig },
+      { memberId: 'boris', decisionHash: good.decisionHash, sig: [good.sig] },
+    ] as unknown as Approval[];
+    const run = () => evaluate(rules, [decision], malformed);
+    expect(run).not.toThrow();
+    const verdict = run();
+    expect(verdict.perVote.map((v) => v.status)).toEqual([
+      'rejected',
+      'unknown-decision',
+      'rejected',
+      'rejected',
+      'rejected',
+    ]);
+    expect(verdict.perVote.map((v) => v.memberId)).toEqual(['', 'boris', 'boris', '', 'boris']);
+    expect(verdict.perVote.map((v) => v.decisionHash)).toEqual([
+      good.decisionHash,
+      '',
+      good.decisionHash,
+      good.decisionHash,
+      good.decisionHash,
+    ]);
+    expect(verdict.perVote.every((v) => v.equivocation === false)).toBe(true);
+    expect(verdict.tallies).toEqual([
+      { decisionHash: decisionHash(decision), counted: 0, memberIds: [] },
+    ]);
+    expect(verdict.status).toBe('pending');
   });
 
   it('treats empty decisions as all members eligible and pending', () => {
