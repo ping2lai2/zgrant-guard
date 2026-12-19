@@ -30,16 +30,21 @@ function extractReadableRulesHash(journal: unknown): Hex | undefined {
   if (!Array.isArray(journal)) return undefined;
   let rules: Rules | undefined;
   for (const entry of journal) {
-    if (
-      !isPlainObject(entry) ||
-      entry.type !== 'rules-fixed' ||
-      !isPlainObject(entry.payload) ||
-      !Object.prototype.hasOwnProperty.call(entry.payload, 'rules')
-    ) {
+    try {
+      if (
+        !isPlainObject(entry) ||
+        entry.type !== 'rules-fixed' ||
+        !isPlainObject(entry.payload) ||
+        !Object.prototype.hasOwnProperty.call(entry.payload, 'rules')
+      ) {
+        continue;
+      }
+      const checked = validateRules(entry.payload.rules);
+      if (checked.ok) rules = checked.value;
+    } catch {
+      // Malformed rules are reported structurally by verifyJournal; extraction must not throw.
       continue;
     }
-    const checked = validateRules(entry.payload.rules);
-    if (checked.ok) rules = checked.value;
   }
   if (rules === undefined) return undefined;
   try {
@@ -82,7 +87,12 @@ export function verifyBundle(input: string, opts?: { expectRules?: Hex }): Bundl
     };
   }
 
-  const readableRulesHash = isPlainObject(parsed) ? extractReadableRulesHash(parsed.journal) : undefined;
+  let readableRulesHash: Hex | undefined;
+  try {
+    readableRulesHash = isPlainObject(parsed) ? extractReadableRulesHash(parsed.journal) : undefined;
+  } catch {
+    readableRulesHash = undefined;
+  }
   const corrupt = (reasons: string[]): BundleVerifyResult => {
     const result: BundleVerifyResult = {
       code: 2,
@@ -178,10 +188,15 @@ export function verifyBundle(input: string, opts?: { expectRules?: Hex }): Bundl
       state.status === 'closed'
         ? 'payment-request-checked'
         : 'approval-only';
+    const hadRequestOpened = journal.some((entry) => entry.type === 'request-opened');
     const reasonsOk: string[] =
       kind === 'payment-request-checked'
         ? ['journal chain intact', 'quorum approved', 'payment request matches the approved decision']
-        : ['journal chain intact', 'quorum approved', 'no payment request recorded'];
+        : [
+            'journal chain intact',
+            'quorum approved',
+            hadRequestOpened ? 'no active payment request' : 'no payment request recorded',
+          ];
     return { code: 0, kind, rulesHash, pinned, reasons: reasonsOk };
   } catch (error) {
     return corrupt([`bundle verification failed: ${errorMessage(error)}`]);

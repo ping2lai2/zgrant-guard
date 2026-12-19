@@ -51,7 +51,12 @@ function validateEntryPayload(type: JournalEntryType, payload: unknown): string 
   switch (type) {
     case 'rules-fixed': {
       if (!hasExactKeys(payload, ['rules'])) return 'rules-fixed payload must have only "rules"';
-      const checked = validateRules(payload.rules);
+      let checked: ReturnType<typeof validateRules>;
+      try {
+        checked = validateRules(payload.rules);
+      } catch (error) {
+        return `invalid rules: ${errorMessage(error)}`;
+      }
       if (!checked.ok) return `invalid rules: ${checked.errors.join('; ')}`;
       return null;
     }
@@ -355,6 +360,13 @@ export function verifyJournal(journal: JournalEntry[], decisions: Decision[]): J
           );
           continue;
         }
+        for (const vote of verdictAt.perVote) {
+          if (vote.status === 'unknown-decision') {
+            semanticErrors.push(
+              `entry ${i} (request-opened): approval #${vote.index} references unknown decisionHash ${vote.decisionHash}`
+            );
+          }
+        }
         if (verdictAt.status !== 'approved') {
           semanticErrors.push(
             `entry ${i} (request-opened): quorum is not approved (verdict ${verdictAt.status})`
@@ -395,13 +407,20 @@ export function verifyJournal(journal: JournalEntry[], decisions: Decision[]): J
     if (verdict.status === 'conflict' || verdict.status === 'unreachable') {
       semanticErrors.push(`quorum verdict is ${verdict.status}`);
     }
+    for (const vote of verdict.perVote) {
+      if (vote.status === 'unknown-decision') {
+        semanticErrors.push(
+          `approval #${vote.index} references unknown decisionHash ${vote.decisionHash}`
+        );
+      }
+    }
 
     const state = replay.state;
     const semanticBlocked =
       semanticErrors.length > 0 || verdict.status === 'conflict' || verdict.status === 'unreachable';
     let status: PayoutStatus;
-    if (state.closed) status = 'closed';
-    else if (semanticBlocked) status = 'blocked';
+    if (semanticBlocked) status = 'blocked';
+    else if (state.closed) status = 'closed';
     else if (state.requestOpen && state.paidClaimed) status = 'sent-claimed';
     else if (state.requestOpen) status = 'request-open';
     else if (verdict.status === 'approved') status = 'approved';

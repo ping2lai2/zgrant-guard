@@ -29,12 +29,19 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+const CONTROL_RE = /[\u0000-\u001f\u007f-\u009f]/g;
+
+/** Escapes C0, DEL and C1 controls so untrusted text cannot inject terminal commands or lines. */
+function escapeControl(value: string): string {
+  return value.replace(CONTROL_RE, (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`);
+}
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function usageError(message?: string): number {
-  if (message !== undefined) process.stderr.write(`zgg: ${message}\n`);
+  if (message !== undefined) process.stderr.write(`zgg: ${escapeControl(message)}\n`);
   process.stderr.write(`${USAGE}\n`);
   return 2;
 }
@@ -43,12 +50,14 @@ function readTextFile(path: string): string | undefined {
   try {
     return readFileSync(path, 'utf8');
   } catch (error) {
-    process.stderr.write(`zgg: cannot read ${path}: ${errorMessage(error)}\n`);
+    process.stderr.write(
+      `zgg: cannot read ${escapeControl(path)}: ${escapeControl(errorMessage(error))}\n`
+    );
     return undefined;
   }
 }
 
-function verdictStatusOfBundleText(text: string): string {
+function stateOfBundleText(text: string): { verdict: string; status: string } {
   try {
     const parsed = parseStrictJson(text);
     if (isPlainObject(parsed) && Array.isArray(parsed.journal) && Array.isArray(parsed.decisions)) {
@@ -56,13 +65,15 @@ function verdictStatusOfBundleText(text: string): string {
         parsed.journal as JournalEntry[],
         parsed.decisions as Decision[]
       );
-      if (result.state !== undefined) return result.state.verdict.status;
-      return 'invalid';
+      if (result.state !== undefined) {
+        return { verdict: result.state.verdict.status, status: result.state.status };
+      }
+      return { verdict: 'invalid', status: 'invalid' };
     }
   } catch {
     // fall through
   }
-  return 'unknown';
+  return { verdict: 'unknown', status: 'unknown' };
 }
 
 function cmdVerify(args: string[]): number {
@@ -76,12 +87,14 @@ function cmdVerify(args: string[]): number {
       if (value === undefined || value.length === 0) {
         return usageError('--expect-rules requires a 64-hex value');
       }
+      if (!isHex(value, 32)) return usageError('--expect-rules must be 64 lowercase hex');
       expectRules = value;
       i++;
     } else if (arg.startsWith('--expect-rules=')) {
       if (expectRules !== undefined) return usageError('--expect-rules specified twice');
       const value = arg.slice('--expect-rules='.length);
       if (value.length === 0) return usageError('--expect-rules requires a 64-hex value');
+      if (!isHex(value, 32)) return usageError('--expect-rules must be 64 lowercase hex');
       expectRules = value;
     } else if (arg.startsWith('-')) {
       return usageError(`unknown option ${arg}`);
@@ -97,18 +110,19 @@ function cmdVerify(args: string[]): number {
   if (text === undefined) return 2;
 
   const result = verifyBundle(text, expectRules !== undefined ? { expectRules } : undefined);
-  const verdictStatus = verdictStatusOfBundleText(text);
+  const bundleState = stateOfBundleText(text);
   const lines: string[] = [];
   lines.push(`result: ${result.kind}`);
   lines.push(`rulesHash: ${result.rulesHash ?? '(unreadable)'}`);
-  lines.push(`verdict: ${verdictStatus}`);
+  lines.push(`verdict: ${bundleState.verdict}`);
+  lines.push(`state: ${bundleState.status}`);
   lines.push(`pinned: ${result.pinned}`);
   if (!result.pinned) {
     lines.push('internal consistency only — compare rulesHash with the published one');
   }
   if (result.reasons.length > 0) {
     lines.push('reasons:');
-    for (const reason of result.reasons) lines.push(`  - ${reason}`);
+    for (const reason of result.reasons) lines.push(`  - ${escapeControl(reason)}`);
   } else {
     lines.push('reasons: none');
   }
@@ -150,12 +164,12 @@ function cmdSign(args: string[]): number {
   try {
     decisionValue = parseStrictJson(decisionText);
   } catch (error) {
-    process.stderr.write(`zgg sign: invalid decision JSON: ${errorMessage(error)}\n`);
+    process.stderr.write(`zgg sign: invalid decision JSON: ${escapeControl(errorMessage(error))}\n`);
     return 2;
   }
   const checked = validateDecision(decisionValue);
   if (!checked.ok) {
-    process.stderr.write(`zgg sign: invalid decision: ${checked.errors.join('; ')}\n`);
+    process.stderr.write(`zgg sign: invalid decision: ${escapeControl(checked.errors.join('; '))}\n`);
     return 2;
   }
   const decision = checked.value;
@@ -165,8 +179,9 @@ function cmdSign(args: string[]): number {
   let keyValue: unknown;
   try {
     keyValue = parseStrictJson(keyText);
-  } catch (error) {
-    process.stderr.write(`zgg sign: invalid key JSON: ${errorMessage(error)}\n`);
+  } catch {
+    // Never echo key-file contents or key names from parse errors.
+    process.stderr.write('zgg sign: invalid key JSON\n');
     return 2;
   }
   if (!isPlainObject(keyValue)) {
@@ -199,7 +214,7 @@ function cmdKeygen(args: string[]): number {
   const secretKey = bytesToHexLower(secretBytes);
   const pubkey = bytesToHexLower(ed25519.getPublicKey(secretBytes));
   process.stderr.write(
-    `zgg keygen: WARNING: keep this secret key private; anyone holding it can sign as ${memberId}.\n`
+    `zgg keygen: WARNING: keep this secret key private; anyone holding it can sign as ${escapeControl(memberId)}.\n`
   );
   process.stdout.write(`${JSON.stringify({ memberId, secretKey, pubkey }, null, 2)}\n`);
   return 0;
@@ -218,7 +233,7 @@ function cmdDemoKeys(args: string[]): number {
     if (!isPlainObject(value)) continue;
     const memberId = typeof value.memberId === 'string' ? value.memberId : file;
     const pubkey = typeof value.pubkey === 'string' ? value.pubkey : '(missing)';
-    lines.push(`${memberId} ${pubkey}`);
+    lines.push(`${escapeControl(memberId)} ${escapeControl(pubkey)}`);
   }
   process.stdout.write(`${lines.join('\n')}\n`);
   return 0;
@@ -244,6 +259,6 @@ function run(argv: string[]): number {
 try {
   process.exitCode = run(process.argv.slice(2));
 } catch (error) {
-  process.stderr.write(`zgg: ${errorMessage(error)}\n`);
+  process.stderr.write(`zgg: ${escapeControl(errorMessage(error))}\n`);
   process.exitCode = 2;
 }

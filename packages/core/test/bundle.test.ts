@@ -7,6 +7,7 @@ import {
   entryHash,
   exportBundle,
   hexToBytes,
+  parseStrictJson,
   rulesHash,
   signDecision,
   verifyBundle,
@@ -265,6 +266,42 @@ describe('verifyBundle — acceptance and corruption checks', () => {
     expect(conflictRes.kind).toBe('failed');
     expect(conflictRes.reasons.join('\n')).toContain('conflict');
 
+    // Dropping the competing decision from decisions[] must not turn conflict into approval:
+    // the remaining approvals for the dropped hash stay unresolved semantic errors.
+    const withRequest = appendEntry(
+      conflict,
+      'request-opened',
+      { decisionHash: decisionHash(decision), uri: buildRequest(decision) },
+      AT
+    );
+    const bothBundle = exportBundle(withRequest, [decision, second]);
+    const droppedBundle = exportBundle(withRequest, [decision]);
+    expect(droppedBundle.journal).toEqual(bothBundle.journal);
+    expect(droppedBundle.head).toEqual(bothBundle.head);
+    const bothRes = verifyBundle(JSON.stringify(bothBundle));
+    const droppedRes = verifyBundle(JSON.stringify(droppedBundle));
+    expect(bothRes.code).toBe(1);
+    expect(bothRes.kind).toBe('failed');
+    expect(droppedRes.code).toBe(1);
+    expect(droppedRes.kind).toBe('failed');
+    expect(droppedRes.rulesHash).toBe(rulesHash(rules));
+    expect(droppedRes.reasons.join('\n')).toContain('unknown decisionHash');
+    const droppedJournal = verifyJournal(withRequest, [decision]);
+    expect(droppedJournal.ok).toBe(true);
+    expect(droppedJournal.errors.join('\n')).toContain('unknown decisionHash');
+    expect(droppedJournal.state?.status).toBe('blocked');
+    expect(droppedJournal.state?.allowed).toEqual([]);
+
+    // Final evaluation also treats unresolved approvals as semantic errors without a request.
+    const noRequestJournal = verifyJournal(conflict, [decision]);
+    expect(noRequestJournal.ok).toBe(true);
+    expect(noRequestJournal.errors.join('\n')).toContain('unknown decisionHash');
+    expect(noRequestJournal.state?.status).toBe('blocked');
+    expect(noRequestJournal.state?.allowed).toEqual([]);
+    const noRequestBody = verifyBundle(JSON.stringify(exportBundle(conflict, [decision])));
+    expect(noRequestBody.code).toBe(1);
+    expect(noRequestBody.kind).toBe('failed');
+
     // A valid journal after cancellation reopening with a wrong URI is still failed.
     let cancelled = requestedJournal();
     cancelled = appendEntry(cancelled, 'cancelled', { reason: 'retry' }, AT);
@@ -278,5 +315,76 @@ describe('verifyBundle — acceptance and corruption checks', () => {
     expect(cancelRes.code).toBe(1);
     expect(cancelRes.kind).toBe('failed');
     expect(cancelRes.reasons.join('\n')).toContain('uri does not match');
+  });
+
+  it('returns code 2 without throwing when rules extraction hits a malformed recusal memberId', () => {
+    const parsed = JSON.parse(JSON.stringify(exportBundle(closedJournal(), [decision]))) as {
+      journal: Array<{ payload: { rules?: { recusals?: Array<Record<string, unknown>> } } }>;
+    };
+    const rulesEntry = parsed.journal[0]!;
+    const recusal = rulesEntry.payload.rules!.recusals![0]!;
+    recusal.memberId = { toString: null };
+    const text = JSON.stringify(parsed);
+    let res: ReturnType<typeof verifyBundle> | undefined;
+    expect(() => {
+      res = verifyBundle(text);
+    }).not.toThrow();
+    expect(res?.code).toBe(2);
+    expect(res?.kind).toBe('corrupt');
+    expect(Array.isArray(res?.reasons)).toBe(true);
+    expect(res?.reasons.length).toBeGreaterThan(0);
+  });
+
+  it('reports the closed tampered fixture as blocked with no allowed actions and code 1', () => {
+    const text = readFileSync(
+      new URL('../../../fixtures/demo/bundle.tampered.json', import.meta.url),
+      'utf8'
+    );
+    const parsed = parseStrictJson(text) as Bundle;
+    const journalRes = verifyJournal(parsed.journal, parsed.decisions);
+    expect(journalRes.ok).toBe(true);
+    expect(journalRes.errors.join('\n')).toContain('uri does not match');
+    expect(journalRes.state?.status).toBe('blocked');
+    expect(journalRes.state?.allowed).toEqual([]);
+    const bundleRes = verifyBundle(text);
+    expect(bundleRes.code).toBe(1);
+    expect(bundleRes.kind).toBe('failed');
+  });
+
+  it('after open then cancel keeps approval-only and says there is no active payment request', () => {
+    let cancelled = requestedJournal();
+    cancelled = appendEntry(cancelled, 'cancelled', { reason: 'retry' }, AT);
+    const res = verifyBundle(JSON.stringify(exportBundle(cancelled, [decision])));
+    expect(res.code).toBe(0);
+    expect(res.kind).toBe('approval-only');
+    expect(res.reasons.join('\n')).toContain('no active payment request');
+    expect(res.reasons.join('\n')).not.toContain('no payment request recorded');
+
+    const plain = verifyBundle(JSON.stringify(exportBundle(approvedJournal(), [decision])));
+    expect(plain.code).toBe(0);
+    expect(plain.kind).toBe('approval-only');
+    expect(plain.reasons.join('\n')).toContain('no payment request recorded');
+  });
+
+  it('keeps empty and invalid-shape payload strings structural (code 2)', () => {
+    const approved = approvedJournal();
+    const prev = approved[approved.length - 1]!;
+    const emptyUriEntry = {
+      seq: approved.length,
+      prevHash: entryHash(prev),
+      type: 'request-opened',
+      payload: { decisionHash: decisionHash(decision), uri: '' },
+      at: AT,
+    };
+    const emptyUriBundle = {
+      v: 1,
+      decisions: [decision],
+      journal: [...approved, emptyUriEntry],
+      head: { seq: emptyUriEntry.seq, hash: entryHash(emptyUriEntry as unknown as JournalEntry) },
+    };
+    const emptyUriRes = verifyBundle(JSON.stringify(emptyUriBundle));
+    expect(emptyUriRes.code).toBe(2);
+    expect(emptyUriRes.kind).toBe('corrupt');
+    expect(emptyUriRes.reasons.join('\n')).toContain('uri must be a non-empty string');
   });
 });
