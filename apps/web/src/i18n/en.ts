@@ -90,6 +90,22 @@ export const en = {
   'action.openWallet': 'Open in Zcash wallet (zcash:)',
   'action.copyUri': 'Copy URI',
 
+  // share links (bundle as URL fragment)
+  'share.sendToNext': 'Send to next person',
+  'share.sendToNextTitle': 'Send this grant as a link instead of a file',
+  'share.target.member': 'Committee member…',
+  'share.target.treasurer': 'Treasurer',
+  'share.target.auditor': 'Recipient / auditor',
+  'share.target.coordinator': 'Coordinator',
+  'share.memberLabel': '{name} ({id})',
+  'share.forMember': 'Committee member {id}',
+  'share.modalTitle': 'Send grant link',
+  'share.modalTarget': 'For: {target}',
+  'share.note': 'Send this link in your messenger. It contains the grant file; anyone with the link can read it.',
+  'share.openedNotice': 'Opened grant file from link (journal entries: {count})',
+  'share.importFailed': 'Could not open the grant link: {error}',
+  'share.linkName': 'grant link',
+
   // stepper
   'stepper.ariaLabel': 'Grant payout progress',
   'stepper.rulesLabel': 'Rules endorsed',

@@ -3,6 +3,7 @@ import {
   Button,
   Card,
   Group,
+  Menu,
   Paper,
   SimpleGrid,
   Stack,
@@ -15,10 +16,12 @@ import type { PayoutStatus } from './core.ts';
 import type { Key } from './i18n/en.ts';
 import type { I18nArgs } from './i18n/index.ts';
 import type { EntryRole } from './ui-prefs.ts';
+import type { ShareTarget } from './share-link.ts';
 import {
   ArrowRightIcon,
   AuditorIcon,
   CheckCircleIcon,
+  ChevronDownIcon,
   CommitteeIcon,
   LockIcon,
   PlayIcon,
@@ -330,6 +333,77 @@ export function RoleEntryChooser({
   );
 }
 
+export interface SendToNextButtonProps {
+  t: TranslateFn;
+  /** Committee members from the active grant rules (for the "Committee member…" submenu). */
+  memberOptions: ReadonlyArray<{ id: string; name: string }>;
+  onPick: (target: ShareTarget) => void;
+}
+
+/**
+ * "Send to next person" menu: shares the current bundle as a URL fragment
+ * instead of a file. Placed next to every "Export bundle.json" button.
+ */
+export function SendToNextButton({ t, memberOptions, onPick }: SendToNextButtonProps) {
+  return (
+    <Menu withinPortal width={280} position="bottom-end">
+      <Menu.Target>
+        <Button
+          type="button"
+          size="xs"
+          variant="default"
+          title={t('share.sendToNextTitle')}
+          data-testid="send-to-next-btn"
+          rightSection={<ChevronDownIcon size={12} />}
+        >
+          {t('share.sendToNext')}
+        </Button>
+      </Menu.Target>
+      <Menu.Dropdown data-testid="send-to-next-menu">
+        {memberOptions.length > 0 ? (
+          <Menu trigger="hover" position="right-start" withinPortal width={240}>
+            <Menu.Target>
+              <Menu.Item data-testid="share-target-member">{t('share.target.member')}</Menu.Item>
+            </Menu.Target>
+            <Menu.Dropdown>
+              {memberOptions.map((member) => (
+                <Menu.Item
+                  key={member.id}
+                  data-testid={`share-target-member-${member.id}`}
+                  onClick={() => onPick({ kind: 'member', memberId: member.id })}
+                >
+                  {member.name
+                    ? t('share.memberLabel', { name: member.name, id: member.id })
+                    : member.id}
+                </Menu.Item>
+              ))}
+            </Menu.Dropdown>
+          </Menu>
+        ) : (
+          <Menu.Item disabled data-testid="share-target-member">
+            {t('share.target.member')}
+          </Menu.Item>
+        )}
+        <Menu.Item
+          data-testid="share-target-treasurer"
+          onClick={() => onPick({ kind: 'treasurer' })}
+        >
+          {t('share.target.treasurer')}
+        </Menu.Item>
+        <Menu.Item data-testid="share-target-auditor" onClick={() => onPick({ kind: 'auditor' })}>
+          {t('share.target.auditor')}
+        </Menu.Item>
+        <Menu.Item
+          data-testid="share-target-coordinator"
+          onClick={() => onPick({ kind: 'coordinator' })}
+        >
+          {t('share.target.coordinator')}
+        </Menu.Item>
+      </Menu.Dropdown>
+    </Menu>
+  );
+}
+
 export interface RoleChecklistCardProps {
   role: EntryRole;
   steps: RoleChecklistItem[];
@@ -339,6 +413,8 @@ export interface RoleChecklistCardProps {
   onStartNewGrant: () => void;
   onImportGrantFile: () => void;
   onExportBundle: () => void;
+  onPickShareTarget: (target: ShareTarget) => void;
+  shareMemberOptions: ReadonlyArray<{ id: string; name: string }>;
   onResetDemo: () => void;
   t: TranslateFn;
 }
@@ -352,6 +428,8 @@ export function RoleChecklistCard({
   onStartNewGrant,
   onImportGrantFile,
   onExportBundle,
+  onPickShareTarget,
+  shareMemberOptions,
   onResetDemo,
   t,
 }: RoleChecklistCardProps) {
@@ -410,6 +488,9 @@ export function RoleChecklistCard({
               >
                 {t('action.exportBundle')}
               </Button>
+            )}
+            {role !== 'demo' && (
+              <SendToNextButton t={t} memberOptions={shareMemberOptions} onPick={onPickShareTarget} />
             )}
             {role === 'demo' && (
               <Button
