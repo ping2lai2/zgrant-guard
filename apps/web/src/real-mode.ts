@@ -286,6 +286,62 @@ export function hasCountedVoteInCurrentPeriod(params: {
 }
 
 /**
+ * M5: Detect whether `memberId` already has ANY recorded approval for
+ * `decisionHash` in the current rules period — counted OR recused (a recused
+ * member's own approval is recorded but excluded from the count). Both kinds
+ * block appending another identical approval. Returns the recorded kind, or
+ * null when no approval is recorded.
+ */
+export function hasRecordedApprovalInCurrentPeriod(params: {
+  journal: JournalEntry[];
+  decisions: Decision[];
+  currentRules: Rules;
+  memberId: string;
+  decisionHash: Hex;
+  verdict?: Verdict;
+}): 'counted' | 'recused' | null {
+  const verdict = params.verdict ?? verifyJournal(params.journal, params.decisions).state?.verdict;
+  const recorded = verdict?.perVote.find(
+    (v) => v.memberId === params.memberId && v.decisionHash === params.decisionHash
+  );
+  if (recorded?.status === 'counted') return 'counted';
+  if (recorded?.status === 'recused') return 'recused';
+  return null;
+}
+
+/**
+ * M2: Human notice for a valid but incomplete imported bundle (share link or
+ * file): describe what is still pending (rules signatures or decision votes)
+ * and the next action, instead of pointing at a banner that does not exist.
+ * Returns null when the imported state is not a pending state.
+ */
+export function formatPendingImportNotice(params: {
+  status?: PayoutStatus;
+  endorsedCount?: number;
+  threshold?: number;
+  verdict?: Verdict;
+  dict?: Dictionary;
+}): string | null {
+  const dict = params.dict ?? en;
+  if (params.status === 'rules-pending') {
+    return translate(dict, 'notice.pendingImportRules', {
+      count: params.endorsedCount ?? 0,
+      threshold: params.threshold ?? 2,
+    });
+  }
+  if (params.status === 'voting') {
+    const counted = params.verdict
+      ? params.verdict.tallies.reduce((acc, t) => Math.max(acc, t.counted), 0)
+      : 0;
+    return translate(dict, 'notice.pendingImportVotes', {
+      count: counted,
+      threshold: params.verdict?.threshold ?? params.threshold ?? 2,
+    });
+  }
+  return null;
+}
+
+/**
  * R6-1: Classify approvals in the latest rules period into:
  * - `activeVotes`: counted and recused votes evaluated by core after rules endorsement.
  * - `excludedRecords`: premature (recorded before rules reached endorsement threshold),
@@ -935,18 +991,20 @@ export function prepareExternalApproval(params: {
     };
   }
 
-  const alreadyCounted = hasCountedVoteInCurrentPeriod({
+  // M5: refuse another identical approval when the member already has a recorded
+  // (counted OR recused) vote for this decision in the current rules period.
+  const recorded = hasRecordedApprovalInCurrentPeriod({
     journal: params.journal,
     decisions: params.decisions,
     currentRules: params.currentRules,
     memberId: approval.memberId,
     decisionHash: approval.decisionHash,
   });
-  if (alreadyCounted) {
+  if (recorded) {
     return {
       ok: false,
       code: 'duplicate',
-      reason: `Duplicate approval refused: "${member.id}" already has a counted vote for decision ${shortHex(approval.decisionHash)} in the current rules period.`,
+      reason: `Duplicate approval refused: "${member.id}" already has a ${recorded} vote for decision ${shortHex(approval.decisionHash)} in the current rules period.`,
     };
   }
 
@@ -1287,6 +1345,24 @@ export function formatVerdictDisplay(
     };
   }
   if (verdict.status === 'approved') {
+    // M6: when the selected decision version is NOT the approved one, the badge
+    // must reflect the selected version's tally instead of claiming quorum.
+    if (
+      options?.activeDecisionHash &&
+      verdict.approvedHash &&
+      options.activeDecisionHash !== verdict.approvedHash
+    ) {
+      const activeTally = verdict.tallies.find(
+        (t) => t.decisionHash === options.activeDecisionHash
+      );
+      return {
+        text: translate(dict, 'verdict.selectedNotApproved', {
+          count: activeTally?.counted ?? 0,
+          threshold: verdict.threshold,
+        }),
+        tone: 'warn',
+      };
+    }
     return { text: translate(dict, 'verdict.quorumReached'), tone: 'success' };
   }
   if (verdict.status === 'conflict') {

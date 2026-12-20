@@ -470,7 +470,7 @@ export const ru: Dictionary = {
   'notice.exported': 'Экспортирован {filename} (заголовок seq {seq}, {hash}).',
   'notice.exportFailed': 'Ошибка экспорта: {error}',
   'notice.imported': 'Импортирован {filename} ({kind}).',
-  'notice.importedWarnings': 'Импортирован {filename} с предупреждениями проверки — изучите красный баннер перед действиями.',
+  'notice.importedWarnings': 'Импортирован {filename} — проверка нашла предупреждения; изучите панель комитета перед действиями.',
   'notice.resetFailed': 'Сброс не удался: {error}',
   'notice.resetDone': 'Демо-журнал сброшен — 3 из 3 демо-участников утвердили правила (требуется 2), можно голосовать.',
   'notice.noRawBackup': 'Нет доступного исходного payload localStorage для резервной копии.',
@@ -558,7 +558,7 @@ export const ru: Dictionary = {
   'importErr.headMismatch': 'Бандл выглядит обрезанным или изменённым (сохранённый заголовок не совпадает с последней записью журнала) — импортируйте неизменённый bundle.json.',
   'importErr.invalidJournal': 'Журнал внутри бандла не прошёл структурную проверку — проверьте файл командой zgg verify или экспортируйте новый бандл.',
   'importErr.localCorrupt': 'Импорт невозможен, пока локальное хранилище повреждено — сначала нажмите «Сбросить демо», затем импортируйте файл.',
-  'importErr.localClosed': 'Этот этап уже завершён, перезаписать его нельзя — используйте «Сбросить демо» или «Новый грант».',
+  'importErr.localClosed': 'Этот этап уже завершён, перезаписать его нельзя — выберите «Сменить роль» → «Создать грант», чтобы работать с другим грантом.',
   'importErr.notExtension': 'Файл не является продолжением вашего локального журнала — импортируйте более новый экспорт этого журнала или используйте «Изменить копию» / «Сбросить демо».',
   'importErr.notExtensionRequest': 'Файл не является продолжением вашего локального журнала — сейчас можно импортировать только строгое расширение (новый экспорт того же журнала). Сначала завершите сверку (запишите txid или отмените открытый запрос) либо используйте «Сбросить демо».',
   'importErr.notExtensionSentClaimed': 'Файл не является продолжением вашего локального журнала — импортируйте строгое расширение (новый экспорт того же журнала) или сначала завершите этап.',
@@ -1024,4 +1024,17 @@ export const ru: Dictionary = {
   'srvGrant.actionSavedNotice': 'Обновление сохранено в гранте (ревизия {rev}).',
   'srvGrant.memberNoKeyHint': 'Загрузите скачанный файл .zgg-key.json ниже, чтобы утверждать правила или одобрять выплату от своего имени.',
   'srvGrant.memberOtherSigned': 'Другие участники комитета подписывают на своих устройствах.',
+
+  // QA fixes (M2/M4/M5/M6/N3): appended keys
+  'notice.pendingImportRules':
+    'Правила ещё не утверждены: {count} из {threshold} подписей комитета. Следующий шаг: подпишите правила своим ключом.',
+  'notice.pendingImportVotes':
+    'У этого решения {count} из {threshold} голосов. Следующий шаг: подпишите решение своим ключом.',
+  'notice.alreadySignedDecision': 'Вы уже подписали это решение.',
+  'notice.alreadySignedDecisionMember': 'Участник {name} уже подписал(а) это решение.',
+  'verdict.selectedNotApproved': '{count} из {threshold} — эта версия не одобрена',
+  'committee.versionOriginalLabel': 'Оригинал — {count} из {threshold}',
+  'committee.versionCopyLabel': 'Копия №{index} — {count} из {threshold}',
+  'stepper.detail.selectedNotApproved': 'Выбранная версия не одобрена: {count} из {threshold}',
+  'entry.stepState.skipped': 'Пропущено',
 };

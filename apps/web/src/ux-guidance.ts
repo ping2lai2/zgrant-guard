@@ -87,16 +87,18 @@ export function formatCommitteePlainSummary(
   const threshold = params.verdict?.threshold ?? params.rules.threshold;
   let approvedCount = 0;
   if (params.verdict) {
-    if (params.verdict.approvedHash) {
-      const approvedTally = params.verdict.tallies.find(
-        (t) => t.decisionHash === params.verdict!.approvedHash
-      );
-      approvedCount = approvedTally?.counted ?? 0;
-    } else if (params.activeDecisionHash) {
+    // M6: the summary reflects the SELECTED decision version; when none is
+    // selected, the approved version (payment authority) drives the count.
+    if (params.activeDecisionHash) {
       const activeTally = params.verdict.tallies.find(
         (t) => t.decisionHash === params.activeDecisionHash
       );
       approvedCount = activeTally?.counted ?? 0;
+    } else if (params.verdict.approvedHash) {
+      const approvedTally = params.verdict.tallies.find(
+        (t) => t.decisionHash === params.verdict!.approvedHash
+      );
+      approvedCount = approvedTally?.counted ?? 0;
     } else {
       approvedCount = params.verdict.tallies.reduce((acc, t) => Math.max(acc, t.counted), 0);
     }
@@ -119,6 +121,8 @@ export function formatCommitteePlainSummary(
 
 /**
  * R7-2: vote progress for guidance follows the ACTIVE decision hash while voting.
+ * M6: even after quorum, viewing a decision version that is NOT the approved one
+ * reports THAT version's tally (e.g. "0 of 2") instead of the approved tally.
  * Once a version is approved, its tally drives the payment flow (approvedHash is
  * the payment authority) and the stepper reflects that version.
  */
@@ -132,6 +136,10 @@ function getVoteProgress(
 } {
   const threshold = verdict?.threshold ?? thresholdFallback;
   if (!verdict) return { counted: 0, threshold };
+  if (activeDecisionHash && verdict.approvedHash !== activeDecisionHash) {
+    const activeTally = verdict.tallies.find((t) => t.decisionHash === activeDecisionHash);
+    return { counted: activeTally?.counted ?? 0, threshold };
+  }
   if (verdict.status === 'approved' && verdict.approvedHash) {
     const approvedTally = verdict.tallies.find((t) => t.decisionHash === verdict.approvedHash);
     return { counted: approvedTally?.counted ?? threshold, threshold };
@@ -438,6 +446,13 @@ export function buildFlowStepper(
 
   // Step 3: approved (quorum reached, ready to open payment request)
   if (status === 'approved') {
+    // M6: when the selected version is not the approved one, the votes step
+    // must not claim "Quorum reached" for that version.
+    const viewingUnapprovedVersion = Boolean(
+      params.activeDecisionHash &&
+        verdict?.approvedHash &&
+        params.activeDecisionHash !== verdict.approvedHash
+    );
     return {
       steps: makeSteps(
         {
@@ -447,7 +462,12 @@ export function buildFlowStepper(
           sent: 'upcoming',
           closed: 'upcoming',
         },
-        { votes: t('stepper.detail.quorumReached'), request: t('stepper.detail.ready') }
+        {
+          votes: viewingUnapprovedVersion
+            ? t('stepper.detail.selectedNotApproved', { count: counted, threshold })
+            : t('stepper.detail.quorumReached'),
+          request: t('stepper.detail.ready'),
+        }
       ),
       currentStepId: 'request',
       blockedReason: null,

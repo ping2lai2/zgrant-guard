@@ -648,6 +648,7 @@ describe('Top-level role entry chooser and per-role checklists', () => {
         loadedKeyMatchesGrant: false,
         memberAlreadyEndorsed: false,
         memberAlreadyApproved: false,
+        memberIsRecused: false,
         memoMatches: false,
       },
       t
@@ -667,6 +668,7 @@ describe('Top-level role entry chooser and per-role checklists', () => {
         loadedKeyMatchesGrant: true,
         memberAlreadyEndorsed: false,
         memberAlreadyApproved: false,
+        memberIsRecused: false,
         memoMatches: false,
       },
       t

@@ -106,11 +106,12 @@ import {
   canDeclareRecusal,
   classifyCurrentPeriodApprovals,
   detectMemoPii,
+  formatPendingImportNotice,
   formatRecusalNotice,
   formatRulesPendingText,
   formatVerdictDisplay,
   getCurrentPeriodEndorsements,
-  hasCountedVoteInCurrentPeriod,
+  hasRecordedApprovalInCurrentPeriod,
   validateTxidInput,
 } from './real-mode.ts';
 import {
@@ -1660,6 +1661,18 @@ function AppContent({ onGoHome }: { onGoHome?: () => void } = {}) {
     });
   }, [isCorrupt, ownKeySecretInput, ownKeyMode, effectiveOwnKeyMemberId, latestRules]);
 
+  // M5: the member identified by the in-memory key must not re-sign a decision
+  // they already recorded (counted or recused) in the current period.
+  const ownKeyAlreadySigned = useMemo(() => {
+    if (!ownKeyInspection?.ok || !activeEntry || !verdict) return false;
+    return verdict.perVote.some(
+      (v) =>
+        v.memberId === ownKeyInspection.member.id &&
+        v.decisionHash === activeEntry.hash &&
+        (v.status === 'counted' || v.status === 'recused')
+    );
+  }, [ownKeyInspection, activeEntry, verdict]);
+
   const classifiedApprovals = useMemo(() => {
     if (isCorrupt) return { activeVotes: [], excludedRecords: [] };
     return classifyCurrentPeriodApprovals(
@@ -1682,6 +1695,40 @@ function AppContent({ onGoHome }: { onGoHome?: () => void } = {}) {
     }
     return set;
   }, [activeEntry, verdict]);
+
+  // M5: members with ANY recorded approval (counted or recused) for the active
+  // decision — both must block appending another identical approval.
+  const recordedApprovalsForActive = useMemo(() => {
+    const set = new Set<string>();
+    if (!activeEntry || !verdict) return set;
+    for (const v of verdict.perVote) {
+      if (
+        v.decisionHash === activeEntry.hash &&
+        (v.status === 'counted' || v.status === 'recused')
+      ) {
+        set.add(v.memberId);
+      }
+    }
+    return set;
+  }, [activeEntry, verdict]);
+
+  const recusedVotesForActive = useMemo(() => {
+    const set = new Set<string>();
+    if (!activeEntry || !verdict) return set;
+    for (const v of verdict.perVote) {
+      if (v.decisionHash === activeEntry.hash && v.status === 'recused') {
+        set.add(v.memberId);
+      }
+    }
+    return set;
+  }, [activeEntry, verdict]);
+
+  // M4/M5: the loaded member's OWN recorded approval for the active decision
+  // (counted or recused) — the only source of truth for personal "Done" states.
+  const loadedKeyHasRecordedApproval = useMemo(
+    () => Boolean(loadedCommitteeKey && recordedApprovalsForActive.has(loadedCommitteeKey.memberId)),
+    [loadedCommitteeKey, recordedApprovalsForActive]
+  );
 
   const summaryTargetEntry = approvedEntry ?? openRequestEntry ?? activeEntry ?? null;
   const countedApproversForSummary = useMemo(() => {
@@ -2081,20 +2128,24 @@ function AppContent({ onGoHome }: { onGoHome?: () => void } = {}) {
       });
       return;
     }
-    // R6-1 & R6-14: Refuse appending duplicate counted votes in demo mode.
-    if (
-      hasCountedVoteInCurrentPeriod({
-        journal: data.journal,
-        decisions: data.decisions,
-        currentRules: latestRules,
-        memberId,
-        decisionHash: activeEntry.hash,
-        verdict,
-      })
-    ) {
+    // R6-1 & R6-14: Refuse appending duplicate votes in demo mode.
+    // M5: a recorded approval (counted OR recused) blocks another identical one.
+    const recordedKind = hasRecordedApprovalInCurrentPeriod({
+      journal: data.journal,
+      decisions: data.decisions,
+      currentRules: latestRules,
+      memberId,
+      decisionHash: activeEntry.hash,
+      verdict,
+    });
+    if (recordedKind) {
+      const name = memberShortName(member?.name ?? memberId);
       setNotice({
         tone: 'info',
-        text: t('notice.alreadyVoted', { name: memberShortName(member?.name ?? memberId) }),
+        text:
+          recordedKind === 'recused'
+            ? t('notice.alreadySignedDecisionMember', { name })
+            : t('notice.alreadyVoted', { name }),
       });
       return;
     }
@@ -3127,13 +3178,19 @@ function AppContent({ onGoHome }: { onGoHome?: () => void } = {}) {
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
+      // N5: store a language-independent descriptor so the notice re-translates
+      // when the user switches language after the export.
       setNotice({
         tone: 'success',
-        text: t('notice.exported', {
-          filename: `bundle-${latestRules.grantId}-${milestoneId}.json`,
-          seq: bundle.head.seq,
-          hash: shortHash(bundle.head.hash),
-        }),
+        descriptor: {
+          kind: 'i18n',
+          key: 'notice.exported',
+          args: {
+            filename: `bundle-${latestRules.grantId}-${milestoneId}.json`,
+            seq: bundle.head.seq,
+            hash: shortHash(bundle.head.hash),
+          },
+        },
       });
     } catch (err) {
       setNotice({
@@ -3259,11 +3316,28 @@ function AppContent({ onGoHome }: { onGoHome?: () => void } = {}) {
             }
       );
     } else {
-      setNotice({
-        tone: 'warn',
-        text: t('notice.importedWarnings', { filename: params.fileName }),
-        technical: `code: import.verify-code-1 · ${params.verifiedReasons.join('; ')}`,
+      // M2: a valid but incomplete bundle (pending share link or file) gets a
+      // notice that says what is pending (signatures/votes) and what to do next,
+      // instead of pointing at a banner that does not exist.
+      const pendingText = formatPendingImportNotice({
+        status: importedState?.status,
+        endorsedCount: importedRules
+          ? getCurrentPeriodEndorsements(params.importedData.journal, importedRules)
+              ?.endorsedCount
+          : undefined,
+        threshold: importedRules?.threshold,
+        verdict: importedState?.verdict,
+        dict,
       });
+      if (pendingText) {
+        setNotice({ tone: 'warn', text: pendingText });
+      } else {
+        setNotice({
+          tone: 'warn',
+          text: t('notice.importedWarnings', { filename: params.fileName }),
+          technical: `code: import.verify-code-1 · ${params.verifiedReasons.join('; ')}`,
+        });
+      }
     }
   }
 
@@ -3513,8 +3587,10 @@ function AppContent({ onGoHome }: { onGoHome?: () => void } = {}) {
           loadedCommitteeKey &&
             endorsements?.endorsedMemberIds.includes(loadedCommitteeKey.memberId)
         ),
-        memberAlreadyApproved: Boolean(
-          loadedCommitteeKey && countedMembersForActive.has(loadedCommitteeKey.memberId)
+        // M4/M5: Done only from this member's own journal record (counted or recused).
+        memberAlreadyApproved: loadedKeyHasRecordedApproval,
+        memberIsRecused: Boolean(
+          loadedCommitteeKey && recusedSet.has(loadedCommitteeKey.memberId)
         ),
         memoMatches: walletMemoResult?.status === 'matches',
       },
@@ -3529,7 +3605,8 @@ function AppContent({ onGoHome }: { onGoHome?: () => void } = {}) {
     endorsements,
     loadedCommitteeKey,
     loadedKeyMatch,
-    countedMembersForActive,
+    loadedKeyHasRecordedApproval,
+    recusedSet,
     walletMemoResult,
     t,
   ]);
@@ -3557,9 +3634,7 @@ function AppContent({ onGoHome }: { onGoHome?: () => void } = {}) {
           loadedCommitteeKey &&
             endorsements?.endorsedMemberIds.includes(loadedCommitteeKey.memberId)
         ),
-        memberAlreadyApproved: Boolean(
-          loadedCommitteeKey && countedMembersForActive.has(loadedCommitteeKey.memberId)
-        ),
+        memberAlreadyApproved: loadedKeyHasRecordedApproval,
         openedInThisSession,
         canShowOpenRequestVisual,
         requestFailedReconcile: Boolean(
@@ -3581,7 +3656,7 @@ function AppContent({ onGoHome }: { onGoHome?: () => void } = {}) {
     loadedKeyMatch,
     recusedSet,
     endorsements,
-    countedMembersForActive,
+    loadedKeyHasRecordedApproval,
     openedInThisSession,
     canShowOpenRequestVisual,
     openReconcile,
@@ -3729,9 +3804,7 @@ function AppContent({ onGoHome }: { onGoHome?: () => void } = {}) {
         loadedCommitteeKey &&
           endorsements?.endorsedMemberIds.includes(loadedCommitteeKey.memberId)
       )}
-      alreadyApproved={Boolean(
-        loadedCommitteeKey && countedMembersForActive.has(loadedCommitteeKey.memberId)
-      )}
+      alreadyApproved={loadedKeyHasRecordedApproval}
       signDisabledReason={signDisabledReason}
       endorseDisabledReason={endorseGate.ok ? null : endorseGate.reason}
       isDemoMode={isDemoMode}
@@ -5168,7 +5241,7 @@ function AppContent({ onGoHome }: { onGoHome?: () => void } = {}) {
                       loadedKeyMatch?.ok &&
                       (isRulesPending
                         ? endorsements?.endorsedMemberIds.includes(loadedCommitteeKey.memberId)
-                        : countedMembersForActive.has(loadedCommitteeKey.memberId))
+                        : loadedKeyHasRecordedApproval)
                   )}
                   needsFirstDecision={needsFirstDecision}
                   activeEntry={activeEntry ?? null}
@@ -5450,13 +5523,18 @@ function AppContent({ onGoHome }: { onGoHome?: () => void } = {}) {
                         const isKeyMismatch = Boolean(isDemoMode && demoFixture && !keyCheck.ok);
                         const hasEquivocated = Boolean(verdict?.equivocators.includes(member.id));
                         // R6-14 & R6-1: Disable DEMO sign button once member has a counted vote for this decision.
+                        // M5: a recorded recused vote also disables the button — no duplicate approvals.
                         const hasCountedVote = countedMembersForActive.has(member.id);
-                        const isSignDisabled = !canApprove || !keyCheck.ok || hasCountedVote;
+                        const hasRecusedVote = recusedVotesForActive.has(member.id);
+                        const isSignDisabled =
+                          !canApprove || !keyCheck.ok || hasCountedVote || hasRecusedVote;
                         const signTitle = hasCountedVote
                           ? t('notice.alreadyVotedTitle', { name: shortName })
-                          : !keyCheck.ok
-                            ? keyCheck.reason
-                            : signDisabledReason ?? undefined;
+                          : hasRecusedVote
+                            ? t('notice.alreadySignedDecisionMember', { name: shortName })
+                            : !keyCheck.ok
+                              ? keyCheck.reason
+                              : signDisabledReason ?? undefined;
                         const isSignPrimary =
                           primaryAction === 'sign-vote' &&
                           !isSignDisabled &&
@@ -5604,10 +5682,19 @@ function AppContent({ onGoHome }: { onGoHome?: () => void } = {}) {
                           const isStaleRules = Boolean(
                             currentRulesHash && entry.decision.rulesHash !== currentRulesHash
                           );
+                          // M6: label each version explicitly with its own tally,
+                          // e.g. "Original — 2 of 2" vs "Copy #1 — 0 of 2".
                           const label =
                             entry.index === 0
-                              ? t('committee.originalLabel')
-                              : t('committee.modifiedCopyLabel', { index: entry.index });
+                              ? t('committee.versionOriginalLabel', {
+                                  count,
+                                  threshold: latestRules.threshold,
+                                })
+                              : t('committee.versionCopyLabel', {
+                                  index: entry.index,
+                                  count,
+                                  threshold: latestRules.threshold,
+                                });
                           return (
                             <Button
                               key={entry.hash}
@@ -5621,16 +5708,6 @@ function AppContent({ onGoHome }: { onGoHome?: () => void } = {}) {
                             >
                               <Group gap={6} wrap="nowrap">
                                 <span>{label}</span>
-                                <Badge
-                                  size="xs"
-                                  color={isApproved ? 'teal' : 'gray'}
-                                  variant="light"
-                                >
-                                  {t('committee.tallyChip', {
-                                    count,
-                                    threshold: latestRules.threshold,
-                                  })}
-                                </Badge>
                                 {isApproved && (
                                   <Badge size="xs" color="teal" variant="light">
                                     {t('committee.approvedPill')}
@@ -7388,6 +7465,7 @@ function AppContent({ onGoHome }: { onGoHome?: () => void } = {}) {
                                   ownKeySecretInput.trim().length === 0 ||
                                   ownKeyInvalid
                                 : !canApprove ||
+                                  ownKeyAlreadySigned ||
                                   ownKeySecretInput.trim().length === 0 ||
                                   ownKeyInvalid;
                               const ownKeySubmitReason = ownKeyInvalid
@@ -7406,7 +7484,9 @@ function AppContent({ onGoHome }: { onGoHome?: () => void } = {}) {
                                         ? undefined
                                         : endorseGate.reason
                                       : undefined
-                                    : signDisabledReason ?? undefined;
+                                    : ownKeyAlreadySigned
+                                      ? t('notice.alreadySignedDecision')
+                                      : signDisabledReason ?? undefined;
                               const ownKeyPrimary =
                                 !isDemoMode &&
                                 !ownKeySubmitDisabled &&

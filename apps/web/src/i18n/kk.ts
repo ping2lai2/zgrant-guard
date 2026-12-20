@@ -469,7 +469,7 @@ export const kk: Dictionary = {
   'notice.exported': '{filename} экспортталды (тақырып seq {seq}, {hash}).',
   'notice.exportFailed': 'Экспорт қатесі: {error}',
   'notice.imported': '{filename} импортталды ({kind}).',
-  'notice.importedWarnings': '{filename} тексеру ескертулерімен импортталды — әрекет алдында қызыл баннерді қараңыз.',
+  'notice.importedWarnings': '{filename} тексеру ескертулер тапты — әрекет алдында комиссия панелін қараңыз.',
   'notice.resetFailed': 'Қалпына келтіру сәтсіз: {error}',
   'notice.resetDone': 'Демо журнал қалпына келтірілді — 3 демо мүшенің 3-уі ережелерді мақұлдады (2 қажет), дауыс беруге дайын.',
   'notice.noRawBackup': 'Резервтік көшірмеге алатын localStorage дерегі жоқ.',
@@ -557,7 +557,7 @@ export const kk: Dictionary = {
   'importErr.headMismatch': 'Бұл бандл қысқартылған немесе өзгертілген сияқты (сақталған тақырыбы журналдың соңғы жазбасына сәйкес емес) — өзгертілмеген bundle.json импорттаңыз.',
   'importErr.invalidJournal': 'Бандл ішіндегі журнал құрылымдық тексеруден өтпеді — файлды zgg verify арқылы тексеріңіз немесе жаңа бандл экспорттаңыз.',
   'importErr.localCorrupt': 'Жергілікті браузер сақтау орны бүлінген кезде импорттауға болмайды — алдымен «Демоны қалпына келтіру» басыңыз, сосын файлды импорттаңыз.',
-  'importErr.localClosed': 'Бұл кезең аяқталған, қайта жазуға болмайды — басқа бандлмен жұмыс істеу үшін «Демоны қалпына келтіру» немесе «Жаңа грант бастау» пайдаланыңыз.',
+  'importErr.localClosed': 'Бұл кезең аяқталған, қайта жазуға болмайды — басқа грантпен жұмыс істеу үшін «Рөлді ауыстыру» → «Грант жасау» таңдаңыз.',
   'importErr.notExtension': 'Бұл файл жергілікті журналдың жалғасы емес — осы журналдың жаңарақ экспортын импорттаңыз немесе «Көшірмені өзгерту» / «Демоны қалпына келтіру» пайдаланыңыз.',
   'importErr.notExtensionRequest': 'Бұл файл жергілікті журналдың жалғасы емес — қазір тек қатаң жалғасты (сол журналдың жаңа экспорты) импорттауға болады. Алдымен салыстыруды аяқтаңыз (txid жазыңыз немесе ашық сұрауды болдырмаңыз) не «Демоны қалпына келтіру» пайдаланыңыз.',
   'importErr.notExtensionSentClaimed': 'Бұл файл жергілікті журналдың жалғасы емес — қатаң жалғасын (сол журналдың жаңа экспортын) импорттаңыз немесе алдымен кезеңді аяқтаңыз.',
@@ -1023,4 +1023,17 @@ export const kk: Dictionary = {
   'srvGrant.actionSavedNotice': 'Жаңарту грантқа сақталды (нұсқа {rev}).',
   'srvGrant.memberNoKeyHint': 'Ережелерді растау немесе төлемді мақұлдау үшін төменде жүктелген .zgg-key.json файлын жүктеңіз.',
   'srvGrant.memberOtherSigned': 'Комиссияның басқа мүшелері өз құрылғыларында қол қояды.',
+
+  // QA fixes (M2/M4/M5/M6/N3): appended keys
+  'notice.pendingImportRules':
+    'Ережелер әлі мақұлданбаған: {threshold} комиссия қолтаңбасының {count}-і бар. Келесі қадам: ережелерді өз кілтіңізбен растаңыз.',
+  'notice.pendingImportVotes':
+    'Бұл шешімде {threshold} дауыстың {count}-і бар. Келесі қадам: шешімге өз кілтіңізбен қол қойыңыз.',
+  'notice.alreadySignedDecision': 'Сіз бұл шешімге қол қойып қойғансыз.',
+  'notice.alreadySignedDecisionMember': '{name} бұл шешімге қол қойып қойған.',
+  'verdict.selectedNotApproved': '{count} / {threshold} — бұл нұсқа мақұлданбаған',
+  'committee.versionOriginalLabel': 'Түпнұсқа — {count} / {threshold}',
+  'committee.versionCopyLabel': '№{index} көшірме — {count} / {threshold}',
+  'stepper.detail.selectedNotApproved': 'Таңдалған нұсқа мақұлданбаған: {count} / {threshold}',
+  'entry.stepState.skipped': 'Өткізілді',
 };

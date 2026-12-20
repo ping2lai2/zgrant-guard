@@ -32,7 +32,7 @@ import {
 
 type TranslateFn = (key: Key, args?: I18nArgs) => string;
 
-export type ChecklistStepState = 'done' | 'next' | 'locked';
+export type ChecklistStepState = 'done' | 'next' | 'locked' | 'skipped';
 
 export interface RoleChecklistItem {
   id: string;
@@ -51,6 +51,7 @@ export interface RoleChecklistContext {
   loadedKeyMatchesGrant: boolean;
   memberAlreadyEndorsed: boolean;
   memberAlreadyApproved: boolean;
+  memberIsRecused: boolean;
   memoMatches: boolean;
 }
 
@@ -86,8 +87,11 @@ export function buildRoleChecklist(
         },
         {
           id: 'demo-3',
+          // M4: closing only records the 'closed' journal entry; the export and
+          // wallet-memo check in this step are not journaled, so the step stays
+          // an instruction ("Next") instead of claiming Done.
           label: t('checklist.demo.3'),
-          state: isClosed ? 'done' : isSentOrClosed ? 'next' : 'locked',
+          state: isSentOrClosed ? 'next' : 'locked',
         },
       ];
 
@@ -124,10 +128,18 @@ export function buildRoleChecklist(
       const memberLabel = ctx.loadedMemberId ?? t('entry.memberFallbackName');
       const step1Done = ctx.hasLoadedKey;
       const step2Done = ctx.loadedKeyMatchesGrant || !ctx.isDemoMode;
-      const step3Done =
-        step2Done && (!ctx.isRulesPending || ctx.memberAlreadyEndorsed);
-      const step4Done =
-        step3Done && (ctx.memberAlreadyApproved || isApprovedOrLater);
+      // M4: Done comes ONLY from this member's own journal records.
+      const step3Done = step2Done && ctx.memberAlreadyEndorsed;
+      const step4Done = ctx.memberAlreadyApproved;
+      // Core still allows 'approve' while status is voting or approved.
+      const canStillApprove =
+        step2Done && !ctx.isRulesPending && (ctx.status === 'voting' || ctx.status === 'approved');
+      // Once the flow moved past signing (approve no longer allowed), a missing
+      // own signature means the step was skipped, not done.
+      const pastSigning =
+        ctx.status === 'request-open' ||
+        ctx.status === 'sent-claimed' ||
+        ctx.status === 'closed';
       return [
         {
           id: 'member-1',
@@ -144,18 +156,22 @@ export function buildRoleChecklist(
           label: t('checklist.member.3', { member: memberLabel }),
           state: step3Done
             ? 'done'
-            : step1Done && ctx.loadedKeyMatchesGrant && ctx.isRulesPending
-              ? 'next'
-              : 'locked',
+            : step2Done && !ctx.isRulesPending
+              ? 'skipped'
+              : step1Done && ctx.loadedKeyMatchesGrant && ctx.isRulesPending
+                ? 'next'
+                : 'locked',
         },
         {
           id: 'member-4',
           label: t('checklist.member.4', { member: memberLabel }),
           state: step4Done
             ? 'done'
-            : step1Done && ctx.loadedKeyMatchesGrant && !ctx.isRulesPending && ctx.status === 'voting'
-              ? 'next'
-              : 'locked',
+            : ctx.memberIsRecused || pastSigning
+              ? 'skipped'
+              : canStillApprove
+                ? 'next'
+                : 'locked',
         },
       ];
     }
@@ -169,13 +185,22 @@ export function buildRoleChecklist(
         },
         {
           id: 'treasurer-2',
+          // M4: the wallet send happens outside the app and is never journaled —
+          // it stays an instruction ("Next") and becomes "Skipped" once the flow
+          // moves past the open request.
           label: t('checklist.treasurer.2'),
-          state: isRequestOrLater ? 'done' : ctx.status === 'approved' ? 'next' : 'locked',
+          state: isSentOrClosed
+            ? 'skipped'
+            : ctx.status === 'approved' || ctx.status === 'request-open'
+              ? 'next'
+              : 'locked',
         },
         {
           id: 'treasurer-3',
+          // M4: the txid record and close are journaled, but the export in this
+          // step is not — the step stays the next instruction instead of Done.
           label: t('checklist.treasurer.3'),
-          state: isClosed ? 'done' : isRequestOrLater ? 'next' : 'locked',
+          state: isRequestOrLater ? 'next' : 'locked',
         },
       ];
 
@@ -193,8 +218,10 @@ export function buildRoleChecklist(
         },
         {
           id: 'auditor-3',
+          // M4: offline CLI verification is external and never journaled — this
+          // step stays an instruction and is never auto-marked Done.
           label: t('checklist.auditor.3'),
-          state: isClosed && ctx.memoMatches ? 'done' : 'next',
+          state: 'next',
         },
       ];
   }
@@ -519,13 +546,21 @@ export function RoleChecklistCard({
         <Stack gap={4} component="ol" m={0} p={0} style={{ listStyle: 'none' }}>
           {steps.map((step, idx) => {
             const color =
-              step.state === 'done' ? 'teal' : step.state === 'next' ? 'zcash' : 'gray';
+              step.state === 'done'
+                ? 'teal'
+                : step.state === 'next'
+                  ? 'zcash'
+                  : step.state === 'skipped'
+                    ? 'orange'
+                    : 'gray';
             const badgeText =
               step.state === 'done'
                 ? t('entry.stepState.done')
                 : step.state === 'next'
                   ? t('entry.stepState.next')
-                  : t('entry.stepState.locked');
+                  : step.state === 'skipped'
+                    ? t('entry.stepState.skipped')
+                    : t('entry.stepState.locked');
             return (
               <Paper
                 key={step.id}
@@ -542,7 +577,7 @@ export function RoleChecklistCard({
                     <ThemeIcon color={color} variant="light" size={22} radius="xl">
                       {step.state === 'done' ? (
                         <CheckCircleIcon size={13} />
-                      ) : step.state === 'next' ? (
+                      ) : step.state === 'next' || step.state === 'skipped' ? (
                         <ArrowRightIcon size={13} />
                       ) : (
                         <LockIcon size={12} />

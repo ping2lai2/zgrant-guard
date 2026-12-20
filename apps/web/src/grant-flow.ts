@@ -43,7 +43,7 @@ import {
 import type { StoredData } from './storage.ts';
 import {
   getCurrentPeriodEndorsements,
-  hasCountedVoteInCurrentPeriod,
+  hasRecordedApprovalInCurrentPeriod,
 } from './real-mode.ts';
 import {
   containsSecretKeyPayload,
@@ -919,18 +919,20 @@ export function applyOwnKeyApproval(params: {
     if (!matched.ok) return matched;
 
     const dHash = decisionHash(params.decision);
-    const alreadyCounted = hasCountedVoteInCurrentPeriod({
+    // M5: refuse another identical approval when this member already has a
+    // recorded vote (counted OR recused) for the selected decision.
+    const recorded = hasRecordedApprovalInCurrentPeriod({
       journal: params.data.journal,
       decisions: params.data.decisions,
       currentRules: params.currentRules,
       memberId: matched.member.id,
       decisionHash: dHash,
     });
-    if (alreadyCounted) {
+    if (recorded) {
       return {
         ok: false,
         code: 'duplicate',
-        reason: `Duplicate approval refused: "${matched.member.id}" already has a counted vote for decision ${shortHex(dHash)} in the current rules period.`,
+        reason: `Duplicate approval refused: "${matched.member.id}" already has a ${recorded} vote for decision ${shortHex(dHash)} in the current rules period.`,
       };
     }
 
