@@ -145,6 +145,25 @@ code,
   color: var(--mantine-color-dimmed);
 }
 
+/* Role-locked steps (other roles' steps in a strict role view) */
+.zgg-step-item[data-role-locked='true'] {
+  background: transparent;
+  border-color: var(--mantine-color-default-border);
+  box-shadow: none;
+  color: var(--mantine-color-text);
+  opacity: 0.45;
+}
+
+.zgg-step-item[data-role-locked='true']:hover {
+  border-color: var(--mantine-color-default-border);
+}
+
+.zgg-step-item[data-role-locked='true'] .zgg-step-indicator {
+  background: transparent;
+  border: 1.5px solid var(--mantine-color-dimmed);
+  color: var(--mantine-color-dimmed);
+}
+
 /* Blocked: error state, reachable */
 .zgg-step-item[data-step-state='blocked'] {
   background: var(--mantine-color-red-light);

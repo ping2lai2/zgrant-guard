@@ -48,6 +48,7 @@ export interface CommitteeKeyPanelProps {
   signDisabledReason: string | null;
   endorseDisabledReason: string | null;
   isDemoMode: boolean;
+  highlightCreateWhenEmpty?: boolean;
   panelError: ReadableError | null;
   panelSuccess: {
     title: string;
@@ -87,6 +88,7 @@ export function CommitteeKeyPanel({
   signDisabledReason,
   endorseDisabledReason,
   isDemoMode,
+  highlightCreateWhenEmpty,
   panelError,
   panelSuccess,
   onCreateKey,
@@ -220,7 +222,7 @@ export function CommitteeKeyPanel({
                 <Button
                   type="submit"
                   size="xs"
-                  variant={isDemoMode ? 'default' : 'filled'}
+                  variant={(highlightCreateWhenEmpty ?? !isDemoMode) ? 'filled' : 'default'}
                   data-testid="create-key-submit"
                 >
                   {t('myKey.createButton')}

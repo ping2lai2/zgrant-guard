@@ -207,6 +207,15 @@ import { syncThemeColorMeta } from './pwa.ts';
 import { CommitteeKeyPanel } from './CommitteeKeyPanel.tsx';
 import { RoleChecklistCard, RoleEntryChooser, buildRoleChecklist } from './RoleEntry.tsx';
 import {
+  AuditorOutcomeSummary,
+  CoordinatorView,
+  MemberView,
+  TreasurerApprovalSummary,
+  formatRoleBadgeLabel,
+  roleBadgeColor,
+  roleOwnsStep,
+} from './RoleViews.tsx';
+import {
   clearRememberedCommitteeKey,
   committeeKeyFilename,
   generateCommitteeKey,
@@ -1358,6 +1367,46 @@ function AppContent() {
     return set;
   }, [activeEntry, verdict]);
 
+  const summaryTargetEntry = approvedEntry ?? openRequestEntry ?? activeEntry ?? null;
+  const countedApproversForSummary = useMemo(() => {
+    const seen = new Set<string>();
+    const ids: string[] = [];
+    if (!summaryTargetEntry || !verdict) return ids;
+    for (const v of verdict.perVote) {
+      if (
+        v.decisionHash === summaryTargetEntry.hash &&
+        v.status === 'counted' &&
+        !seen.has(v.memberId)
+      ) {
+        seen.add(v.memberId);
+        ids.push(v.memberId);
+      }
+    }
+    return ids;
+  }, [summaryTargetEntry, verdict]);
+
+  const countedApproversForActive = useMemo(() => {
+    const seen = new Set<string>();
+    const ids: string[] = [];
+    if (!activeEntry || !verdict) return ids;
+    for (const v of verdict.perVote) {
+      if (
+        v.decisionHash === activeEntry.hash &&
+        v.status === 'counted' &&
+        !seen.has(v.memberId)
+      ) {
+        seen.add(v.memberId);
+        ids.push(v.memberId);
+      }
+    }
+    return ids;
+  }, [activeEntry, verdict]);
+
+  const recusedMemberIds = useMemo(
+    () => latestRules.members.filter((m) => recusedSet.has(m.id)).map((m) => m.id),
+    [latestRules, recusedSet]
+  );
+
   const hasBlockedOpenRequest = Boolean(
     state?.status === 'blocked' && state.openRequest && !state.claim
   );
@@ -1376,7 +1425,7 @@ function AppContent() {
   const verifyCliCommand = useMemo(() => {
     const file = `bundle-${latestRules.grantId}-${milestoneId}.json`;
     if (currentRulesHash) {
-      return `node cli/zgg.ts verify ${file} \\\n  --expect-rules ${currentRulesHash}`;
+      return `node cli/zgg.ts verify ${file} --expect-rules ${currentRulesHash}`;
     }
     return `node cli/zgg.ts verify ${file}`;
   }, [latestRules.grantId, milestoneId, currentRulesHash]);
@@ -3018,12 +3067,14 @@ function AppContent() {
     t,
   ]);
 
+  const isStrictRoleView = entryRole !== null && entryRole !== 'demo';
+
   function handleSelectEntryRole(role: EntryRole) {
     setEntryRole(role);
     saveStoredEntryRole(role);
     setShowRoleChooser(false);
     setActiveRole(entryRoleToTab(role));
-    if (role === 'coordinator') {
+    if (role === 'coordinator' && isDemoMode && startGrantGate.ok) {
       handleOpenNewGrantForm();
     } else {
       setCreatingGrant(false);
@@ -3064,7 +3115,9 @@ function AppContent() {
       return;
     }
     setSelectedHash(safeFirstDecisionHash(fresh.decisions));
-    setActiveRole('committee');
+    setActiveRole(
+      entryRole && entryRole !== 'demo' ? entryRoleToTab(entryRole) : 'committee'
+    );
     clearMilestoneDraft();
     setOpenedInThisSession(false);
     setPendingImport(null);
@@ -3142,6 +3195,159 @@ function AppContent() {
       });
     }
   }
+
+  const committeeKeyPanelElement = (
+    <CommitteeKeyPanel
+      loadedKey={loadedCommitteeKey}
+      justCreated={committeeKeyJustCreated}
+      rememberOnDevice={rememberCommitteeKey}
+      currentRules={latestRules}
+      isRulesPending={isRulesPending}
+      canEndorseRules={canEndorseRules}
+      canApprove={canApprove}
+      alreadyEndorsed={Boolean(
+        loadedCommitteeKey &&
+          endorsements?.endorsedMemberIds.includes(loadedCommitteeKey.memberId)
+      )}
+      alreadyApproved={Boolean(
+        loadedCommitteeKey && countedMembersForActive.has(loadedCommitteeKey.memberId)
+      )}
+      signDisabledReason={signDisabledReason}
+      endorseDisabledReason={endorseGate.ok ? null : endorseGate.reason}
+      isDemoMode={isDemoMode}
+      highlightCreateWhenEmpty={entryRole === 'member' || !isDemoMode}
+      panelError={committeeKeyError}
+      panelSuccess={committeeKeySuccessDisplay}
+      onCreateKey={handleCreateCommitteeKey}
+      onLoadKeyFile={handleLoadCommitteeKeyFile}
+      onLoadPastedKey={handleLoadPastedCommitteeKey}
+      onDownloadKey={handleDownloadCommitteeKey}
+      onToggleRemember={handleToggleRememberCommitteeKey}
+      onForgetKey={handleForgetCommitteeKey}
+      onOneClickSign={handleOneClickCommitteeKeySign}
+      t={t}
+      dict={dict}
+    />
+  );
+
+  const firstDecisionFormElement = needsFirstDecision ? (
+    <Paper withBorder p="md" radius="md">
+      <form onSubmit={handleCreateFirstDecision} data-testid="new-decision-form">
+        <Stack gap="sm">
+          <Group justify="space-between" align="center" wrap="wrap">
+            <Text fw={700} size="sm">
+              {t('newDecision.title', { grant: latestRules.grantId })}
+            </Text>
+            <Badge color="blue" variant="light" size="sm">
+              {t('newDecision.testnetUaPill')}
+            </Badge>
+          </Group>
+          <Text size="xs" c="dimmed">
+            {t('newDecision.introBefore')}
+            <strong>{t('action.editCopy')}</strong>
+            {t('newDecision.introAfter')}
+          </Text>
+
+          <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
+            <TextInput
+              label={t('newDecision.milestoneLabel')}
+              classNames={{ input: 'mono' }}
+              value={newDecisionMilestoneId}
+              onChange={(e) => {
+                const value = e.currentTarget.value;
+                setNewDecisionMilestoneId(value);
+                // R6-11: persist the draft so it survives reloads until the first decision.
+                if (needsFirstDecision && currentRulesHash) {
+                  saveMilestoneDraft(currentRulesHash, value);
+                }
+              }}
+              required
+            />
+            <TextInput
+              label={t('newDecision.amountLabel')}
+              placeholder={t('newDecision.amountPlaceholder')}
+              classNames={{ input: 'mono' }}
+              value={newDecisionAmountTaz}
+              onChange={(e) => setNewDecisionAmountTaz(e.currentTarget.value)}
+              error={
+                newDecisionTazPreview && !newDecisionTazPreview.ok
+                  ? formatTazError(newDecisionTazPreview.error, dict).message
+                  : undefined
+              }
+              required
+            />
+          </SimpleGrid>
+
+          <TextInput
+            label={t('newDecision.recipientLabel')}
+            placeholder={t('newDecision.recipientPlaceholder')}
+            classNames={{ input: 'mono' }}
+            value={newDecisionRecipient}
+            onChange={(e) => setNewDecisionRecipient(e.currentTarget.value)}
+            required
+          />
+
+          <TextInput
+            label={t('newDecision.memoLabel', {
+              bytes: newDecisionMemoBytes,
+              max: MAX_MEMO_BYTES,
+            })}
+            placeholder={t('newDecision.memoPlaceholder')}
+            value={newDecisionMemo}
+            onChange={(e) => setNewDecisionMemo(e.currentTarget.value)}
+            error={
+              newDecisionMemoBytes > MAX_MEMO_BYTES
+                ? `${newDecisionMemoBytes} / ${MAX_MEMO_BYTES}`
+                : undefined
+            }
+          />
+
+          {newDecisionMemoPii.hasWarning && newDecisionMemoPii.message && (
+            <Alert
+              color="yellow"
+              variant="light"
+              role="status"
+              data-testid="new-decision-pii-warning"
+              title={t('newDecision.piiTitle')}
+            >
+              <Text size="sm">{newDecisionMemoPii.message}</Text>
+            </Alert>
+          )}
+
+          {newDecisionErrors.length > 0 && (
+            <Alert
+              color="red"
+              variant="light"
+              role="alert"
+              data-testid="new-decision-errors"
+            >
+              <Stack gap="xs">
+                {newDecisionErrors.map((err, i) => (
+                  <Box key={i}>
+                    <Text size="sm">{err.message}</Text>
+                    <Text size="xs" c="dimmed" className="mono break-all">
+                      {err.technical}
+                    </Text>
+                  </Box>
+                ))}
+              </Stack>
+            </Alert>
+          )}
+
+          <Group gap="xs">
+            <Button
+              type="submit"
+              size="xs"
+              variant={primaryAction === 'add-first-decision' ? 'filled' : 'default'}
+              data-testid="create-first-decision-submit"
+            >
+              {t('newDecision.submit')}
+            </Button>
+          </Group>
+        </Stack>
+      </form>
+    </Paper>
+  ) : null;
 
   const resetConfirmModal = (
     <Modal
@@ -3468,6 +3674,20 @@ function AppContent() {
 
             <Stack align="flex-end" gap="xs" className="zgg-header-controls">
               <Group gap="xs" wrap="wrap" justify="flex-end" className="zgg-header-actions">
+                {entryRole && (
+                  <Badge
+                    color={roleBadgeColor(entryRole)}
+                    variant="light"
+                    size="md"
+                    data-testid="current-role-badge"
+                  >
+                    {formatRoleBadgeLabel(
+                      entryRole,
+                      loadedCommitteeKey?.memberId ?? null,
+                      t
+                    )}
+                  </Badge>
+                )}
                 <Button
                   type="button"
                   variant="default"
@@ -3562,13 +3782,16 @@ function AppContent() {
           </Alert>
         )}
 
-        {/* INTRO / HERO (COLLAPSIBLE AFTER FIRST VIEW) */}
+        {/* INTRO / HERO (COLLAPSIBLE AFTER FIRST VIEW; HIDDEN IN STRICT REAL-ROLE VIEWS) */}
         <Card
           component="section"
           padding={introCollapsed ? 'sm' : 'lg'}
           className={introCollapsed ? 'hero-collapsed' : 'zgg-hero-card'}
           aria-label={t('hero.ariaLabel')}
           data-testid="intro-hero"
+          hidden={isStrictRoleView}
+          aria-hidden={isStrictRoleView || undefined}
+          style={isStrictRoleView ? { display: 'none' } : undefined}
         >
           {introCollapsed ? (
             <Group justify="space-between" align="center" wrap="wrap" gap="sm">
@@ -3717,21 +3940,31 @@ function AppContent() {
                     : targetRole === 'treasurer'
                       ? t('roles.stepTag.treasurer')
                       : t('roles.stepTag.auditor');
-                const locked = step.state === 'upcoming';
-                const lockHint = locked ? lockedStepHint(step.id, t) : undefined;
+                const isOtherRoleStep = Boolean(
+                  isStrictRoleView && entryRole && !roleOwnsStep(entryRole, step.id)
+                );
+                const locked = step.state === 'upcoming' || isOtherRoleStep;
+                const lockHint = isOtherRoleStep
+                  ? t('stepper.lockedOtherRole', { role: stepRoleTag })
+                  : step.state === 'upcoming'
+                    ? lockedStepHint(step.id, t)
+                    : undefined;
                 return (
                   <li
                     key={step.id}
                     className={[
                       'zgg-step-item',
-                      activeRole === targetRole ? 'step-in-active-role' : '',
+                      !isOtherRoleStep && activeRole === targetRole ? 'step-in-active-role' : '',
                       locked ? 'step-locked' : '',
                     ]
                       .filter(Boolean)
                       .join(' ')}
                     data-testid={`step-${step.id}`}
                     data-step-state={step.state}
-                    aria-current={step.state === 'current' ? 'step' : undefined}
+                    data-role-locked={isOtherRoleStep ? 'true' : undefined}
+                    aria-current={
+                      !isOtherRoleStep && step.state === 'current' ? 'step' : undefined
+                    }
                   >
                     <UnstyledButton
                       type="button"
@@ -3739,10 +3972,16 @@ function AppContent() {
                       aria-disabled={locked || undefined}
                       tabIndex={locked ? -1 : undefined}
                       title={lockHint}
-                      onClick={locked ? undefined : () => setActiveRole(targetRole)}
+                      onClick={
+                        locked || isStrictRoleView
+                          ? undefined
+                          : () => setActiveRole(targetRole)
+                      }
                     >
                       <span className="zgg-step-indicator" aria-hidden="true">
-                        {step.state === 'done' ? (
+                        {isOtherRoleStep ? (
+                          <LockIcon size={11} />
+                        ) : step.state === 'done' ? (
                           <CheckIcon size={12} strokeWidth={3} />
                         ) : step.state === 'blocked' ? (
                           <XCircleIcon size={13} />
@@ -3808,7 +4047,7 @@ function AppContent() {
                 <Text size="sm" fw={600} data-testid="next-step-guidance" style={{ flex: '1 1 200px', minWidth: 0 }}>
                   {flowStepper.nextStepText}
                 </Text>
-                {activeRole !== recommendedRole && (
+                {!isStrictRoleView && activeRole !== recommendedRole && (
                   <Button
                     type="button"
                     variant="light"
@@ -3827,8 +4066,8 @@ function AppContent() {
           </Stack>
         </Card>
 
-        {/* START A NEW GRANT WIZARD CARD */}
-        {creatingGrant && (
+        {/* START A NEW GRANT WIZARD CARD (ONLY IN COORDINATOR OR DEMO/DEFAULT VIEWS) */}
+        {creatingGrant && (!isStrictRoleView || entryRole === 'coordinator') && (
           <Card
             component="section"
             padding="lg"
@@ -4203,6 +4442,9 @@ function AppContent() {
             className="zgg-role-tabs-list"
             aria-label={t('roles.tablistAria')}
             data-testid="role-tabs"
+            hidden={isStrictRoleView}
+            aria-hidden={isStrictRoleView || undefined}
+            style={isStrictRoleView ? { display: 'none' } : undefined}
           >
             {(
               [
@@ -4285,12 +4527,86 @@ function AppContent() {
           </Tabs.List>
 
           <Box component="main">
-            {/* PANEL 1: COMMITTEE */}
+            {/* PANEL 1: COMMITTEE (FULL IN DEMO; STRICT COORDINATOR OR MEMBER VIEW WHEN SELECTED) */}
             <Tabs.Panel
               value="committee"
               id="panel-committee"
               data-testid="role-panel-committee"
+              hidden={isStrictRoleView && activeRole !== 'committee'}
+              aria-hidden={(isStrictRoleView && activeRole !== 'committee') || undefined}
+              style={
+                isStrictRoleView && activeRole !== 'committee' ? { display: 'none' } : undefined
+              }
             >
+              {entryRole === 'coordinator' ? (
+                <>
+                  <CoordinatorView
+                    rules={latestRules}
+                    milestoneId={milestoneId}
+                    status={state?.status}
+                    verdict={verdict}
+                    verdictBadgeText={verdictDisplay.text}
+                    verdictBadgeColor={toneToColor(verdictDisplay.tone)}
+                    endorsedMemberIds={endorsements?.endorsedMemberIds ?? []}
+                    countedApproverIds={countedApproversForActive}
+                    recusedMemberIds={recusedMemberIds}
+                    needsFirstDecision={needsFirstDecision}
+                    creatingGrant={creatingGrant}
+                    canStartNewGrant={startGrantGate.ok}
+                    startGrantDisabledReason={
+                      startGrantGate.ok ? undefined : startGrantGate.reason
+                    }
+                    activeEntry={activeEntry ?? null}
+                    decisionEntries={decisionEntries}
+                    tallyCountForActive={
+                      activeEntry ? (tallyByHash.get(activeEntry.hash)?.counted ?? 0) : 0
+                    }
+                    firstDecisionFormNode={firstDecisionFormElement}
+                    onStartNewGrant={() => {
+                      setConfirmReset(false);
+                      handleOpenNewGrantForm();
+                    }}
+                    onImportBundle={() => fileInputRef.current?.click()}
+                    onExportBundle={handleExportBundle}
+                    onSelectVersion={handleSelectVersion}
+                    t={t}
+                  />
+                  <div
+                    hidden
+                    aria-hidden="true"
+                    style={{ display: 'none' }}
+                    data-testid="committee-member-hidden"
+                  >
+                    {committeeKeyPanelElement}
+                  </div>
+                </>
+              ) : entryRole === 'member' ? (
+                <MemberView
+                  rules={latestRules}
+                  milestoneId={milestoneId}
+                  isRulesPending={isRulesPending}
+                  endorsedMemberIds={endorsements?.endorsedMemberIds ?? []}
+                  countedApproverIds={countedApproversForActive}
+                  recusedMemberIds={recusedMemberIds}
+                  loadedMemberId={loadedCommitteeKey?.memberId ?? null}
+                  loadedKeyMatchesGrant={Boolean(loadedKeyMatch?.ok)}
+                  memberAlreadyDone={Boolean(
+                    loadedCommitteeKey &&
+                      loadedKeyMatch?.ok &&
+                      (isRulesPending
+                        ? endorsements?.endorsedMemberIds.includes(loadedCommitteeKey.memberId)
+                        : countedMembersForActive.has(loadedCommitteeKey.memberId))
+                  )}
+                  needsFirstDecision={needsFirstDecision}
+                  activeEntry={activeEntry ?? null}
+                  decisionEntries={decisionEntries}
+                  committeeKeyPanelNode={committeeKeyPanelElement}
+                  onOpenGrantFile={() => fileInputRef.current?.click()}
+                  onExportBundle={handleExportBundle}
+                  onSelectVersion={handleSelectVersion}
+                  t={t}
+                />
+              ) : (
               <Card padding="lg">
                 <Stack gap="lg">
                   <Group justify="space-between" align="flex-start" wrap="wrap" gap="md">
@@ -4330,36 +4646,7 @@ function AppContent() {
                   <Divider />
 
                   {/* Prominent "My committee key" panel (create, load file, one-click sign/endorse) */}
-                  <CommitteeKeyPanel
-                    loadedKey={loadedCommitteeKey}
-                    justCreated={committeeKeyJustCreated}
-                    rememberOnDevice={rememberCommitteeKey}
-                    currentRules={latestRules}
-                    isRulesPending={isRulesPending}
-                    canEndorseRules={canEndorseRules}
-                    canApprove={canApprove}
-                    alreadyEndorsed={Boolean(
-                      loadedCommitteeKey &&
-                        endorsements?.endorsedMemberIds.includes(loadedCommitteeKey.memberId)
-                    )}
-                    alreadyApproved={Boolean(
-                      loadedCommitteeKey && countedMembersForActive.has(loadedCommitteeKey.memberId)
-                    )}
-                    signDisabledReason={signDisabledReason}
-                    endorseDisabledReason={endorseGate.ok ? null : endorseGate.reason}
-                    isDemoMode={isDemoMode}
-                    panelError={committeeKeyError}
-                    panelSuccess={committeeKeySuccessDisplay}
-                    onCreateKey={handleCreateCommitteeKey}
-                    onLoadKeyFile={handleLoadCommitteeKeyFile}
-                    onLoadPastedKey={handleLoadPastedCommitteeKey}
-                    onDownloadKey={handleDownloadCommitteeKey}
-                    onToggleRemember={handleToggleRememberCommitteeKey}
-                    onForgetKey={handleForgetCommitteeKey}
-                    onOneClickSign={handleOneClickCommitteeKeySign}
-                    t={t}
-                    dict={dict}
-                  />
+                  {committeeKeyPanelElement}
 
                   {/* Rules endorsement UI while status is rules-pending (contract v2, K1) */}
                   {isRulesPending && endorsements && (
@@ -4731,126 +5018,7 @@ function AppContent() {
                       </Text>
                     )}
 
-                    {needsFirstDecision && (
-                      <Paper withBorder p="md" radius="md">
-                        <form onSubmit={handleCreateFirstDecision} data-testid="new-decision-form">
-                          <Stack gap="sm">
-                            <Group justify="space-between" align="center" wrap="wrap">
-                              <Text fw={700} size="sm">
-                                {t('newDecision.title', { grant: latestRules.grantId })}
-                              </Text>
-                              <Badge color="blue" variant="light" size="sm">
-                                {t('newDecision.testnetUaPill')}
-                              </Badge>
-                            </Group>
-                            <Text size="xs" c="dimmed">
-                              {t('newDecision.introBefore')}
-                              <strong>{t('action.editCopy')}</strong>
-                              {t('newDecision.introAfter')}
-                            </Text>
-
-                            <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
-                              <TextInput
-                                label={t('newDecision.milestoneLabel')}
-                                classNames={{ input: 'mono' }}
-                                value={newDecisionMilestoneId}
-                                onChange={(e) => {
-                                  const value = e.currentTarget.value;
-                                  setNewDecisionMilestoneId(value);
-                                  // R6-11: persist the draft so it survives reloads until the first decision.
-                                  if (needsFirstDecision && currentRulesHash) {
-                                    saveMilestoneDraft(currentRulesHash, value);
-                                  }
-                                }}
-                                required
-                              />
-                              <TextInput
-                                label={t('newDecision.amountLabel')}
-                                placeholder={t('newDecision.amountPlaceholder')}
-                                classNames={{ input: 'mono' }}
-                                value={newDecisionAmountTaz}
-                                onChange={(e) => setNewDecisionAmountTaz(e.currentTarget.value)}
-                                error={
-                                  newDecisionTazPreview && !newDecisionTazPreview.ok
-                                    ? formatTazError(newDecisionTazPreview.error, dict).message
-                                    : undefined
-                                }
-                                required
-                              />
-                            </SimpleGrid>
-
-                            <TextInput
-                              label={t('newDecision.recipientLabel')}
-                              placeholder={t('newDecision.recipientPlaceholder')}
-                              classNames={{ input: 'mono' }}
-                              value={newDecisionRecipient}
-                              onChange={(e) => setNewDecisionRecipient(e.currentTarget.value)}
-                              required
-                            />
-
-                            <TextInput
-                              label={t('newDecision.memoLabel', {
-                                bytes: newDecisionMemoBytes,
-                                max: MAX_MEMO_BYTES,
-                              })}
-                              placeholder={t('newDecision.memoPlaceholder')}
-                              value={newDecisionMemo}
-                              onChange={(e) => setNewDecisionMemo(e.currentTarget.value)}
-                              error={
-                                newDecisionMemoBytes > MAX_MEMO_BYTES
-                                  ? `${newDecisionMemoBytes} / ${MAX_MEMO_BYTES}`
-                                  : undefined
-                              }
-                            />
-
-                            {newDecisionMemoPii.hasWarning && newDecisionMemoPii.message && (
-                              <Alert
-                                color="yellow"
-                                variant="light"
-                                role="status"
-                                data-testid="new-decision-pii-warning"
-                                title={t('newDecision.piiTitle')}
-                              >
-                                <Text size="sm">{newDecisionMemoPii.message}</Text>
-                              </Alert>
-                            )}
-
-                            {newDecisionErrors.length > 0 && (
-                              <Alert
-                                color="red"
-                                variant="light"
-                                role="alert"
-                                data-testid="new-decision-errors"
-                              >
-                                <Stack gap="xs">
-                                  {newDecisionErrors.map((err, i) => (
-                                    <Box key={i}>
-                                      <Text size="sm">{err.message}</Text>
-                                      <Text size="xs" c="dimmed" className="mono break-all">
-                                        {err.technical}
-                                      </Text>
-                                    </Box>
-                                  ))}
-                                </Stack>
-                              </Alert>
-                            )}
-
-                            <Group gap="xs">
-                              <Button
-                                type="submit"
-                                size="xs"
-                                variant={
-                                  primaryAction === 'add-first-decision' ? 'filled' : 'default'
-                                }
-                                data-testid="create-first-decision-submit"
-                              >
-                                {t('newDecision.submit')}
-                              </Button>
-                            </Group>
-                          </Stack>
-                        </form>
-                      </Paper>
-                    )}
+                    {firstDecisionFormElement}
 
                     {/* Version pills & per-version tallies */}
                     {decisionEntries.length > 0 && (
@@ -5447,6 +5615,7 @@ function AppContent() {
                   </Accordion>
                 </Stack>
               </Card>
+              )}
             </Tabs.Panel>
 
             {/* PANEL 2: TREASURER */}
@@ -5454,6 +5623,11 @@ function AppContent() {
               value="treasurer"
               id="panel-treasurer"
               data-testid="role-panel-treasurer"
+              hidden={isStrictRoleView && activeRole !== 'treasurer'}
+              aria-hidden={(isStrictRoleView && activeRole !== 'treasurer') || undefined}
+              style={
+                isStrictRoleView && activeRole !== 'treasurer' ? { display: 'none' } : undefined
+              }
             >
               <Card padding="lg">
                 <Stack gap="md">
@@ -5483,6 +5657,20 @@ function AppContent() {
                       {badge.label}
                     </Badge>
                   </Group>
+
+                  {entryRole === 'treasurer' && (
+                    <TreasurerApprovalSummary
+                      rules={latestRules}
+                      milestoneId={milestoneId}
+                      status={state?.status}
+                      countedApproverIds={countedApproversForSummary}
+                      recusedMemberIds={recusedMemberIds}
+                      targetDecision={summaryTargetEntry?.decision ?? null}
+                      onOpenGrantFile={() => fileInputRef.current?.click()}
+                      onExportBundle={handleExportBundle}
+                      t={t}
+                    />
+                  )}
 
                   <Divider />
 
@@ -6116,8 +6304,29 @@ function AppContent() {
               value="auditor"
               id="panel-auditor"
               data-testid="role-panel-auditor"
+              hidden={isStrictRoleView && activeRole !== 'auditor'}
+              aria-hidden={(isStrictRoleView && activeRole !== 'auditor') || undefined}
+              style={
+                isStrictRoleView && activeRole !== 'auditor' ? { display: 'none' } : undefined
+              }
             >
-              <SimpleGrid cols={{ base: 1, md: 2 }} spacing="md">
+              <Stack gap="md">
+                {entryRole === 'auditor' && (
+                  <AuditorOutcomeSummary
+                    rules={latestRules}
+                    milestoneId={milestoneId}
+                    status={state?.status}
+                    statusLabel={badge.label}
+                    statusColor={toneToColor(badge.tone)}
+                    countedApproverIds={countedApproversForSummary}
+                    recusedMemberIds={recusedMemberIds}
+                    claim={state?.claim}
+                    targetDecision={summaryTargetEntry?.decision ?? null}
+                    onOpenGrantFile={() => fileInputRef.current?.click()}
+                    t={t}
+                  />
+                )}
+                <SimpleGrid cols={{ base: 1, md: 2 }} spacing="md">
                 <Card padding="lg" aria-labelledby="sec-verify">
                   <Stack gap="sm">
                     <Stack gap={4}>
@@ -6265,6 +6474,7 @@ function AppContent() {
                   </Card>
                 </Stack>
               </SimpleGrid>
+              </Stack>
             </Tabs.Panel>
           </Box>
         </Tabs>
@@ -6273,7 +6483,7 @@ function AppContent() {
         <Accordion
           variant="contained"
           radius="lg"
-          defaultValue={isDemoMode ? null : 'advanced'}
+          defaultValue={null}
           keepMounted
           keepMountedMode="display-none"
           data-testid="advanced-area"
@@ -6335,6 +6545,7 @@ function AppContent() {
                       type="file"
                       accept=".json,application/json"
                       hidden
+                      data-testid="import-bundle-file-input"
                       onChange={handleImportBundle}
                     />
                     <Button
