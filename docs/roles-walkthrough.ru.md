@@ -18,7 +18,8 @@
 
 - **Профиль Chrome = отдельный компьютер:** у каждого своё хранилище. Создать: значок профиля справа сверху → «Добавить» → «Продолжить без аккаунта».
 - **Сменить роль внутри профиля:** кнопка **Switch role** в шапке.
-- **Файл гранта** (`bundle.json`) — «папка с делом». Его передают друг другу, как документ в Telegram. В тесте клади его в папку `~/zgg-roles/mail/`.
+- **Передача между людьми — ссылкой.** Кнопка **Send to next person** → выбери, кому (Committee member…, Treasurer, Recipient / auditor, Coordinator) → ссылка скопирована. В жизни её отправляют в Telegram, в тесте **вставь ссылку в адресную строку профиля этого человека**. Guard сам откроет грант, проверит его и покажет экран нужной роли. Грант едет внутри ссылки (после `#`), на сервер ничего не уходит.
+- **Запасной вариант** — файл: Export bundle.json → Open the grant file you received. Файл нужен и аудитору для `zgg verify`.
 - **Запуск** (адрес во всех профилях один, http://127.0.0.1:5174):
   ```sh
   cd ~/orca/projects/zgrant-guard && git pull && corepack pnpm install && corepack pnpm --filter @zgg/web dev --port 5174
@@ -60,7 +61,7 @@
    - **Create grant & fix rules**.
 3. Форма **Create the first decision for my-grant**: **Recipient** — адрес твоего второго кошелька `utest1…`, **Amount (TAZ)** — `0.01`, **Memo** — `Milestone 1 payout` → **Add first decision**.
 4. Скопируй **rules hash** (Technical details у правил) в `~/zgg-roles/rules-hash.txt`. Это «публикация правил на сайте фонда».
-5. **Export bundle.json** → `~/zgg-roles/mail/1-fond.json` → «отправь Борису».
+5. **Send to next person** → **Committee member… → boris** → открой ссылку в профиле «Борис».
 
 ---
 
@@ -68,53 +69,55 @@
 
 1. **I'm a committee member** (или Switch role).
 2. Если ключ не запомнен: **Load my key file** → `boris.zgg-key.json`. Появится «Signed in as boris».
-3. **Open the grant file you received** → `1-fond.json`. Борис видит грант, комиссию и решение.
+3. Открой ссылку от координатора (или **Open the grant file you received** → файл). Борис видит грант, комиссию и решение.
 4. **Endorse rules as boris**. Первая подпись правил из двух нужных.
-5. **Export bundle.json** → `2-boris.json` → «отправь Дане».
+5. **Send to next person** → **Committee member… → dana** → открой ссылку в профиле «Дана».
 
 ## Шаг 3. Дана подписывает правила и одобряет (профиль «Дана»)
 
-1. **I'm a committee member** → ключ загружен → **Open the grant file you received** → `2-boris.json`.
+1. **I'm a committee member** → ключ загружен → открой полученную ссылку.
 2. **Endorse rules as dana**. Правила одобрены, голоса теперь считаются.
 3. **Approve this decision as dana**. 1 из 2.
-4. **Export bundle.json** → `3-dana.json` → «отправь Борису».
+4. **Send to next person** → **Committee member… → boris** → открой ссылку в профиле «Борис».
 
 ## Шаг 4. Борис одобряет (профиль «Борис»)
 
-1. **Open the grant file you received** → `3-dana.json`. Файл принимается, потому что продолжает журнал Бориса.
+1. Открой полученную ссылку. Файл принимается, потому что продолжает журнал Бориса.
 2. **Approve this decision as boris** → **«Quorum reached»**.
-3. **Export bundle.json** → `4-boris.json`.
+3. **Send to next person** → **Treasurer** → открой ссылку в профиле «Фонд» (или сначала Алие: Committee member → aliya).
 
 ### Шаг 4а (по желанию). Алия с конфликтом интересов (профиль «Алия»)
 
-1. Открой `4-boris.json` → **Approve this decision as aliya**.
+1. Открой ссылку от Бориса → **Approve this decision as aliya**.
 2. Голос записан, но **не засчитан**: «Recused — not counted». Итог не меняется.
-3. Export → `4a-aliya.json`. Дальше передавай его.
+3. **Send to next person** → **Treasurer** → открой ссылку в профиле «Фонд».
 
 ---
 
 ## Шаг 5. Казначей платит (профиль «Фонд» → Switch role → **I'm the treasurer**)
 
-1. **Open the grant file you received** → `4-boris.json` (или `4a-aliya.json`).
+1. Открой полученную ссылку: откроется экран казначея.
 2. **Open payment request** → QR и «All checks passed».
 3. **Copy URI** → Zingo PC (отправитель) → **Ctrl+Shift+P** → вставить → проверь адрес второго кошелька, **0,01** и memo `ZGG2;g=my-grant;m=m1;d=…` → отправить.
 4. Zingo → **Журнал** → скопируй **txid**.
 5. Guard: **сними** галочку *demo txid* → вставь txid → **Mark as sent** → **Close milestone**.
 6. *Проверка защиты:* если перезагрузить страницу между пунктами 2 и 5, появится «Needs reconciliation», второй запрос не открыть.
-7. **Export bundle.json** → `5-paid.json` → «отправь получателю и аудитору».
+7. **Send to next person** → **Recipient / auditor** → открой ссылку в профиле получателя.
 
 ## Шаг 6. Получатель (любой профиль → **I'm the recipient or auditor** + Zingo, второй кошелёк)
 
 1. Zingo: во втором кошельке дождись входящих 0,01 и скопируй **memo** целиком.
-2. Guard: **Open the grant file you received** → `5-paid.json` → **Check Wallet Memo Fingerprint** → вставь memo.
+2. Guard: открой полученную ссылку → **Check Wallet Memo Fingerprint** → вставь memo.
 3. Видно **«Memo matches the approved decision»**.
 
 ## Шаг 7. Аудитор (терминал)
 
+Аудитор открывает ссылку от казначея → **Export bundle.json** → проверяет файл:
+
 ```sh
 cd ~/orca/projects/zgrant-guard
-node cli/zgg.ts verify ~/zgg-roles/mail/5-paid.json --expect-rules "$(cat ~/zgg-roles/rules-hash.txt)"; echo "exit $?"   # 0
-cp ~/zgg-roles/mail/5-paid.json /tmp/fake.json   # поменяй одну букву в любом "recipient"
+node cli/zgg.ts verify ~/Downloads/<файл>.json --expect-rules "$(cat ~/zgg-roles/rules-hash.txt)"; echo "exit $?"   # 0
+cp ~/Downloads/<файл>.json /tmp/fake.json   # поменяй одну букву в любом "recipient"
 node cli/zgg.ts verify /tmp/fake.json --expect-rules "$(cat ~/zgg-roles/rules-hash.txt)"; echo "exit $?"            # 1 или 2
 ```
 
