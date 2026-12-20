@@ -14,6 +14,7 @@
     "test:unit": "vitest run",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "zgg": "node cli/zgg.ts",
+    "server": "node apps/server/server.ts",
     "dev": "corepack pnpm --filter @zgg/web dev",
     "build:web": "corepack pnpm --filter @zgg/web build",
     "gen:vendor": "node scripts/gen-vendor-esm.mjs",
