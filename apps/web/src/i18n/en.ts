@@ -1021,6 +1021,27 @@ export const en = {
   'srvGrant.actionSavedNotice': 'Update saved to the grant (revision {rev}).',
   'srvGrant.memberNoKeyHint': 'Load your downloaded .zgg-key.json file below to endorse rules or approve this payout as your committee member.',
   'srvGrant.memberOtherSigned': 'Other committee members sign on their own devices.',
+
+  // QA fix-a: server-mode copy (no "send the grant file to the next person"),
+  // member decision-summary rows, and the calm demo key explanation.
+  'srvMember.helper': 'Check the recipient, amount, and memo before signing — your signature is saved to the shared grant and others see it live.',
+  'srvMember.exportLabel': 'Download grant backup',
+  'srvMember.keyNotInGrant': 'This key is not registered in this grant — load the key file that matches your member ID.',
+  'srvNext.member.loadKey': 'Create or load your committee key below to sign.',
+  'srvNext.member.openMatchingGrant': 'Load the key file that matches your member ID ({id}).',
+  'next.role.member.demoKeyShare': 'Ask the coordinator to register your public key, then open the grant link you received.',
+  'srvNext.member.endorse': 'Click {action} below — your endorsement is saved to the shared grant and others see it live.',
+  'srvNext.member.recused': 'You are recused on this milestone — no signature is needed from you.',
+  'srvNext.member.approve': 'Click {action} below — your approval is saved to the shared grant and others see it live.',
+  'srvNext.member.sendNext': 'Saved to the shared grant — others see it live.',
+  'srvNext.member.done': 'Quorum reached — the shared grant is updated and others see it live.',
+  'myKey.demoNotInGrant': 'This key is not in the current grant (the demo uses public DEMO keys). Send your public key to the coordinator, or open your grant link.',
+  'roleView.member.committeeLabel': 'Committee',
+  'roleView.member.recusalsLabel': 'Recusals',
+  'roleView.member.recusalsNone': 'None',
+  'roleView.member.selfRecused': 'Recused',
+  'roleView.member.selfEligible': 'Eligible to vote',
+  'roleView.member.selfNoKey': 'No key loaded',
 } as const;
 
 export type Dictionary = { [K in keyof typeof en]: Phrase };

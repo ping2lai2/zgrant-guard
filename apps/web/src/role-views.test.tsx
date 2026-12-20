@@ -98,6 +98,12 @@ function openingTagByTestId(html: string, testId: string): string {
   return html.slice(start, end + 1);
 }
 
+function extractDdByTestId(html: string, testId: string): string {
+  const m = html.match(new RegExp(`data-testid="${testId}"[^>]*>([\\s\\S]*?)<\\/dd>`));
+  expect(m, `expected <dd data-testid="${testId}"> to exist in HTML`).not.toBeNull();
+  return m![1]!;
+}
+
 function expectHiddenContainer(html: string, testId: string): void {
   const tag = openingTagByTestId(html, testId);
   expect(tag, `${testId} should have hidden attribute`).toMatch(/\bhidden(?:="")?(?=[\s>])/);
@@ -300,6 +306,139 @@ describe('Strict role views: isolation, visibility, badges, stepper, and collaps
     });
     expect(recusedHtml).toContain('You are: Committee member — aliya');
     expect(recusedHtml).toContain('You (aliya) are recused on m1');
+  });
+
+  it('M1: a created key that is not in the demo grant shows ONE calm explanation and no duplicate mismatch/load-again warnings', () => {
+    const freshBoris = generateCommitteeKey('boris');
+    expect(freshBoris.ok).toBe(true);
+    if (!freshBoris.ok) return;
+
+    const html = renderApp(createInitialDemoData(), (store) => {
+      saveStoredEntryRole('member', store);
+      saveRememberedCommitteeKey(freshBoris.key, store);
+    });
+
+    const calm =
+      'This key is not in the current grant (the demo uses public DEMO keys). Send your public key to the coordinator, or open your grant link.';
+    expect(html).toContain('data-testid="my-key-mismatch-alert"');
+    // Exactly one occurrence: in the key panel's status alert.
+    expect(html.split(calm).length - 1).toBe(1);
+    expect(html).not.toContain('verify you pasted the right key');
+    expect(html).not.toContain('not registered in the active grant rules');
+    expect(html).not.toContain('data-testid="my-key-action-reason"');
+    // The member view no longer asks to create/load the key again.
+    expect(html).not.toContain('Create or load your key above to check whether you are recused.');
+    // The next-step line prompts sharing the public key, not opening another grant file.
+    expect(html).toContain('Ask the coordinator to register your public key');
+    expect(html).not.toContain('Open the grant file that registers');
+    // The summary row reports the viewer's own status instead of Aliya's recusal.
+    expect(extractDdByTestId(html, 'member-my-status').trim()).toBe('No key loaded');
+    expect(html).not.toContain(freshBoris.key.secretKey);
+  });
+
+  it('M3/N6: decision summary shows the viewer’s own status plus a full committee roster and a separate recusals row', () => {
+    const { aliyaKey, borisKey, rulesPendingWithDecisionData, votingData } =
+      createRealGrantFixtures();
+
+    // Before anyone endorses, the roster still lists every member with a status (N6).
+    const pendingHtml = renderApp(rulesPendingWithDecisionData, (store) => {
+      saveStoredEntryRole('member', store);
+      saveRememberedCommitteeKey(borisKey, store);
+    });
+    expect(extractDdByTestId(pendingHtml, 'member-committee-roster').trim()).toBe(
+      'Aliya — Recused on m1, Boris — Pending, Dana — Pending'
+    );
+    // "My status" is the viewer's own eligibility (M3).
+    expect(extractDdByTestId(pendingHtml, 'member-my-status').trim()).toBe('Eligible to vote');
+    // Recusals get their own row (M3).
+    expect(extractDdByTestId(pendingHtml, 'member-recusals-list').trim()).toBe('Aliya');
+
+    // After endorsements the roster marks endorsed members; Aliya stays recused.
+    const votingHtml = renderApp(votingData, (store) => {
+      saveStoredEntryRole('member', store);
+      saveRememberedCommitteeKey(borisKey, store);
+    });
+    expect(extractDdByTestId(votingHtml, 'member-committee-roster').trim()).toBe(
+      'Aliya — Recused on m1, Boris — Endorsed, Dana — Endorsed'
+    );
+
+    // The recused member sees "Recused" as her own status (M3).
+    const aliyaHtml = renderApp(votingData, (store) => {
+      saveStoredEntryRole('member', store);
+      saveRememberedCommitteeKey(aliyaKey, store);
+    });
+    expect(extractDdByTestId(aliyaHtml, 'member-my-status').trim()).toBe('Recused');
+  });
+
+  it('server-mode next-step hints use live-sync wording; offline mode keeps the grant-file wording', () => {
+    const tEn = (key: Key, args?: I18nArgs) => translate(DICTIONARIES.en, key, args);
+    const base = {
+      role: 'member' as const,
+      status: 'voting' as const,
+      isDemoMode: false,
+      needsFirstDecision: false,
+      isRulesPending: false,
+      hasLoadedKey: true,
+      loadedMemberId: 'boris',
+      loadedKeyMatchesGrant: true,
+      memberIsRecused: false,
+      memberAlreadyEndorsed: false,
+      memberAlreadyApproved: false,
+      openedInThisSession: true,
+      canShowOpenRequestVisual: false,
+      requestFailedReconcile: false,
+      memoMatches: false,
+    };
+
+    // Offline keeps the file-passing wording.
+    expect(buildRoleNextStepText(base, tEn)).toBe(
+      'Next step: Click Approve this decision as boris below, then send the grant file to the next person.'
+    );
+    expect(
+      buildRoleNextStepText({ ...base, memberAlreadyApproved: true }, tEn)
+    ).toBe('Next step: Export the grant file and send it to the next person.');
+
+    // Server mode never asks to send/export the grant file to anyone.
+    const srvApprove = buildRoleNextStepText({ ...base, isServerGrant: true }, tEn);
+    expect(srvApprove).toBe(
+      'Next step: Click Approve this decision as boris below — your approval is saved to the shared grant and others see it live.'
+    );
+    expect(srvApprove).not.toContain('grant file');
+
+    const srvSendNext = buildRoleNextStepText(
+      { ...base, isServerGrant: true, memberAlreadyApproved: true },
+      tEn
+    );
+    expect(srvSendNext).toBe('Next step: Saved to the shared grant — others see it live.');
+    expect(srvSendNext).not.toContain('grant file');
+
+    const srvDone = buildRoleNextStepText(
+      { ...base, isServerGrant: true, status: 'approved' },
+      tEn
+    );
+    expect(srvDone).toBe('Next step: Quorum reached — the shared grant is updated and others see it live.');
+
+    const srvRecused = buildRoleNextStepText(
+      { ...base, isServerGrant: true, memberIsRecused: true },
+      tEn
+    );
+    expect(srvRecused).toBe('Next step: You are recused on this milestone — no signature is needed from you.');
+
+    expect(
+      buildRoleNextStepText({ ...base, isServerGrant: true, hasLoadedKey: false, loadedMemberId: null }, tEn)
+    ).toBe('Next step: Create or load your committee key below to sign.');
+
+    expect(
+      buildRoleNextStepText({ ...base, isServerGrant: true, loadedKeyMatchesGrant: false }, tEn)
+    ).toBe('Next step: Load the key file that matches your member ID (boris).');
+
+    // Offline demo mode with a created key that is not in the demo grant prompts
+    // sharing the public key instead of asking to open/load another grant file.
+    expect(
+      buildRoleNextStepText({ ...base, isDemoMode: true, loadedKeyMatchesGrant: false }, tEn)
+    ).toBe(
+      'Next step: Ask the coordinator to register your public key, then open the grant link you received.'
+    );
   });
 
   it('Treasurer view shows approval summary, payment request/export controls, and hides committee signing, auditor, and role tabs', () => {
