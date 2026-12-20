@@ -39,10 +39,20 @@ code,
 }
 
 /* Header grant/milestone inline values read naturally */
-.zgg-meta-code {
+.zgg-meta-row code.mono {
   font-family: inherit;
   font-size: 13px;
   font-weight: 600;
+}
+
+.zgg-member-approved {
+  border-color: rgba(16, 185, 129, 0.42);
+  background: rgba(16, 185, 129, 0.06);
+}
+
+.zgg-member-recused {
+  border-color: rgba(245, 158, 11, 0.45);
+  background: rgba(245, 158, 11, 0.06);
 }
 
 /* Zcash-amber DEMO banner accent */
@@ -246,7 +256,7 @@ code,
 
 .zgg-kv-row {
   display: grid;
-  grid-template-columns: minmax(120px, 180px) minmax(0, 1fr);
+  grid-template-columns: minmax(96px, 140px) minmax(0, 1fr);
   gap: 8px 14px;
   align-items: baseline;
 }

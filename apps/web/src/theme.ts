@@ -80,6 +80,7 @@ export const zggTheme = createTheme({
     Badge: {
       defaultProps: {
         radius: 'xl',
+        tt: 'none',
       },
     },
     Alert: {

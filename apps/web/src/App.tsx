@@ -2951,12 +2951,12 @@ function AppContent() {
                   </Badge>
                 )}
               </Group>
-              <Group gap="xs" wrap="wrap">
+              <Group gap="xs" wrap="wrap" className="zgg-meta-row">
                 <Group gap={6}>
                   <Text size="xs" tt="uppercase" fw={700} c="dimmed">
                     {t('header.grantLabel')}
                   </Text>
-                  <code className="mono zgg-meta-code">{latestRules.grantId}</code>
+                  <code className="mono">{latestRules.grantId}</code>
                 </Group>
                 <Text c="dimmed" size="xs">
                   ·
@@ -3978,13 +3978,13 @@ function AppContent() {
                             withBorder
                             p="sm"
                             radius="md"
-                            style={{
-                              borderColor: hasCountedVote
-                                ? 'var(--mantine-color-teal-light-color)'
+                            className={
+                              hasCountedVote
+                                ? 'zgg-member-approved'
                                 : isRecused
-                                  ? 'var(--mantine-color-orange-light-color)'
-                                  : undefined,
-                            }}
+                                  ? 'zgg-member-recused'
+                                  : undefined
+                            }
                           >
                             <Group justify="space-between" align="center" wrap="wrap" gap="sm">
                               <Stack gap={3}>
