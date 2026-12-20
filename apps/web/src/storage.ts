@@ -581,7 +581,7 @@ export function canSignSelectedDecision(params: {
     return {
       ok: false,
       reason:
-        'Selected decision rulesHash does not match the current rules; create a copy bound to the current rules before signing.',
+        'Selected decision rulesHash does not match the current rules; use "Edit a copy" to create a decision bound to the current rules before signing.',
     };
   }
   return { ok: true };
