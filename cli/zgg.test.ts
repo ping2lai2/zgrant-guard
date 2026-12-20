@@ -15,10 +15,12 @@ import {
   hexToBytes,
   rulesHash,
   signDecision,
+  signRules,
   verifyApproval,
+  verifyRulesSignature,
   ZERO_HASH,
 } from '@zgg/core';
-import type { Approval, Decision, JournalEntry, Rules } from '@zgg/core';
+import type { Approval, Decision, JournalEntry, Rules, RulesSignature } from '@zgg/core';
 
 const CLI = fileURLToPath(new URL('./zgg.ts', import.meta.url));
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
@@ -66,9 +68,19 @@ function expectNoRawControls(text: string): void {
 const AT = '2026-12-20T00:00:00Z';
 const approval = (memberId: 'aliya' | 'boris' | 'dana', target: Decision = decision): Approval =>
   signDecision(decisionHash(target), memberId, hexToBytes(keys[memberId].secretKey));
+const endorsement = (memberId: 'aliya' | 'boris' | 'dana'): RulesSignature =>
+  signRules(rulesHash(rules), memberId, hexToBytes(keys[memberId].secretKey));
+
+/** rules-fixed followed by endorsements from boris+dana (threshold 2). */
+function endorsedPrefix(): JournalEntry[] {
+  let journal = appendEntry([], 'rules-fixed', { rules }, AT);
+  journal = appendEntry(journal, 'rules-signature', endorsement('boris'), AT);
+  journal = appendEntry(journal, 'rules-signature', endorsement('dana'), AT);
+  return journal;
+}
 
 function fullJournal(): JournalEntry[] {
-  let journal = appendEntry([], 'rules-fixed', { rules }, AT);
+  let journal = endorsedPrefix();
   journal = appendEntry(journal, 'approval', approval('boris'), AT);
   journal = appendEntry(journal, 'approval', approval('dana'), AT);
   journal = appendEntry(
@@ -83,7 +95,7 @@ function fullJournal(): JournalEntry[] {
 }
 
 function approvalOnlyJournal(): JournalEntry[] {
-  let journal = appendEntry([], 'rules-fixed', { rules }, AT);
+  let journal = endorsedPrefix();
   journal = appendEntry(journal, 'approval', approval('boris'), AT);
   journal = appendEntry(journal, 'approval', approval('dana'), AT);
   return journal;
@@ -197,7 +209,7 @@ describe('zgg CLI — verify', () => {
     expect(dupWeird.stdout).toContain('\\u001b');
   });
 
-  it('A-B-A rules sequence exits 1 pending until fresh votes are appended', () => {
+  it('A-B-A rules sequence exits 1 rules-pending until fresh endorsements and votes are appended', () => {
     const newRules: Rules = {
       ...rules,
       recusals: [...rules.recusals, { milestoneId: 'm2', memberId: 'dana' }],
@@ -209,9 +221,11 @@ describe('zgg CLI — verify', () => {
     const abaRes = runCli(['verify', abaPath]);
     expect(abaRes.status).toBe(1);
     expect(abaRes.stdout).toContain('failed');
-    expect(abaRes.stdout).toContain('quorum verdict is pending');
+    expect(abaRes.stdout).toContain('rules not endorsed: 0 of 2');
 
-    let fresh = appendEntry(aba, 'approval', approval('boris'), AT);
+    let fresh = appendEntry(aba, 'rules-signature', endorsement('boris'), AT);
+    fresh = appendEntry(fresh, 'rules-signature', endorsement('dana'), AT);
+    fresh = appendEntry(fresh, 'approval', approval('boris'), AT);
     fresh = appendEntry(fresh, 'approval', approval('dana'), AT);
     const freshPath = tempFile('aba-fresh.bundle.json', JSON.stringify(exportBundle(fresh, [decision])));
     const freshRes = runCli(['verify', freshPath]);
@@ -414,6 +428,12 @@ describe('zgg CLI — init and add-approval (multi-machine real mode)', () => {
     return tempFile(outName, res.stdout);
   }
 
+  function signRulesViaCli(rulesPath: string, keyPath: string, outName: string): string {
+    const res = runCli(['sign-rules', rulesPath, '--key', keyPath]);
+    expect(res.status).toBe(0);
+    return tempFile(outName, res.stdout);
+  }
+
   /** Builds a journal chain with valid hashes, allowing hand-picked payloads. */
   function chainOf(specs: Array<{ type: string; payload: unknown; at?: string }>): JournalEntry[] {
     let prev = ZERO_HASH;
@@ -467,7 +487,7 @@ describe('zgg CLI — init and add-approval (multi-machine real mode)', () => {
     };
   }
 
-  it('keygen x3 -> init -> sign x2 -> add-approval -> verify exits 0 with approval-only', () => {
+  it('keygen x3 -> init -> sign-rules x2 -> add-approval (signatures) -> sign x2 -> add-approval -> verify exits 0; without rules signatures verify exits 1', () => {
     const s = realModeSetup('happy');
     const initRes = runCli([
       'init',
@@ -493,27 +513,141 @@ describe('zgg CLI — init and add-approval (multi-machine real mode)', () => {
     expect(bundle.journal[0]!.at).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/);
     expect(bundle.head).toEqual({ seq: 0, hash: entryHash(bundle.journal[0]!) });
 
+    // init alone: rules-pending -> verify exits 1.
+    const pendingRes = runCli(['verify', s.bundlePath]);
+    expect(pendingRes.status).toBe(1);
+    expect(pendingRes.stdout).toContain('state: rules-pending');
+    expect(pendingRes.stdout).toContain('rules not endorsed: 0 of 2');
+
+    // sign-rules for boris and dana (threshold 2).
+    const sigBoris = signRulesViaCli(s.rulesPath, s.borisKeyPath, 'happy.sig-boris.json');
+    const sigDana = signRulesViaCli(s.rulesPath, s.danaKeyPath, 'happy.sig-dana.json');
+    const bundle2Path = join(dir, 'happy.bundle2.json');
+    const addSigs = runCli(['add-approval', s.bundlePath, sigBoris, sigDana, '--out', bundle2Path]);
+    expect(addSigs.status).toBe(0);
+    expect(addSigs.stdout).toContain('2 rules-signature(s)');
+    expect(addSigs.stdout).toContain('rules endorsed: 2/2');
+
+    // sign x2 approvals and append.
     const approvalBoris = signViaCli(s.decisionPath, s.borisKeyPath, 'happy.approval-boris.json');
     const approvalDana = signViaCli(s.decisionPath, s.danaKeyPath, 'happy.approval-dana.json');
-    const bundle2Path = join(dir, 'happy.bundle2.json');
+    const bundle3Path = join(dir, 'happy.bundle3.json');
     const addRes = runCli([
       'add-approval',
-      s.bundlePath,
+      bundle2Path,
       approvalBoris,
       approvalDana,
       '--out',
-      bundle2Path,
+      bundle3Path,
     ]);
     expect(addRes.status).toBe(0);
     expect(addRes.stdout).toContain('2/2 counted');
     expect(addRes.stdout).toContain(decisionHash(s.realDecision));
     expect(addRes.stdout).toContain('verdict: approved');
 
-    const verifyRes = runCli(['verify', bundle2Path]);
+    const verifyRes = runCli(['verify', bundle3Path]);
     expect(verifyRes.status).toBe(0);
     expect(verifyRes.stdout).toContain('approval-only');
     expect(verifyRes.stdout).toContain('verdict: approved');
     expect(verifyRes.stdout).toContain(rulesHash(s.realRules));
+
+    // Approvals without any rules signatures: verify exits 1 (rules-pending).
+    const noSigBundlePath = join(dir, 'happy.no-sigs.bundle.json');
+    const noSigs = runCli([
+      'add-approval',
+      s.bundlePath,
+      approvalBoris,
+      approvalDana,
+      '--out',
+      noSigBundlePath,
+    ]);
+    expect(noSigs.status).toBe(0);
+    const noSigVerify = runCli(['verify', noSigBundlePath]);
+    expect(noSigVerify.status).toBe(1);
+    expect(noSigVerify.stdout).toContain('state: rules-pending');
+    expect(noSigVerify.stdout).toContain('rules not endorsed: 0 of 2');
+  });
+
+  it('sign-rules validates the rules and the key file and prints a RulesSignature JSON', () => {
+    const s = realModeSetup('signrules');
+    const rulesPath = s.rulesPath;
+    const keyPath = s.borisKeyPath;
+    const res = runCli(['sign-rules', rulesPath, '--key', keyPath]);
+    expect(res.status).toBe(0);
+    const output = JSON.parse(res.stdout) as RulesSignature;
+    expect(output).toEqual({ memberId: 'boris', rulesHash: rulesHash(s.realRules), sig: expect.stringMatching(/^[0-9a-f]{128}$/) });
+    expect(verifyRulesSignature(output, s.realRules)).toBe(true);
+
+    const badRulesPath = tempFile(
+      'signrules.bad-rules.json',
+      JSON.stringify({ ...s.realRules, threshold: 9 }, null, 2)
+    );
+    const badRules = runCli(['sign-rules', badRulesPath, '--key', keyPath]);
+    expect(badRules.status).toBe(2);
+    expect(badRules.stderr).toContain('invalid rules');
+    expect(badRules.stdout).toBe('');
+
+    const badKeyPath = tempFile('signrules.bad.key.json', JSON.stringify({ memberId: 'boris', secretKey: 'zz' }));
+    const badKey = runCli(['sign-rules', rulesPath, '--key', badKeyPath]);
+    expect(badKey.status).toBe(2);
+    expect(badKey.stderr).toContain('secretKey');
+
+    const missingKey = runCli(['sign-rules', rulesPath]);
+    expect(missingKey.status).toBe(2);
+    expect(missingKey.stderr).toContain('Usage:');
+  });
+
+  it('refuses rules-signatures with a foreign rulesHash, wrong key, or duplicate: exit 1, nothing written', () => {
+    const s = realModeSetup('sigrefusal');
+    expect(
+      runCli(['init', '--rules', s.rulesPath, '--decision', s.decisionPath, '--out', s.bundlePath])
+        .status
+    ).toBe(0);
+
+    // Foreign rulesHash: signed for different rules.
+    const otherRules: Rules = { ...s.realRules, grantId: 'other-grant' };
+    const otherRulesPath = tempFile('sigrefusal.other-rules.json', JSON.stringify(otherRules, null, 2));
+    const foreignSig = signRulesViaCli(otherRulesPath, s.borisKeyPath, 'sigrefusal.foreign-sig.json');
+    const out1 = join(dir, 'sigrefusal.never1.json');
+    const res1 = runCli(['add-approval', s.bundlePath, foreignSig, '--out', out1]);
+    expect(res1.status).toBe(1);
+    expect(res1.stderr).toContain('does not verify');
+    expect(res1.stderr).toContain('rulesHash does not match');
+    expect(existsSync(out1)).toBe(false);
+
+    // Wrong key for the member (eve signs as boris).
+    const eve = keygenAs('eve');
+    const eveKeyPath = tempFile('sigrefusal.eve.key.json', JSON.stringify(eve, null, 2));
+    const eveSigRes = runCli(['sign-rules', s.rulesPath, '--key', eveKeyPath]);
+    expect(eveSigRes.status).toBe(0);
+    const eveSig = JSON.parse(eveSigRes.stdout) as RulesSignature;
+    const forged = tempFile('sigrefusal.forged-sig.json', JSON.stringify({ ...eveSig, memberId: 'boris' }, null, 2));
+    const out2 = join(dir, 'sigrefusal.never2.json');
+    const res2 = runCli(['add-approval', s.bundlePath, forged, '--out', out2]);
+    expect(res2.status).toBe(1);
+    expect(res2.stderr).toContain('does not verify');
+    expect(existsSync(out2)).toBe(false);
+
+    // Exact duplicate of an already recorded rules-signature.
+    const good = signRulesViaCli(s.rulesPath, s.borisKeyPath, 'sigrefusal.good-sig.json');
+    const bundle2Path = join(dir, 'sigrefusal.bundle2.json');
+    expect(runCli(['add-approval', s.bundlePath, good, '--out', bundle2Path]).status).toBe(0);
+    const out3 = join(dir, 'sigrefusal.never3.json');
+    const res3 = runCli(['add-approval', bundle2Path, good, '--out', out3]);
+    expect(res3.status).toBe(1);
+    expect(res3.stderr).toContain('exact duplicate');
+    expect(existsSync(out3)).toBe(false);
+
+    // Malformed rules-signature shape.
+    const malformedPath = tempFile(
+      'sigrefusal.malformed.json',
+      JSON.stringify({ memberId: 'boris', rulesHash: 'zz' })
+    );
+    const out4 = join(dir, 'sigrefusal.never4.json');
+    const res4 = runCli(['add-approval', s.bundlePath, malformedPath, '--out', out4]);
+    expect(res4.status).toBe(1);
+    expect(res4.stderr).toContain('invalid rules-signature');
+    expect(existsSync(out4)).toBe(false);
   });
 
   it('refuses an approval signed by a key outside the rules: exit 1, nothing written', () => {

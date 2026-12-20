@@ -9,6 +9,7 @@ import {
   appendEntry,
   bytesToHexLower,
   decisionHash,
+  endorsementSummary,
   evaluate,
   exportBundle,
   hexToBytes,
@@ -17,19 +18,22 @@ import {
   parseStrictJson,
   rulesHash,
   signDecision,
+  signRules,
   validateDecision,
   validateRules,
   verifyApproval,
   verifyBundle,
   verifyJournal,
+  verifyRulesSignature,
 } from '@zgg/core';
-import type { Approval, Decision, JournalEntry, Rules } from '@zgg/core';
+import type { Approval, Decision, JournalEntry, Rules, RulesSignature } from '@zgg/core';
 
 const USAGE = `Usage:
   zgg verify <bundle.json> [--expect-rules <64hex>]
   zgg init --rules <rules.json> --decision <decision.json> [--decision <more.json> ...] --out <bundle.json>
-  zgg add-approval <bundle.json> <approval.json> [<approval.json> ...] --out <new-bundle.json>
+  zgg add-approval <bundle.json> <approval.json|rules-signature.json> [...] --out <new-bundle.json>
   zgg sign <decision.json> --key <key.json>
+  zgg sign-rules <rules.json> --key <key.json>
   zgg keygen <memberId>
   zgg demo-keys`;
 
@@ -60,6 +64,21 @@ function approvalShapeError(value: unknown): string | null {
   if (typeof memberId !== 'string') return 'approval.memberId must be a string';
   if (!isHex(hash, 32)) return 'approval.decisionHash must be 64 lowercase hex';
   if (!isHex(sig, 64)) return 'approval.sig must be 128 lowercase hex';
+  return null;
+}
+
+/** Same strict shape checks as the journal's rules-signature payload validation (K1). */
+function rulesSignatureShapeError(value: unknown): string | null {
+  if (!isPlainObject(value)) return 'rules-signature must be a JSON object';
+  const keys = Object.keys(value);
+  const required = ['memberId', 'rulesHash', 'sig'];
+  if (keys.length !== required.length || !required.every((key) => key in value)) {
+    return 'rules-signature must have exactly memberId, rulesHash and sig';
+  }
+  const { memberId, rulesHash: hash, sig } = value as Record<string, unknown>;
+  if (typeof memberId !== 'string') return 'rules-signature.memberId must be a string';
+  if (!isHex(hash, 32)) return 'rules-signature.rulesHash must be 64 lowercase hex';
+  if (!isHex(sig, 64)) return 'rules-signature.sig must be 128 lowercase hex';
   return null;
 }
 
@@ -267,44 +286,79 @@ function cmdAddApproval(args: string[]): number {
 
   // Payloads already recorded, used to refuse exact duplicates (including a
   // file repeated on the same command line).
-  const recorded = journal
+  const recordedApprovals = journal
     .filter((entry) => entry.type === 'approval')
     .map((entry) => entry.payload as Approval);
+  const recordedSignatures = journal
+    .filter((entry) => entry.type === 'rules-signature')
+    .map((entry) => entry.payload as RulesSignature);
 
-  const approvals: Approval[] = [];
-  for (const approvalPath of approvalPaths) {
-    const approvalText = readTextFile(approvalPath);
-    if (approvalText === undefined) return 2;
-    let approvalValue: unknown;
+  type PendingEntry =
+    | { type: 'approval'; payload: Approval }
+    | { type: 'rules-signature'; payload: RulesSignature };
+  const pending: PendingEntry[] = [];
+  for (const filePath of approvalPaths) {
+    const fileText = readTextFile(filePath);
+    if (fileText === undefined) return 2;
+    let value: unknown;
     try {
-      approvalValue = parseStrictJson(approvalText);
+      value = parseStrictJson(fileText);
     } catch (error) {
       process.stderr.write(
-        `zgg add-approval: invalid approval JSON in ${escapeControl(approvalPath)}: ${escapeControl(errorMessage(error))}\n`
+        `zgg add-approval: invalid JSON in ${escapeControl(filePath)}: ${escapeControl(errorMessage(error))}\n`
       );
       return 2;
     }
-    const shapeError = approvalShapeError(approvalValue);
-    if (shapeError !== null) {
+    const approvalError = approvalShapeError(value);
+    const signatureError = rulesSignatureShapeError(value);
+    if (approvalError !== null && signatureError !== null) {
+      const kind = isPlainObject(value) && 'rulesHash' in value ? 'rules-signature' : 'approval';
+      const shapeError = kind === 'rules-signature' ? signatureError : approvalError;
       process.stderr.write(
-        `zgg add-approval: invalid approval in ${escapeControl(approvalPath)}: ${escapeControl(shapeError)}\n`
+        `zgg add-approval: invalid ${kind} in ${escapeControl(filePath)}: ${escapeControl(shapeError)}\n`
       );
       return 1;
     }
-    const approval = approvalValue as Approval;
+    if (signatureError === null) {
+      // RulesSignature file (contract v2 K1): verify against the current rules.
+      const signature = value as RulesSignature;
+      if (!verifyRulesSignature(signature, rules)) {
+        const foreign = signature.rulesHash !== rulesHash(rules);
+        process.stderr.write(
+          `zgg add-approval: rules-signature in ${escapeControl(filePath)} does not verify for member ${escapeControl(signature.memberId)} under the current rules${foreign ? ` (rulesHash does not match the current rules)` : ''}\n`
+        );
+        return 1;
+      }
+      const duplicate = recordedSignatures.some(
+        (existing) =>
+          existing.memberId === signature.memberId &&
+          existing.rulesHash === signature.rulesHash &&
+          existing.sig === signature.sig
+      );
+      if (duplicate) {
+        process.stderr.write(
+          `zgg add-approval: rules-signature in ${escapeControl(filePath)} is an exact duplicate of an already recorded rules-signature\n`
+        );
+        return 1;
+      }
+      pending.push({ type: 'rules-signature', payload: signature });
+      recordedSignatures.push(signature);
+      continue;
+    }
+    const approval = value as Approval;
     if (!decisionByHash.has(approval.decisionHash)) {
       process.stderr.write(
-        `zgg add-approval: approval in ${escapeControl(approvalPath)} references unknown decisionHash ${approval.decisionHash}\n`
+        `zgg add-approval: approval in ${escapeControl(filePath)} references unknown decisionHash ${approval.decisionHash}\n`
       );
       return 1;
     }
     if (!verifyApproval(approval, rules)) {
       process.stderr.write(
-        `zgg add-approval: signature in ${escapeControl(approvalPath)} does not verify for member ${escapeControl(approval.memberId)} under the current rules\n`
+        `zgg add-approval: signature in ${escapeControl(filePath)} does not verify for member ${escapeControl(approval.memberId)} under the current rules\n`
       );
       return 1;
     }
-    const duplicate = recorded.some(
+    const duplicate = recordedApprovals.some(
       (existing) =>
         existing.memberId === approval.memberId &&
         existing.decisionHash === approval.decisionHash &&
@@ -312,19 +366,19 @@ function cmdAddApproval(args: string[]): number {
     );
     if (duplicate) {
       process.stderr.write(
-        `zgg add-approval: approval in ${escapeControl(approvalPath)} is an exact duplicate of an already recorded approval\n`
+        `zgg add-approval: approval in ${escapeControl(filePath)} is an exact duplicate of an already recorded approval\n`
       );
       return 1;
     }
-    approvals.push(approval);
-    recorded.push(approval);
+    pending.push({ type: 'approval', payload: approval });
+    recordedApprovals.push(approval);
   }
 
   const at = new Date().toISOString();
   let newJournal = journal;
   try {
-    for (const approval of approvals) {
-      newJournal = appendEntry(newJournal, 'approval', approval, at);
+    for (const entry of pending) {
+      newJournal = appendEntry(newJournal, entry.type, entry.payload, at);
     }
   } catch (error) {
     // Illegal transition: the journal already has an open request or is closed.
@@ -341,22 +395,31 @@ function cmdAddApproval(args: string[]): number {
     return 2;
   }
 
-  // Summary: counted votes per decision, evaluated exactly as verify does
-  // (only approvals cast after the latest rules-fixed count).
-  const counted: Approval[] = [];
-  for (const entry of newJournal) {
-    if (entry.type === 'rules-fixed') counted.length = 0;
-    else if (entry.type === 'approval') counted.push(entry.payload);
-  }
-  const verdict = evaluate(rules, decisions, counted);
+  // Summary: exactly what verify reports (endorsements, countable votes, status).
+  const summaryState = verifyJournal(newJournal, decisions).state;
+  const verdict = summaryState?.verdict ?? evaluate(rules, decisions, []);
+  const endorsementCount = endorsementSummary(newJournal);
+  const approvalsAppended = pending.filter((entry) => entry.type === 'approval').length;
+  const signaturesAppended = pending.length - approvalsAppended;
+  const appendedParts: string[] = [];
+  if (approvalsAppended > 0) appendedParts.push(`${approvalsAppended} approval(s)`);
+  if (signaturesAppended > 0) appendedParts.push(`${signaturesAppended} rules-signature(s)`);
   const lines: string[] = [
-    `zgg add-approval: appended ${approvals.length} approval(s); wrote ${escapeControl(outPath)}`,
-    'votes:',
+    `zgg add-approval: appended ${appendedParts.join(' and ')}; wrote ${escapeControl(outPath)}`,
   ];
+  if (endorsementCount !== undefined) {
+    lines.push(
+      `rules endorsed: ${endorsementCount.endorsed}/${endorsementCount.threshold}${
+        endorsementCount.endorsed < endorsementCount.threshold ? ' (votes do not count yet)' : ''
+      }`
+    );
+  }
+  lines.push('votes:');
   for (const tally of verdict.tallies) {
     lines.push(`  - ${tally.decisionHash}: ${tally.counted}/${verdict.threshold} counted`);
   }
   lines.push(`verdict: ${verdict.status}`);
+  if (summaryState !== undefined) lines.push(`state: ${summaryState.status}`);
   process.stdout.write(`${lines.join('\n')}\n`);
   return 0;
 }
@@ -469,6 +532,34 @@ function cmdVerify(args: string[]): number {
   return result.code;
 }
 
+/** Reads a key file for `command`; returns the pair or an exit code. Never echoes key contents. */
+function readSecretKeyFile(path: string, command: string): { memberId: string; secretKey: Uint8Array } | number {
+  const keyText = readTextFile(path);
+  if (keyText === undefined) return 2;
+  let keyValue: unknown;
+  try {
+    keyValue = parseStrictJson(keyText);
+  } catch {
+    // Never echo key-file contents or key names from parse errors.
+    process.stderr.write(`zgg ${command}: invalid key JSON\n`);
+    return 2;
+  }
+  if (!isPlainObject(keyValue)) {
+    process.stderr.write(`zgg ${command}: key file must be a JSON object\n`);
+    return 2;
+  }
+  const { memberId, secretKey } = keyValue;
+  if (typeof memberId !== 'string' || !ID_RE.test(memberId)) {
+    process.stderr.write(`zgg ${command}: key file memberId must match [a-z0-9-]{1,32}\n`);
+    return 2;
+  }
+  if (!isHex(secretKey, 32)) {
+    process.stderr.write(`zgg ${command}: key file secretKey must be 64 lowercase hex\n`);
+    return 2;
+  }
+  return { memberId, secretKey: hexToBytes(secretKey) };
+}
+
 function cmdSign(args: string[]): number {
   let decisionPath: string | undefined;
   let keyPath: string | undefined;
@@ -513,31 +604,60 @@ function cmdSign(args: string[]): number {
   }
   const decision = checked.value;
 
-  const keyText = readTextFile(keyPath);
-  if (keyText === undefined) return 2;
-  let keyValue: unknown;
-  try {
-    keyValue = parseStrictJson(keyText);
-  } catch {
-    // Never echo key-file contents or key names from parse errors.
-    process.stderr.write('zgg sign: invalid key JSON\n');
-    return 2;
-  }
-  if (!isPlainObject(keyValue)) {
-    process.stderr.write('zgg sign: key file must be a JSON object\n');
-    return 2;
-  }
-  const { memberId, secretKey } = keyValue;
-  if (typeof memberId !== 'string' || !ID_RE.test(memberId)) {
-    process.stderr.write('zgg sign: key file memberId must match [a-z0-9-]{1,32}\n');
-    return 2;
-  }
-  if (!isHex(secretKey, 32)) {
-    process.stderr.write('zgg sign: key file secretKey must be 64 lowercase hex\n');
-    return 2;
-  }
-  const approval = signDecision(decisionHash(decision), memberId, hexToBytes(secretKey));
+  const key = readSecretKeyFile(keyPath, 'sign');
+  if (typeof key === 'number') return key;
+  const approval = signDecision(decisionHash(decision), key.memberId, key.secretKey);
   process.stdout.write(`${JSON.stringify(approval, null, 2)}\n`);
+  return 0;
+}
+
+function cmdSignRules(args: string[]): number {
+  let rulesPath: string | undefined;
+  let keyPath: string | undefined;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === '--key') {
+      if (keyPath !== undefined) return usageError('--key specified twice');
+      const value = args[i + 1];
+      if (value === undefined || value.length === 0) return usageError('--key requires a file path');
+      keyPath = value;
+      i++;
+    } else if (arg.startsWith('--key=')) {
+      if (keyPath !== undefined) return usageError('--key specified twice');
+      const value = arg.slice('--key='.length);
+      if (value.length === 0) return usageError('--key requires a file path');
+      keyPath = value;
+    } else if (arg.startsWith('-')) {
+      return usageError(`unknown option ${arg}`);
+    } else if (rulesPath === undefined) {
+      rulesPath = arg;
+    } else {
+      return usageError(`unexpected argument ${arg}`);
+    }
+  }
+  if (rulesPath === undefined || keyPath === undefined) {
+    return usageError('sign-rules requires a rules file and --key <key.json>');
+  }
+
+  const rulesText = readTextFile(rulesPath);
+  if (rulesText === undefined) return 2;
+  let rulesValue: unknown;
+  try {
+    rulesValue = parseStrictJson(rulesText);
+  } catch (error) {
+    process.stderr.write(`zgg sign-rules: invalid rules JSON: ${escapeControl(errorMessage(error))}\n`);
+    return 2;
+  }
+  const checked = validateRules(rulesValue);
+  if (!checked.ok) {
+    process.stderr.write(`zgg sign-rules: invalid rules: ${escapeControl(checked.errors.join('; '))}\n`);
+    return 2;
+  }
+
+  const key = readSecretKeyFile(keyPath, 'sign-rules');
+  if (typeof key === 'number') return key;
+  const signature = signRules(rulesHash(checked.value), key.memberId, key.secretKey);
+  process.stdout.write(`${JSON.stringify(signature, null, 2)}\n`);
   return 0;
 }
 
@@ -591,6 +711,8 @@ function run(argv: string[]): number {
       return cmdAddApproval(rest);
     case 'sign':
       return cmdSign(rest);
+    case 'sign-rules':
+      return cmdSignRules(rest);
     case 'keygen':
       return cmdKeygen(rest);
     case 'demo-keys':

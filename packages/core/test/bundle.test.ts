@@ -10,6 +10,7 @@ import {
   parseStrictJson,
   rulesHash,
   signDecision,
+  signRules,
   verifyBundle,
   verifyJournal,
 } from '../src/index.ts';
@@ -29,6 +30,8 @@ const keys: Record<KeyId, KeyFile> = {
 const sk = (id: KeyId): Uint8Array => hexToBytes(keys[id].secretKey);
 const approve = (memberId: KeyId, target: Decision = decision): Approval =>
   signDecision(decisionHash(target), memberId, sk(memberId));
+const endorse = (memberId: KeyId): ReturnType<typeof signRules> =>
+  signRules(rulesHash(rules), memberId, sk(memberId));
 
 const AT = '2026-12-20T00:00:00Z';
 
@@ -36,8 +39,15 @@ function startJournal(): JournalEntry[] {
   return appendEntry([], 'rules-fixed', { rules }, AT);
 }
 
-function approvedJournal(target: Decision = decision): JournalEntry[] {
+function endorsedJournal(): JournalEntry[] {
   let journal = startJournal();
+  journal = appendEntry(journal, 'rules-signature', endorse('boris'), AT);
+  journal = appendEntry(journal, 'rules-signature', endorse('dana'), AT);
+  return journal;
+}
+
+function approvedJournal(target: Decision = decision): JournalEntry[] {
+  let journal = endorsedJournal();
   journal = appendEntry(journal, 'approval', approve('boris', target), AT);
   journal = appendEntry(journal, 'approval', approve('dana', target), AT);
   return journal;
@@ -205,7 +215,7 @@ describe('verifyBundle — acceptance and corruption checks', () => {
     expect(noQuorumBundle.reasons.join('\n')).toContain('quorum');
   });
 
-  it('R3-2: A-B-A rules sequence without fresh votes is code 1 pending; fresh votes restore code 0', () => {
+  it('R3-2: A-B-A rules sequence without fresh endorsements and votes is code 1; fresh ones restore code 0', () => {
     const newRules: Rules = {
       ...rules,
       recusals: [...rules.recusals, { milestoneId: 'm2', memberId: 'dana' }],
@@ -216,23 +226,58 @@ describe('verifyBundle — acceptance and corruption checks', () => {
     const res = verifyBundle(JSON.stringify(exportBundle(journal, [decision])));
     expect(res.code).toBe(1);
     expect(res.kind).toBe('failed');
-    expect(res.reasons.join('\n')).toContain('quorum');
+    expect(res.reasons.join('\n')).toContain('rules not endorsed: 0 of 2');
 
-    let fresh = appendEntry(journal, 'approval', approve('boris'), AT);
+    let fresh = appendEntry(journal, 'rules-signature', endorse('boris'), AT);
+    fresh = appendEntry(fresh, 'rules-signature', endorse('dana'), AT);
+    fresh = appendEntry(fresh, 'approval', approve('boris'), AT);
     fresh = appendEntry(fresh, 'approval', approve('dana'), AT);
     const freshRes = verifyBundle(JSON.stringify(exportBundle(fresh, [decision])));
     expect(freshRes.code).toBe(0);
     expect(freshRes.kind).toBe('approval-only');
   });
 
+  it('K1: rules-pending bundles fail code 1 with "rules not endorsed: k of threshold"', () => {
+    // Zero endorsements.
+    let none = startJournal();
+    none = appendEntry(none, 'approval', approve('boris'), AT);
+    none = appendEntry(none, 'approval', approve('dana'), AT);
+    const noneRes = verifyBundle(JSON.stringify(exportBundle(none, [decision])));
+    expect(noneRes.code).toBe(1);
+    expect(noneRes.kind).toBe('failed');
+    expect(noneRes.reasons.join('\n')).toContain('rules not endorsed: 0 of 2');
+
+    // One endorsement (short of threshold 2).
+    let one = startJournal();
+    one = appendEntry(one, 'rules-signature', endorse('boris'), AT);
+    one = appendEntry(one, 'approval', approve('boris'), AT);
+    one = appendEntry(one, 'approval', approve('dana'), AT);
+    const oneRes = verifyBundle(JSON.stringify(exportBundle(one, [decision])));
+    expect(oneRes.code).toBe(1);
+    expect(oneRes.kind).toBe('failed');
+    expect(oneRes.reasons.join('\n')).toContain('rules not endorsed: 1 of 2');
+
+    // The generated rules-pending fixture behaves the same way.
+    const fixtureText = readFileSync(
+      new URL('../../../fixtures/demo/bundle.rules-pending.json', import.meta.url),
+      'utf8'
+    );
+    const fixtureRes = verifyBundle(fixtureText);
+    expect(fixtureRes.code).toBe(1);
+    expect(fixtureRes.kind).toBe('failed');
+    expect(fixtureRes.reasons.join('\n')).toContain('rules not endorsed: 1 of 2');
+  });
+
   it('R4-1: earlier-period approval for a decision omitted from decisions[] is code 1 with and without a request', () => {
     const second: Decision = { ...decision, amountZat: '1000001' };
-    let journal = startJournal();
+    let journal = endorsedJournal();
     journal = appendEntry(journal, 'approval', approve('boris', decision), AT);
     journal = appendEntry(journal, 'approval', approve('dana', decision), AT);
     journal = appendEntry(journal, 'approval', approve('boris', second), AT);
     journal = appendEntry(journal, 'approval', approve('dana', second), AT);
     journal = appendEntry(journal, 'rules-fixed', { rules }, AT);
+    journal = appendEntry(journal, 'rules-signature', endorse('boris'), AT);
+    journal = appendEntry(journal, 'rules-signature', endorse('dana'), AT);
     journal = appendEntry(journal, 'approval', approve('boris', decision), AT);
     journal = appendEntry(journal, 'approval', approve('dana', decision), AT);
 
@@ -307,7 +352,7 @@ describe('verifyBundle — acceptance and corruption checks', () => {
 
   it('returns code 1 failed for conflict verdicts and propagates semantic errors', () => {
     const second: Decision = { ...decision, amountZat: '1000001' };
-    let conflict = startJournal();
+    let conflict = endorsedJournal();
     conflict = appendEntry(conflict, 'approval', approve('boris', decision), AT);
     conflict = appendEntry(conflict, 'approval', approve('dana', decision), AT);
     conflict = appendEntry(conflict, 'approval', approve('boris', second), AT);
