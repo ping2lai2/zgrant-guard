@@ -2,16 +2,16 @@
 
 **Zcash Build Weekend · Category IV — Governance & Coordination · testnet only**
 
-The treasurer's wallet shows **exactly** the payment that was approved by the people **who had the right to vote**. A 2-of-3 grant committee signs the amount, recipient and memo. A member with a declared conflict of interest is not counted. The payment itself carries a **fingerprint of the decision in its encrypted memo** (`ZGG2;g=<grant>;m=<milestone>;d=<full 256-bit decision hash, 64 hex>`), so the payout can be matched to the decision by anyone holding the viewing key.
+Guard builds a payment request only for a decision that a 2-of-3 grant committee approved under rules the committee itself endorsed, and only counting members **who had the right to vote**: a member with a declared conflict of interest is not counted, and changing the rules or the recipient voids earlier votes. The ZIP-321 request carries a **fingerprint of the decision in its shielded memo** (`ZGG2;g=<grant>;m=<milestone>;d=<full 256-bit decision hash, 64 hex>`), so the recipient, or anyone holding the viewing key, can match the payout to the exact decision. Guard checks the *request* the wallet opens, not the transaction the wallet builds.
 
 > Question it answers: *who, and on what terms, authorized paying exactly this amount to exactly this recipient?*
 
 ## How Zcash is used
 
-1. **Decision fingerprint in the shielded memo.** The ZIP-321 request built from the approved decision puts `ZGG2;…;d=<64-hex decision hash>` into the memo. The recipient, or an auditor with a viewing key, sees in the payment itself which decision authorized it. Encrypted memos readable only with a viewing key exist only in Zcash.
+1. **Decision fingerprint in the shielded memo.** The ZIP-321 request built from the approved decision puts `ZGG2;…;d=<64-hex decision hash>` into the memo. The recipient, or an auditor with a viewing key, sees in the payment itself which decision authorized it. Shielded memos let this link travel with the payment without publishing it on-chain.
 2. **Strict ZIP-321 with independent parsing.** The request is generated, then parsed back by an independent strict parser and reconciled field by field: exactly one payment, only `address`/`amount`/`memo`, exact zatoshi amount, exact memo bytes. Anything extra is rejected.
 3. **Testnet unified addresses with an Orchard receiver**, checked with a real UA decoder. Sapling-only, transparent, TEX and mainnet recipients are refused before voting, since NU8 testnet no longer accepts new Sapling payments. The memo is capped at **511 UTF-8 bytes** including the header, because Zingo caps memos at 511.
-4. **Wallet memo check.** Paste the memo from the recipient's wallet and Guard tells you whether it matches the approved decision. This **does not prove receipt of funds.**
+4. **Wallet memo check.** Paste the memo from the recipient's wallet and Guard tells you whether it matches the approved decision. This **does not prove receipt of funds.** A txid entered in Guard is the treasurer's statement; Guard does not scan the chain with a viewing key and does not control wallet signing.
 
 ## Quick start
 
