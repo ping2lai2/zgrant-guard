@@ -65,8 +65,8 @@ export const en = {
 
   // demo banner
   'demo.banner.text': 'DEMO mode — public test keys, testnet only',
-  'demo.banner.hintBefore': 'Committee members match the public DEMO fixture keys. Use ',
-  'demo.banner.hintAfter': ' above to create a real testnet grant with your own ed25519 keys.',
+  'demo.banner.hintBefore': 'Committee members match the public DEMO fixture keys. Open ',
+  'demo.banner.hintAfter': ' in Advanced below to create a real testnet grant with your own keys.',
 
   // action button labels (reused in next-step texts and titles)
   'action.endorseAs': 'Endorse rules as {name}',
@@ -113,8 +113,8 @@ export const en = {
   // next-step guidance
   'next.prefix': 'Next step: ',
   'next.or': ' or ',
-  'next.treasurerSection': 'Section 2 (Treasurer)',
-  'next.verifySection': 'Section 3',
+  'next.treasurerSection': 'Treasurer',
+  'next.verifySection': 'Recipient & auditor',
   'next.corruptReason': 'Journal integrity error: {reason}',
   'next.corrupt': 'Download a raw backup if needed, then click {reset} to restore a clean journal.',
   'next.conflictReason': 'Conflict: two different decision versions both reached quorum — payout stopped.',
@@ -687,6 +687,40 @@ export const en = {
   'hero.hideOverview': 'Hide overview',
   'hero.showOverview': 'Show overview',
   'hero.collapsedSummary': 'How it works: Committee approves (2 of 3) → Treasurer pays checked link → Recipient & auditor check memo & bundle.',
+
+  // role tabs & navigation
+  'roles.tablistAria': 'Role workspace',
+  'roles.nextBadge': 'Acts next',
+  'roles.jumpToRole': 'Go to {role}',
+  'roles.committee.title': 'Committee',
+  'roles.committee.subtitle': 'Rules, decision, voting & recusal',
+  'roles.treasurer.title': 'Treasurer',
+  'roles.treasurer.subtitle': 'Payment link, QR & payout status',
+  'roles.auditor.title': 'Recipient & auditor',
+  'roles.auditor.subtitle': 'Memo check, export & CLI verify',
+  'roles.stepTag.committee': 'Committee',
+  'roles.stepTag.treasurer': 'Treasurer',
+  'roles.stepTag.auditor': 'Auditor',
+
+  // auditor panel (export + zgg verify)
+  'auditor.exportKicker': '3 · Proof bundle',
+  'auditor.exportHeading': 'Export signed decision bundle',
+  'auditor.exportBody': 'Download a self-contained JSON record of the rules, committee votes, and payment request for offline audit. A valid bundle proves who authorized the request, not that funds arrived on-chain.',
+  'auditor.cliKicker': 'Offline verification',
+  'auditor.cliHeading': 'Verify with the zgg CLI',
+  'auditor.cliBody': 'Run this command locally against the exported file and the rules hash published before voting. Exit 0 means quorum, payment request, and memo hash all check out.',
+  'auditor.cliCopyButton': 'Copy command',
+  'auditor.cliExitLegend': 'Exit codes: 0 valid · 1 verification failed · 2 corrupt file or usage error',
+
+  // advanced area
+  'advanced.areaTitle': 'Advanced — Real-mode keys, import, new grant & technical details',
+  'advanced.areaHint': 'Use your own keys, import a bundle, start a custom grant, or inspect the raw journal.',
+  'advanced.areaPillDemo': 'Optional in demo',
+  'advanced.areaPillReal': 'Real mode',
+  'advanced.grantToolsHeading': 'Grant & bundle tools',
+  'advanced.grantToolsHelp': 'Create a grant with your own committee public keys, or import/export a signed bundle file.',
+  'advanced.keyToolsHeading': 'Committee keys & external signatures',
+  'advanced.keyToolsHelp': 'Sign in memory with your own key, or paste a signature JSON generated offline with the CLI.',
 } as const;
 
 export type Dictionary = { [K in keyof typeof en]: Phrase };

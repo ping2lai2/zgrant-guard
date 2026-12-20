@@ -67,8 +67,8 @@ export const kk: Dictionary = {
 
   // demo banner
   'demo.banner.text': 'ДЕМО режимі — ашық тест кілттері, тек тестнет',
-  'demo.banner.hintBefore': 'Комиссия мүшелері ашық ДЕМО кілттеріне сәйкес келеді. Өз ed25519 кілттеріңізбен нақты тестнет грантын жасау үшін жоғарыдағы ',
-  'demo.banner.hintAfter': ' пайдаланыңыз.',
+  'demo.banner.hintBefore': 'Комиссия мүшелері ашық ДЕМО кілттеріне сәйкес келеді. Өз кілттеріңізбен нақты тестнет грантын жасау үшін төмендегі «Қосымша» бөлімінде ',
+  'demo.banner.hintAfter': ' ашыңыз.',
 
   // action button labels
   'action.endorseAs': '{name} ретінде ережелерді мақұлдау',
@@ -115,8 +115,8 @@ export const kk: Dictionary = {
   // next-step guidance
   'next.prefix': 'Келесі қадам: ',
   'next.or': ' немесе ',
-  'next.treasurerSection': '2-бөлім (Қазынашы)',
-  'next.verifySection': '3-бөлім',
+  'next.treasurerSection': 'Қазынашы',
+  'next.verifySection': 'Алушы және аудитор',
   'next.corruptReason': 'Журнал тұтастығының қатесі: {reason}',
   'next.corrupt': 'Қажет болса, резервтік көшірмені жүктеп алыңыз, содан кейін таза журналды қалпына келтіру үшін {reset} басыңыз.',
   'next.conflictReason': 'Қақтығыс: шешімнің екі түрлі нұсқасы да кворумға жетті — төлем тоқтатылды.',
@@ -689,4 +689,38 @@ export const kk: Dictionary = {
   'hero.hideOverview': 'Шолуды жасыру',
   'hero.showOverview': 'Шолуды көрсету',
   'hero.collapsedSummary': 'Қалай жұмыс істейді: Комиссия мақұлдайды (3-тен 2) → Қазынашы тексерілген сұрауды төлейді → Алушы мен аудитор мемо мен бандлды тексереді.',
+
+  // role tabs & navigation
+  'roles.tablistAria': 'Рөлдер бойынша жұмыс аймағы',
+  'roles.nextBadge': 'Келесі әрекет',
+  'roles.jumpToRole': 'Өту: {role}',
+  'roles.committee.title': 'Комиссия',
+  'roles.committee.subtitle': 'Ережелер, шешім, дауыс және бас тарту',
+  'roles.treasurer.title': 'Қазынашы',
+  'roles.treasurer.subtitle': 'Төлем сілтемесі, QR және төлем күйі',
+  'roles.auditor.title': 'Алушы және аудитор',
+  'roles.auditor.subtitle': 'Мемо тексеру, экспорт және CLI',
+  'roles.stepTag.committee': 'Комиссия',
+  'roles.stepTag.treasurer': 'Қазынашы',
+  'roles.stepTag.auditor': 'Аудитор',
+
+  // auditor panel (export + zgg verify)
+  'auditor.exportKicker': '3 · Дәлел бандлы',
+  'auditor.exportHeading': 'Қол қойылған бандлды экспорттау',
+  'auditor.exportBody': 'Офлайн аудит үшін ережелер, комиссия дауыстары және төлем сұрауы бар JSON файлын жүктеңіз. Жарамды бандл сұрауды кім мақұлдағанын дәлелдейді, бірақ қаражаттың желіде жеткенін дәлелдемейді.',
+  'auditor.cliKicker': 'Офлайн тексеру',
+  'auditor.cliHeading': 'zgg CLI арқылы тексеру',
+  'auditor.cliBody': 'Осы команданы экспортталған файлмен және дауыс беруден бұрын жарияланған ережелер хэшімен локалды іске қосыңыз. 0 коды кворум, сұрау және мемо хэші сәйкес келетінін білдіреді.',
+  'auditor.cliCopyButton': 'Команданы көшіру',
+  'auditor.cliExitLegend': 'Шығу кодтары: 0 жарамды · 1 тексеру сәтсіз · 2 файл бүлінген немесе қате аргумент',
+
+  // advanced area
+  'advanced.areaTitle': 'Қосымша — нақты кілттер, импорт, жаңа грант және техникалық мәліметтер',
+  'advanced.areaHint': 'Өз кілтіңізбен қол қою, бандл импорттау, жаңа грант бастау немесе журналды қарау.',
+  'advanced.areaPillDemo': 'Демода міндетті емес',
+  'advanced.areaPillReal': 'Нақты режим',
+  'advanced.grantToolsHeading': 'Грант және бандл құралдары',
+  'advanced.grantToolsHelp': 'Комиссияңыздың ашық кілттерімен жаңа грант жасаңыз немесе бандл файлын импорттаңыз/экспорттаңыз.',
+  'advanced.keyToolsHeading': 'Комиссия кілттері және сыртқы қолтаңбалар',
+  'advanced.keyToolsHelp': 'Өз кілтіңізбен жадта қол қойыңыз немесе CLI арқылы офлайн жасалған қолтаңба JSON-ын қойыңыз.',
 };

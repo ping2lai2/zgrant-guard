@@ -68,8 +68,8 @@ export const ru: Dictionary = {
 
   // demo banner
   'demo.banner.text': 'ДЕМО-режим — публичные тестовые ключи, только тестнет',
-  'demo.banner.hintBefore': 'Участники комитета совпадают с публичными ДЕМО-ключами. Используйте ',
-  'demo.banner.hintAfter': ' выше, чтобы создать реальный грант в тестнете со своими ключами ed25519.',
+  'demo.banner.hintBefore': 'Участники комитета совпадают с публичными ДЕМО-ключами. Откройте ',
+  'demo.banner.hintAfter': ' в разделе «Дополнительно» ниже, чтобы создать реальный грант в тестнете со своими ключами.',
 
   // action button labels
   'action.endorseAs': 'Утвердить правила как {name}',
@@ -116,8 +116,8 @@ export const ru: Dictionary = {
   // next-step guidance
   'next.prefix': 'Следующий шаг: ',
   'next.or': ' или ',
-  'next.treasurerSection': 'Раздел 2 (Казначей)',
-  'next.verifySection': 'Раздел 3',
+  'next.treasurerSection': 'Казначей',
+  'next.verifySection': 'Получатель и аудитор',
   'next.corruptReason': 'Ошибка целостности журнала: {reason}',
   'next.corrupt': 'При необходимости скачайте резервную копию, затем нажмите {reset}, чтобы восстановить чистый журнал.',
   'next.conflictReason': 'Конфликт: две разные версии решения набрали кворум — выплата остановлена.',
@@ -690,4 +690,38 @@ export const ru: Dictionary = {
   'hero.hideOverview': 'Свернуть обзор',
   'hero.showOverview': 'Показать обзор',
   'hero.collapsedSummary': 'Как это работает: Комитет одобряет (2 из 3) → Казначей оплачивает проверенный запрос → Получатель и аудитор проверяют мемо и бандл.',
+
+  // role tabs & navigation
+  'roles.tablistAria': 'Рабочая область по ролям',
+  'roles.nextBadge': 'Следующий шаг',
+  'roles.jumpToRole': 'Перейти: {role}',
+  'roles.committee.title': 'Комитет',
+  'roles.committee.subtitle': 'Правила, решение, голоса и самоотвод',
+  'roles.treasurer.title': 'Казначей',
+  'roles.treasurer.subtitle': 'Запрос платежа, QR и статус выплаты',
+  'roles.auditor.title': 'Получатель и аудитор',
+  'roles.auditor.subtitle': 'Проверка мемо, экспорт и CLI',
+  'roles.stepTag.committee': 'Комитет',
+  'roles.stepTag.treasurer': 'Казначей',
+  'roles.stepTag.auditor': 'Аудитор',
+
+  // auditor panel (export + zgg verify)
+  'auditor.exportKicker': '3 · Бандл доказательств',
+  'auditor.exportHeading': 'Экспорт подписанного бандла',
+  'auditor.exportBody': 'Скачайте автономный JSON-файл с правилами, голосами комитета и запросом платежа для офлайн-проверки. Валидный бандл доказывает, кто одобрил запрос, но не поступление средств в сети.',
+  'auditor.cliKicker': 'Офлайн-проверка',
+  'auditor.cliHeading': 'Проверка через CLI zgg',
+  'auditor.cliBody': 'Запустите эту команду локально с экспортированным файлом и хэшем правил, опубликованным до голосования. Код выхода 0 означает, что кворум, запрос и хэш мемо совпадают.',
+  'auditor.cliCopyButton': 'Копировать команду',
+  'auditor.cliExitLegend': 'Коды выхода: 0 ок · 1 проверка не пройдена · 2 файл повреждён или неверные аргументы',
+
+  // advanced area
+  'advanced.areaTitle': 'Дополнительно — реальные ключи, импорт, новый грант и технические детали',
+  'advanced.areaHint': 'Подписание своим ключом, импорт бандла, создание своего гранта и просмотр сырого журнала.',
+  'advanced.areaPillDemo': 'Необязательно в демо',
+  'advanced.areaPillReal': 'Реальный режим',
+  'advanced.grantToolsHeading': 'Управление грантом и бандлом',
+  'advanced.grantToolsHelp': 'Создайте грант с публичными ключами вашего комитета или импортируйте/экспортируйте файл бандла.',
+  'advanced.keyToolsHeading': 'Ключи комитета и внешние подписи',
+  'advanced.keyToolsHelp': 'Подпишите в памяти своим ключом или вставьте JSON подписи, созданной офлайн через CLI.',
 };
