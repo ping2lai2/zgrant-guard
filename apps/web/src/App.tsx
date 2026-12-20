@@ -234,6 +234,12 @@ import {
   readShareLinkHash,
 } from './share-link.ts';
 import type { ShareRole, ShareTarget } from './share-link.ts';
+import { navigateToRoute, readCurrentRoute } from './routes.ts';
+import type { AppRoute } from './routes.ts';
+import { createGrantApiClient } from './server-api.ts';
+import type { GrantApiClient, InviteRecord } from './server-api.ts';
+import { CreateGrantPage, InvitePage, LandingPage } from './ServerViews.tsx';
+import { ServerGrantPage } from './ServerGrantPage.tsx';
 
 function shortHash(hex: string): string {
   if (hex.length <= 18) return hex;
@@ -695,7 +701,7 @@ function getSafeRootElement(): HTMLElement | undefined {
   return typeof document !== 'undefined' ? document.documentElement : undefined;
 }
 
-export function App() {
+export function App({ apiClient }: { apiClient?: GrantApiClient } = {}) {
   const colorSchemeManager = useMemo(() => createSafeColorSchemeManager(), []);
   return (
     <MantineProvider
@@ -705,12 +711,166 @@ export function App() {
       colorSchemeManager={colorSchemeManager}
       getRootElement={getSafeRootElement}
     >
-      <AppContent />
+      <AppRouter apiClient={apiClient} />
     </MantineProvider>
   );
 }
 
-function AppContent() {
+function AppRouter({ apiClient }: { apiClient?: GrantApiClient }) {
+  const { t, lang, setLang } = useI18n();
+  const dict = DICTIONARIES[lang];
+  const api = useMemo(() => apiClient ?? createGrantApiClient(), [apiClient]);
+
+  const [route, setRoute] = useState<AppRoute>(readCurrentRoute);
+  const [serverLoadedKey, setServerLoadedKey] = useState<CommitteeKeyFile | null>(() =>
+    readRememberedCommitteeKey()
+  );
+  const [serverRememberKey, setServerRememberKey] = useState<boolean>(
+    () => readRememberedCommitteeKey() !== null
+  );
+  const [createdInvitesByGrant, setCreatedInvitesByGrant] = useState<
+    Record<string, InviteRecord[]>
+  >({});
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') {
+      return undefined;
+    }
+    const onHashChange = () => {
+      setRoute(readCurrentRoute());
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
+  const handleNavigate = useCallback((next: AppRoute) => {
+    setRoute(next);
+    navigateToRoute(next);
+  }, []);
+
+  const handleSetServerLoadedKey = useCallback(
+    (key: CommitteeKeyFile | null) => {
+      setServerLoadedKey(key);
+      if (!key) {
+        setServerRememberKey(false);
+        clearRememberedCommitteeKey();
+      } else if (serverRememberKey) {
+        saveRememberedCommitteeKey(key);
+      }
+    },
+    [serverRememberKey]
+  );
+
+  const handleToggleServerRememberKey = useCallback(
+    (checked: boolean) => {
+      setServerRememberKey(checked);
+      if (checked && serverLoadedKey) {
+        saveRememberedCommitteeKey(serverLoadedKey);
+      } else if (!checked) {
+        clearRememberedCommitteeKey();
+      }
+    },
+    [serverLoadedKey]
+  );
+
+  const handleStoreCreatedInvites = useCallback(
+    (grantId: string, invites: InviteRecord[]) => {
+      setCreatedInvitesByGrant((prev) => ({ ...prev, [grantId]: invites }));
+    },
+    []
+  );
+
+  switch (route.kind) {
+    case 'landing':
+      return (
+        <LandingPage
+          lang={lang}
+          setLang={setLang}
+          t={t}
+          onNavigate={handleNavigate}
+        />
+      );
+    case 'create':
+      return (
+        <CreateGrantPage
+          api={api}
+          lang={lang}
+          setLang={setLang}
+          t={t}
+          dict={dict}
+          onNavigate={handleNavigate}
+          onStoreCreatedInvites={handleStoreCreatedInvites}
+        />
+      );
+    case 'invite':
+      return (
+        <InvitePage
+          grantId={route.grantId}
+          memberId={route.memberId}
+          inviteToken={route.inviteToken}
+          api={api}
+          loadedKey={serverLoadedKey}
+          rememberKey={serverRememberKey}
+          onSetLoadedKey={(key) => handleSetServerLoadedKey(key)}
+          onToggleRememberKey={handleToggleServerRememberKey}
+          lang={lang}
+          setLang={setLang}
+          t={t}
+          onNavigate={handleNavigate}
+        />
+      );
+    case 'grant':
+      return (
+        <ServerGrantPage
+          grantId={route.grantId}
+          api={api}
+          cachedInvites={createdInvitesByGrant[route.grantId] ?? null}
+          loadedKey={serverLoadedKey}
+          rememberKey={serverRememberKey}
+          onSetLoadedKey={handleSetServerLoadedKey}
+          onToggleRememberKey={handleToggleServerRememberKey}
+          lang={lang}
+          setLang={setLang}
+          t={t}
+          dict={dict}
+          onNavigate={handleNavigate}
+        />
+      );
+    case 'coord':
+      return (
+        <ServerGrantPage
+          grantId={route.grantId}
+          coordTokenFromUrl={route.coordToken}
+          api={api}
+          cachedInvites={createdInvitesByGrant[route.grantId] ?? null}
+          loadedKey={serverLoadedKey}
+          rememberKey={serverRememberKey}
+          onSetLoadedKey={handleSetServerLoadedKey}
+          onToggleRememberKey={handleToggleServerRememberKey}
+          lang={lang}
+          setLang={setLang}
+          t={t}
+          dict={dict}
+          onNavigate={handleNavigate}
+        />
+      );
+    case 'demo': {
+      const hasBrowserLocation =
+        typeof window !== 'undefined' &&
+        Boolean(window.location) &&
+        typeof window.location.hash === 'string';
+      return (
+        <AppContent
+          onGoHome={
+            hasBrowserLocation ? () => handleNavigate({ kind: 'landing' }) : undefined
+          }
+        />
+      );
+    }
+  }
+}
+
+function AppContent({ onGoHome }: { onGoHome?: () => void } = {}) {
   const { t, lang, setLang } = useI18n();
   const dict = DICTIONARIES[lang];
 
@@ -4079,6 +4239,17 @@ function AppContent() {
                       t
                     )}
                   </Badge>
+                )}
+                {onGoHome && (
+                  <Button
+                    type="button"
+                    variant="subtle"
+                    size="xs"
+                    data-testid="demo-home-btn"
+                    onClick={onGoHome}
+                  >
+                    {t('landing.backHome')}
+                  </Button>
                 )}
                 <Button
                   type="button"
