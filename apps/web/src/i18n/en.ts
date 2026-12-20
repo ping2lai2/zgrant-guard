@@ -671,6 +671,22 @@ export const en = {
 
   // QR aria label
   'qr.label': 'ZIP-321 payment request QR code',
+
+  // intro / hero
+  'hero.ariaLabel': 'How ZGrant Guard works',
+  'hero.eyebrow': 'Private Treasury Governance · Zcash Testnet',
+  'hero.headline': 'Prove who authorized paying this exact amount to this exact recipient — while the payment stays private.',
+  'hero.subline': 'Conflicts of interest are excluded automatically, edits void old votes, and the shielded memo links the payout straight back to the approved decision.',
+  'hero.role1Title': '1. Committee',
+  'hero.role1Line': 'Approves the payout (2 of 3). Members with a conflict of interest are not counted.',
+  'hero.role2Title': '2. Treasurer',
+  'hero.role2Line': 'Pays a checked ZIP-321 request whose shielded memo carries the decision hash.',
+  'hero.role3Title': '3. Recipient & auditor',
+  'hero.role3Line': 'Matches the wallet memo to the approved decision and verifies the bundle offline.',
+  'hero.startDemo': 'Start guided demo',
+  'hero.hideOverview': 'Hide overview',
+  'hero.showOverview': 'Show overview',
+  'hero.collapsedSummary': 'How it works: Committee approves (2 of 3) → Treasurer pays checked link → Recipient & auditor check memo & bundle.',
 } as const;
 
 export type Dictionary = { [K in keyof typeof en]: Phrase };

@@ -133,6 +133,16 @@ import {
 } from './i18n/index.ts';
 import type { I18nArgs, Lang } from './i18n/index.ts';
 import type { Key } from './i18n/en.ts';
+import {
+  ArrowRightIcon,
+  AuditorIcon,
+  ChevronDownIcon,
+  CommitteeIcon,
+  PlayIcon,
+  ShieldIcon,
+  TreasurerIcon,
+} from './Icons.tsx';
+import { readIntroCollapsed, saveIntroCollapsed } from './ui-prefs.ts';
 
 function shortHash(hex: string): string {
   if (hex.length <= 18) return hex;
@@ -532,6 +542,10 @@ export function App() {
 
   // Section 3: Verify memo input
   const [walletMemoInput, setWalletMemoInput] = useState('');
+
+  // Intro / Hero collapsible state (persisted in its own UI localStorage key, separate from journal)
+  const [introCollapsed, setIntroCollapsed] = useState<boolean>(readIntroCollapsed);
+  const guidedStartRef = useRef<HTMLElement | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -2291,6 +2305,20 @@ export function App() {
     }
   }
 
+  function handleToggleIntro(nextCollapsed: boolean) {
+    setIntroCollapsed(nextCollapsed);
+    saveIntroCollapsed(nextCollapsed);
+  }
+
+  function handleStartGuidedDemo() {
+    if (decisionEntries.length === 0 && startGrantGate.ok) {
+      handleConfirmReset();
+    }
+    if (guidedStartRef.current && typeof guidedStartRef.current.scrollIntoView === 'function') {
+      guidedStartRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }
+
   function handleConfirmReset() {
     if (!ensureFreshBeforeMutation()) return;
     const fresh = createInitialDemoData();
@@ -2708,8 +2736,120 @@ export function App() {
         </div>
       )}
 
+      {/* INTRO / HERO (COLLAPSIBLE AFTER FIRST VIEW) */}
+      <section
+        className={`card hero-card ${introCollapsed ? 'hero-collapsed' : ''}`}
+        aria-label={t('hero.ariaLabel')}
+        data-testid="intro-hero"
+      >
+        {introCollapsed ? (
+          <div className="hero-collapsed-bar">
+            <div className="hero-collapsed-text">
+              <ShieldIcon size={16} className="hero-inline-icon" />
+              <span>{t('hero.collapsedSummary')}</span>
+            </div>
+            <div className="hero-collapsed-actions">
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                data-testid="start-guided-demo-btn"
+                onClick={handleStartGuidedDemo}
+              >
+                <PlayIcon size={13} />
+                {t('hero.startDemo')}
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                data-testid="toggle-intro-btn"
+                aria-expanded={false}
+                onClick={() => handleToggleIntro(false)}
+              >
+                {t('hero.showOverview')}
+                <ChevronDownIcon size={14} />
+              </button>
+            </div>
+          </div>
+        ) : (
+          <>
+            <div className="hero-top">
+              <div className="hero-copy">
+                <span className="hero-eyebrow">
+                  <ShieldIcon size={14} />
+                  {t('hero.eyebrow')}
+                </span>
+                <h2 className="hero-headline">{t('hero.headline')}</h2>
+                <p className="hero-subline">{t('hero.subline')}</p>
+              </div>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm hero-collapse-btn"
+                data-testid="toggle-intro-btn"
+                aria-expanded={true}
+                onClick={() => handleToggleIntro(true)}
+              >
+                {t('hero.hideOverview')}
+              </button>
+            </div>
+
+            <div className="hero-roles" aria-label={t('hero.ariaLabel')}>
+              <div className="hero-role-card">
+                <span className="hero-role-icon">
+                  <CommitteeIcon size={20} />
+                </span>
+                <div className="hero-role-body">
+                  <strong>{t('hero.role1Title')}</strong>
+                  <p>{t('hero.role1Line')}</p>
+                </div>
+              </div>
+
+              <span className="hero-role-arrow" aria-hidden="true">
+                <ArrowRightIcon size={18} />
+              </span>
+
+              <div className="hero-role-card">
+                <span className="hero-role-icon">
+                  <TreasurerIcon size={20} />
+                </span>
+                <div className="hero-role-body">
+                  <strong>{t('hero.role2Title')}</strong>
+                  <p>{t('hero.role2Line')}</p>
+                </div>
+              </div>
+
+              <span className="hero-role-arrow" aria-hidden="true">
+                <ArrowRightIcon size={18} />
+              </span>
+
+              <div className="hero-role-card">
+                <span className="hero-role-icon">
+                  <AuditorIcon size={20} />
+                </span>
+                <div className="hero-role-body">
+                  <strong>{t('hero.role3Title')}</strong>
+                  <p>{t('hero.role3Line')}</p>
+                </div>
+              </div>
+            </div>
+
+            <div className="hero-actions">
+              <button
+                type="button"
+                className="btn btn-primary"
+                data-testid="start-guided-demo-btn"
+                onClick={handleStartGuidedDemo}
+              >
+                <PlayIcon size={14} />
+                {t('hero.startDemo')}
+              </button>
+            </div>
+          </>
+        )}
+      </section>
+
       {/* UX-1: PROGRESS STEPPER + NEXT-STEP GUIDANCE */}
       <section
+        ref={guidedStartRef}
         className={`card stepper-card ${flowStepper.blockedReason ? 'stepper-blocked' : ''}`}
         aria-label={t('stepper.ariaLabel')}
         data-testid="progress-stepper"
