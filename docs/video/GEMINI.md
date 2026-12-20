@@ -1,5 +1,11 @@
 # Edit brief for the ZGrant Guard video (for the editing AI)
 
+> **Short version (preferred, ~1:45):** a complete rough cut already exists: `out/zgrant-guard.mp4`
+> (built by `python3 docs/video/assemble.py`, same scenes, shorter voiceover, scenes sped up to fit).
+> Your job: polish it. Keep the order and the short voiceover lines from `assemble.py` (`ROWS`);
+> replace the robot voice with a natural one if you can; add soft transitions; keep total ≤ 2:00.
+> The long timeline below is the fallback if you rebuild from scratch.
+
 You assemble a **2:35–2:50** video (hard limit 3:00), 1920×1080, 30 fps, from ready-made files.
 You do **not** need access to the app: all screen footage is already recorded, with highlights burned in.
 
