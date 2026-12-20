@@ -2,6 +2,12 @@
 
 **Zcash Build Weekend · Category IV — Governance & Coordination · testnet only**
 
+**In one minute**
+
+- **Problem:** a grant committee approves a payout, a treasurer sends it, and months later nobody can prove *who* authorized *this exact* amount to *this exact* recipient. The answer is usually a chat screenshot.
+- **What Guard does:** committee members sign the exact decision with their own keys (conflicts of interest excluded, threshold enforced). Guard only then builds a strict ZIP-321 payment request whose **shielded memo carries the decision fingerprint**, so the payment itself points to its authorization.
+- **How to check it:** anyone exports the grant file and runs `zgg verify` offline: exit 0 if signatures, quorum, journal and payment request all match; exit 1 if anything was changed.
+
 Guard builds a payment request only for a decision that reached the committee's configured threshold (the demo uses 2 of 3) under rules the committee itself endorsed, counting only members **who had the right to vote**: a member with a declared conflict of interest is not counted. Votes belong to one exact version of the decision: editing the recipient or amount creates a new version with zero votes (an already approved original stays approved unless the rules change), and any rules change starts a new voting period. The ZIP-321 request carries a **fingerprint of the decision in its shielded memo** (`ZGG2;g=<grant>;m=<milestone>;d=<full 256-bit decision hash, 64 hex>`), so the recipient, or anyone holding the viewing key, can match the payout to the exact decision. Guard checks the *request* the wallet opens, not the transaction the wallet builds.
 
 > Question it answers: *who, and on what terms, authorized paying exactly this amount to exactly this recipient?*
@@ -81,7 +87,7 @@ Requires Node ≥ 22.18 (type stripping) and Corepack.
 
 ```sh
 corepack pnpm install
-corepack pnpm test            # 27 ZIP-321 tests (node:test) + core/journal/CLI tests (Vitest)
+corepack pnpm test            # ZIP-321 (node:test) + core, journal, CLI, server and web tests (Vitest)
 corepack pnpm dev             # web UI at http://127.0.0.1:5173
 node cli/zgg.ts verify fixtures/demo/bundle.valid.json   # exit 0 (call node directly: pnpm may rewrite exit codes)
 ```
