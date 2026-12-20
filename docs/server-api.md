@@ -33,3 +33,9 @@ Tokens: 32 random bytes, base64url. Capability URLs; never logged.
 ## Landing page
 
 Two options: **Create a grant** (wizard → draft → invite links to copy per member) and **Open a grant** (paste a link or grant ID). Demo mode stays available as "Try the demo" and works offline without the server.
+
+
+## Invariants added after review (20 Dec)
+
+- `POST /journal` returns `409 rules-immutable` if the appended part contains a `rules-fixed` entry: rules are fixed once, at activation, from the coordinator-approved draft.
+- The Vite dev proxy redacts `invite=` / `coord=` tokens before logging upstream errors.

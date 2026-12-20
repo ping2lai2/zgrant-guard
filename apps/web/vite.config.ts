@@ -2,13 +2,29 @@ import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
+/** Replace invite/coord capability tokens in a URL with REDACTED. */
+export function redactCapabilityTokens(url: string): string {
+  return url.replace(/([?&](?:invite|coord)=)[^&#]*/g, '$1REDACTED');
+}
+
 export default defineConfig({
   plugins: [react()],
   server: {
     host: '127.0.0.1',
     port: 5173,
     strictPort: true,
-    proxy: { '/api': 'http://127.0.0.1:8787' },
+    proxy: {
+      '/api': {
+        target: 'http://127.0.0.1:8787',
+        // Vite logs the request URL on upstream errors; redact capability tokens
+        // (?invite= / ?coord=) first. Our listener runs before Vite's logger.
+        configure(proxy) {
+          proxy.on('error', (_err, req) => {
+            if (req && typeof req.url === 'string') req.url = redactCapabilityTokens(req.url);
+          });
+        },
+      },
+    },
   },
   build: {
     outDir: 'dist',

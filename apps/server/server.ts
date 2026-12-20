@@ -644,6 +644,12 @@ async function appendJournal(
       sendJson(res, 409, jsonError('not-extension', 'journal must extend the stored journal without changing its entries'));
       return;
     }
+    // Rules are fixed once, at activation, from the coordinator-approved draft.
+    // A later rules-fixed would replace the committee, so appends may never add one.
+    if (newJournal.slice(stored.journal.length).some((e) => (e as { type?: unknown })?.type === 'rules-fixed')) {
+      sendJson(res, 409, jsonError('rules-immutable', 'rules are fixed at activation; appends may not add rules-fixed entries'));
+      return;
+    }
     const verified = verifyJournal(newJournal as JournalEntry[], bundle.decisions as Decision[]);
     if (!verified.ok) {
       sendJson(res, 400, jsonError('invalid-journal', verified.errors[0] ?? 'journal is structurally invalid'));

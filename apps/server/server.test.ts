@@ -329,6 +329,27 @@ describe('grant server', () => {
     expect(g.bundle.head.hash).toBe(extBundle.head.hash);
   });
 
+  it('rejects appends that add a new rules-fixed entry (committee replacement) and leaves state unchanged', async () => {
+    const state = await setupActiveGrant('g-rules-swap');
+    const attackerKey = ed25519.utils.randomSecretKey();
+    const rules2: Rules = {
+      ...state.rules,
+      members: [
+        { id: 'al', name: 'Alice', pubkey: bytesToHexLower(ed25519.getPublicKey(attackerKey)) },
+        state.rules.members[1]!,
+      ],
+      threshold: 1,
+    };
+    const journal = appendEntry(state.bundle.journal, 'rules-fixed', { rules: rules2 }, new Date().toISOString());
+    const swapped = exportBundle(journal, [state.decision]);
+    const res = await postJson('/api/grants/g-rules-swap/journal', { baseRevision: state.revision, bundle: swapped });
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { error: string }).error).toBe('rules-immutable');
+    const g = (await (await getJson('/api/grants/g-rules-swap')).json()) as { revision: number; bundle: Bundle };
+    expect(g.revision).toBe(state.revision);
+    expect(g.bundle.head.hash).toBe(state.bundle.head.hash);
+  });
+
   it('rejects stale, non-extension and tampered journal appends', async () => {
     const state = await setupActiveGrant('g-reject');
     const ext = (): Bundle =>
