@@ -867,8 +867,9 @@ code,
   gap: 16px;
 }
 
-.role-panel-hidden {
-  display: none;
+.role-panel-hidden,
+.role-panel[hidden] {
+  display: none !important;
 }
 
 /* PLAIN SUMMARY & DISABLED HINTS */
@@ -987,7 +988,7 @@ code,
 .action-disclosure-summary {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 8px;
   padding: 11px 14px;
   cursor: pointer;
@@ -996,6 +997,10 @@ code,
   color: var(--text);
   background: var(--surface-elevated);
   list-style: none;
+}
+
+.action-disclosure-summary > span:first-of-type {
+  margin-right: auto;
 }
 
 .action-disclosure-summary:hover {
