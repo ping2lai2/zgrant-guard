@@ -10,7 +10,6 @@ import {
   bytesToHexLower,
   decisionHash,
   endorsementSummary,
-  evaluate,
   exportBundle,
   hexToBytes,
   ID_RE,
@@ -39,6 +38,10 @@ const USAGE = `Usage:
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function isErrnoError(error: unknown, code: string): boolean {
+  return error instanceof Error && (error as NodeJS.ErrnoException).code === code;
 }
 
 const CONTROL_RE = /[\u0000-\u001f\u007f-\u009f]/g;
@@ -164,7 +167,8 @@ function cmdInit(args: string[]): number {
       );
       return 2;
     }
-    const check = validateDecision(decisionValue);
+    // R6-2: validate each decision against the rules (grantId and friends), not just its rulesHash.
+    const check = validateDecision(decisionValue, rules);
     if (!check.ok) {
       process.stderr.write(
         `zgg init: invalid decision in ${escapeControl(decisionPath)}: ${escapeControl(check.errors.join('; '))}\n`
@@ -192,8 +196,18 @@ function cmdInit(args: string[]): number {
   const journal = appendEntry([], 'rules-fixed', { rules }, new Date().toISOString());
   const bundle = exportBundle(journal, decisions);
   try {
-    writeFileSync(options.outPath!, `${JSON.stringify(bundle, null, 2)}\n`, 'utf8');
+    // R6-6: exclusive creation — never clobber a file that appeared after the existence check.
+    writeFileSync(options.outPath!, `${JSON.stringify(bundle, null, 2)}\n`, {
+      encoding: 'utf8',
+      flag: 'wx',
+    });
   } catch (error) {
+    if (isErrnoError(error, 'EEXIST')) {
+      process.stderr.write(
+        `zgg init: refusing to overwrite existing file ${escapeControl(options.outPath!)}\n`
+      );
+      return 2;
+    }
     process.stderr.write(
       `zgg init: cannot write ${escapeControl(options.outPath!)}: ${escapeControl(errorMessage(error))}\n`
     );
@@ -278,25 +292,62 @@ function cmdAddApproval(args: string[]): number {
     process.stderr.write('zgg add-approval: bundle has no rules-fixed entry\n');
     return 2;
   }
+  const currentRulesHash = rulesHash(rules);
 
   const decisionByHash = new Map<string, Decision>();
   for (const decision of decisions) {
     decisionByHash.set(decisionHash(decision), decision);
   }
 
-  // Payloads already recorded, used to refuse exact duplicates (including a
-  // file repeated on the same command line).
-  const recordedApprovals = journal
-    .filter((entry) => entry.type === 'approval')
-    .map((entry) => entry.payload as Approval);
-  const recordedSignatures = journal
-    .filter((entry) => entry.type === 'rules-signature')
-    .map((entry) => entry.payload as RulesSignature);
+  // R6-5: refuse to append to a journal that is already blocked by an invalid/semantic error.
+  // Ordinary incomplete bundles (rules-pending, voting) stay writable.
+  const inputVerify = verifyJournal(journal, decisions);
+  if (!inputVerify.ok || inputVerify.state === undefined) {
+    process.stderr.write('zgg add-approval: bundle is corrupt:\n');
+    for (const reason of inputVerify.errors) {
+      process.stderr.write(`  - ${escapeControl(reason)}\n`);
+    }
+    return 2;
+  }
+  if (inputVerify.state.status === 'blocked') {
+    process.stderr.write('zgg add-approval: refusing to append to a blocked journal:\n');
+    for (const reason of inputVerify.errors) {
+      process.stderr.write(`  - ${escapeControl(reason)}\n`);
+    }
+    return 1;
+  }
 
-  type PendingEntry =
-    | { type: 'approval'; payload: Approval }
-    | { type: 'rules-signature'; payload: RulesSignature };
-  const pending: PendingEntry[] = [];
+  // R6-1/R6-4: duplicate detection is scoped to the latest rules period.
+  // Endorsement dedup: one rules-signature per distinct member per period (including earlier
+  // files in this batch). Vote dedup: a member may resubmit a vote unless core already counted
+  // one for the same member+decision in the latest period.
+  let latestPeriodStart = 0;
+  for (let i = journal.length - 1; i >= 0; i--) {
+    if (journal[i]!.type === 'rules-fixed') {
+      latestPeriodStart = i;
+      break;
+    }
+  }
+  const latestPeriodSignatures: RulesSignature[] = [];
+  const endorsedMemberIds = new Set<string>();
+  for (let i = latestPeriodStart + 1; i < journal.length; i++) {
+    const entry = journal[i]!;
+    if (entry.type === 'rules-signature') {
+      latestPeriodSignatures.push(entry.payload);
+      endorsedMemberIds.add(entry.payload.memberId);
+    }
+  }
+  // Counted votes in the latest period, exactly as computed by core verify/quorum:
+  // only approvals recorded after the endorsement threshold count, and only 'counted'
+  // statuses block a resubmission (premature, rejected and other-period votes do not).
+  const countedVotes = new Set<string>();
+  for (const vote of inputVerify.state.verdict.perVote) {
+    if (vote.status === 'counted') countedVotes.add(`${vote.memberId}\u0000${vote.decisionHash}`);
+  }
+  const batchCountedVotes = new Set<string>();
+
+  const pendingSignatures: { filePath: string; payload: RulesSignature }[] = [];
+  const pendingApprovals: { filePath: string; payload: Approval }[] = [];
   for (const filePath of approvalPaths) {
     const fileText = readTextFile(filePath);
     if (fileText === undefined) return 2;
@@ -329,26 +380,32 @@ function cmdAddApproval(args: string[]): number {
         );
         return 1;
       }
-      const duplicate = recordedSignatures.some(
-        (existing) =>
-          existing.memberId === signature.memberId &&
-          existing.rulesHash === signature.rulesHash &&
-          existing.sig === signature.sig
-      );
-      if (duplicate) {
+      if (endorsedMemberIds.has(signature.memberId)) {
+        const exact = latestPeriodSignatures.some((existing) => existing.sig === signature.sig);
         process.stderr.write(
-          `zgg add-approval: rules-signature in ${escapeControl(filePath)} is an exact duplicate of an already recorded rules-signature\n`
+          exact
+            ? `zgg add-approval: rules-signature in ${escapeControl(filePath)} is an exact duplicate of an already recorded rules-signature\n`
+            : `zgg add-approval: rules-signature in ${escapeControl(filePath)} is a duplicate: member ${escapeControl(signature.memberId)} has already endorsed the current rules in this period\n`
         );
         return 1;
       }
-      pending.push({ type: 'rules-signature', payload: signature });
-      recordedSignatures.push(signature);
+      endorsedMemberIds.add(signature.memberId);
+      latestPeriodSignatures.push(signature);
+      pendingSignatures.push({ filePath, payload: signature });
       continue;
     }
     const approval = value as Approval;
-    if (!decisionByHash.has(approval.decisionHash)) {
+    const decision = decisionByHash.get(approval.decisionHash);
+    if (decision === undefined) {
       process.stderr.write(
         `zgg add-approval: approval in ${escapeControl(filePath)} references unknown decisionHash ${approval.decisionHash}\n`
+      );
+      return 1;
+    }
+    // R6-3: the matched decision must belong to the current (latest) rules period.
+    if (decision.rulesHash !== currentRulesHash) {
+      process.stderr.write(
+        `zgg add-approval: approval in ${escapeControl(filePath)} is for stale rules: the decision's rulesHash ${decision.rulesHash} does not match the current rules hash ${currentRulesHash}\n`
       );
       return 1;
     }
@@ -358,37 +415,94 @@ function cmdAddApproval(args: string[]): number {
       );
       return 1;
     }
-    const duplicate = recordedApprovals.some(
-      (existing) =>
-        existing.memberId === approval.memberId &&
-        existing.decisionHash === approval.decisionHash &&
-        existing.sig === approval.sig
-    );
-    if (duplicate) {
+    const voteKey = `${approval.memberId}\u0000${approval.decisionHash}`;
+    if (countedVotes.has(voteKey) || batchCountedVotes.has(voteKey)) {
       process.stderr.write(
-        `zgg add-approval: approval in ${escapeControl(filePath)} is an exact duplicate of an already recorded approval\n`
+        `zgg add-approval: approval in ${escapeControl(filePath)} is a duplicate: member ${escapeControl(approval.memberId)} already has a counted vote for this decision in the current rules period\n`
       );
       return 1;
     }
-    pending.push({ type: 'approval', payload: approval });
-    recordedApprovals.push(approval);
+    batchCountedVotes.add(voteKey);
+    pendingApprovals.push({ filePath, payload: approval });
   }
 
+  // R6-1: within one batch, all rules-signatures are appended before the approvals,
+  // regardless of the argument order on the command line.
   const at = new Date().toISOString();
   let newJournal = journal;
   try {
-    for (const entry of pending) {
-      newJournal = appendEntry(newJournal, entry.type, entry.payload, at);
+    for (const { payload } of pendingSignatures) {
+      newJournal = appendEntry(newJournal, 'rules-signature', payload, at);
+    }
+    for (const { payload } of pendingApprovals) {
+      newJournal = appendEntry(newJournal, 'approval', payload, at);
     }
   } catch (error) {
     // Illegal transition: the journal already has an open request or is closed.
     process.stderr.write(`zgg add-approval: ${escapeControl(errorMessage(error))}\n`);
     return 1;
   }
+
+  // R6-5: check the prospective post-batch state. A newly recorded legitimate conflict is
+  // allowed and reported; an approval that would still not count is refused (R6-1).
+  const prospective = verifyJournal(newJournal, decisions);
+  if (!prospective.ok || prospective.state === undefined) {
+    process.stderr.write('zgg add-approval: the batch would corrupt the bundle:\n');
+    for (const reason of prospective.errors) {
+      process.stderr.write(`  - ${escapeControl(reason)}\n`);
+    }
+    return 1;
+  }
+  const postState = prospective.state;
+  const endorsementCount = endorsementSummary(newJournal);
+  const endorsed = endorsementCount?.endorsed ?? 0;
+  const memberCount = rules.members.length;
+  if (endorsed < rules.threshold) {
+    for (const { filePath, payload } of pendingApprovals) {
+      const decision = decisionByHash.get(payload.decisionHash);
+      const recused =
+        decision !== undefined &&
+        rules.recusals.some(
+          (recusal) =>
+            recusal.milestoneId === decision.milestoneId && recusal.memberId === payload.memberId
+        );
+      if (recused) continue; // Recused votes stay recorded but uncounted, as today.
+      process.stderr.write(
+        `zgg add-approval: approval in ${escapeControl(filePath)} would not count: the rules must be endorsed first (${endorsed} of ${memberCount} members have endorsed, ${rules.threshold} required)\n`
+      );
+      return 1;
+    }
+  } else {
+    for (const { filePath, payload } of pendingApprovals) {
+      const vote = [...postState.verdict.perVote]
+        .reverse()
+        .find(
+          (entry) =>
+            entry.memberId === payload.memberId && entry.decisionHash === payload.decisionHash
+        );
+      if (vote === undefined || (vote.status !== 'counted' && vote.status !== 'recused')) {
+        process.stderr.write(
+          `zgg add-approval: approval in ${escapeControl(filePath)} would not count (${vote?.status ?? 'unknown status'})\n`
+        );
+        return 1;
+      }
+    }
+  }
+
   const bundle = exportBundle(newJournal, decisions);
   try {
-    writeFileSync(outPath, `${JSON.stringify(bundle, null, 2)}\n`, 'utf8');
+    // R6-6: exclusive creation — never clobber a file that appeared after the existence check.
+    writeFileSync(outPath, `${JSON.stringify(bundle, null, 2)}\n`, {
+      encoding: 'utf8',
+      flag: 'wx',
+    });
   } catch (error) {
+    if (isErrnoError(error, 'EEXIST')) {
+      process.stderr.write(
+        `zgg add-approval: refusing to overwrite existing file ${escapeControl(outPath)}\n`
+      );
+      return 2;
+    }
     process.stderr.write(
       `zgg add-approval: cannot write ${escapeControl(outPath)}: ${escapeControl(errorMessage(error))}\n`
     );
@@ -396,11 +510,9 @@ function cmdAddApproval(args: string[]): number {
   }
 
   // Summary: exactly what verify reports (endorsements, countable votes, status).
-  const summaryState = verifyJournal(newJournal, decisions).state;
-  const verdict = summaryState?.verdict ?? evaluate(rules, decisions, []);
-  const endorsementCount = endorsementSummary(newJournal);
-  const approvalsAppended = pending.filter((entry) => entry.type === 'approval').length;
-  const signaturesAppended = pending.length - approvalsAppended;
+  const verdict = postState.verdict;
+  const approvalsAppended = pendingApprovals.length;
+  const signaturesAppended = pendingSignatures.length;
   const appendedParts: string[] = [];
   if (approvalsAppended > 0) appendedParts.push(`${approvalsAppended} approval(s)`);
   if (signaturesAppended > 0) appendedParts.push(`${signaturesAppended} rules-signature(s)`);
@@ -409,7 +521,7 @@ function cmdAddApproval(args: string[]): number {
   ];
   if (endorsementCount !== undefined) {
     lines.push(
-      `rules endorsed: ${endorsementCount.endorsed}/${endorsementCount.threshold}${
+      `rules endorsed: ${endorsementCount.endorsed} of ${memberCount} members (${endorsementCount.threshold} required)${
         endorsementCount.endorsed < endorsementCount.threshold ? ' (votes do not count yet)' : ''
       }`
     );
@@ -419,7 +531,7 @@ function cmdAddApproval(args: string[]): number {
     lines.push(`  - ${tally.decisionHash}: ${tally.counted}/${verdict.threshold} counted`);
   }
   lines.push(`verdict: ${verdict.status}`);
-  if (summaryState !== undefined) lines.push(`state: ${summaryState.status}`);
+  lines.push(`state: ${postState.status}`);
   process.stdout.write(`${lines.join('\n')}\n`);
   return 0;
 }
