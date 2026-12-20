@@ -6,6 +6,8 @@ Guard builds a payment request only for a decision that reached the committee's 
 
 > Question it answers: *who, and on what terms, authorized paying exactly this amount to exactly this recipient?*
 
+**Demo video (1:43):** [`media/zgrant-guard-demo.mp4`](media/zgrant-guard-demo.mp4): the full multi-user flow on testnet (create grant → invite links → in-browser keys → votes with a recused member → ZIP-321 request → memo check → offline `zgg verify`). The payment in the video uses a labelled demo txid; the real testnet payment is under *Live testnet evidence* below.
+
 ![ZGrant Guard: committee, treasurer and recipient/auditor roles](apps/web/screenshots/hero.png)
 
 ## Verify in 30 seconds
