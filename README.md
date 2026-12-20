@@ -142,7 +142,16 @@ Everything a reviewer needs is in this README. The team's internal hackathon wor
 - Several browser tabs are guarded by a compare-and-set check immediately before every write, plus reload on change. `localStorage` has no cross-tab lock, so two tabs writing in the same instant are not strictly serialized. Use one tab.
 - The memo carries the full 32-byte decision hash, which *identifies* the decision; authority is proven by the full bundle. `ZGG1` (v1, truncated hash) memos are rejected as malformed.
 - A matching memo does not prove funds arrived. "Received" requires the txid, amount and confirmations seen in the recipient's wallet.
+- Multiple people coordinate by passing files: each member signs in their own browser or with `zgg sign`, and the coordinator collects signatures (*Add external signature*, `zgg add-approval`) or imports a bundle that extends the local journal. There is no shared server-side journal; two coordinators working on the same grant in parallel produce diverging journals, which Guard refuses to merge rather than guessing.
 - Committee keys are unrelated to wallet keys. **DEMO keys in `fixtures/demo` are public test fixtures, never use them for anything real.** All data is fictional, testnet only.
+
+## Roadmap
+
+1. **Invite links instead of files**: the coordinator sends a member a link to the decision; the member opens it, reads it in plain language and approves with their key; the signature comes back as a link or QR.
+2. **Mobile approver**: installable app (PWA first) with push "your signature is needed" and the key kept in the phone's secure storage (passkey / Secure Enclave / Keystore).
+3. **Automatic payment check with a viewing key**: given the recipient's UFVK, Guard finds the payment on-chain and checks amount, memo and confirmations itself, so the txid is no longer only the treasurer's statement.
+4. **Rules endorsement and first approval in one action**; grant templates for repeated milestones.
+5. **Optional shared journal** (signed, append-only) for committees across devices, still verifiable offline with `zgg verify`.
 
 ## Provenance
 
