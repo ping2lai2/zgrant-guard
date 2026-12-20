@@ -467,7 +467,7 @@ export const en = {
   'notice.exported': 'Exported {filename} (head seq {seq}, {hash}).',
   'notice.exportFailed': 'Export failed: {error}',
   'notice.imported': 'Imported {filename} ({kind}).',
-  'notice.importedWarnings': 'Imported {filename} with verification warnings — review the red banner before acting.',
+  'notice.importedWarnings': 'Imported {filename} — verification found warnings; review the committee panel before acting.',
   'notice.resetFailed': 'Reset failed: {error}',
   'notice.resetDone': 'Demo journal reset — 3 of 3 demo members endorsed (2 required), ready for voting.',
   'notice.noRawBackup': 'No raw localStorage payload is available to back up.',
@@ -555,7 +555,7 @@ export const en = {
   'importErr.headMismatch': 'This bundle appears truncated or edited (its saved head does not match the last journal entry) — import an unmodified bundle.json.',
   'importErr.invalidJournal': 'The journal inside this bundle failed structural verification — check the file with zgg verify or export a new bundle.',
   'importErr.localCorrupt': 'Cannot import while local browser storage is corrupted — click Reset demo first, then import the file again.',
-  'importErr.localClosed': 'This milestone is already closed and cannot be overwritten — use Reset demo or Start a new grant to work on another bundle.',
+  'importErr.localClosed': 'This milestone is already closed and cannot be overwritten — use Switch role → Create a grant to work on another grant.',
   'importErr.notExtension': 'This file is not an extension of your local journal — import a newer export from this journal, or use Edit a copy or Reset demo.',
   'importErr.notExtensionRequest': 'This file is not an extension of your local journal — only a strict extension (a newer export of the same journal) can be imported now. Finish reconciliation (record the txid or cancel the open request) first, or use Reset demo.',
   'importErr.notExtensionSentClaimed': 'This file is not an extension of your local journal — import a strict extension (a newer export of the same journal) or close the milestone first.',
@@ -1042,6 +1042,18 @@ export const en = {
   'roleView.member.selfRecused': 'Recused',
   'roleView.member.selfEligible': 'Eligible to vote',
   'roleView.member.selfNoKey': 'No key loaded',
+  // QA fixes (M2/M4/M5/M6/N3): appended keys
+  'notice.pendingImportRules':
+    'Rules are not endorsed yet: {count} of {threshold} committee signatures. Next step: endorse the rules with your key.',
+  'notice.pendingImportVotes':
+    'This decision has {count} of {threshold} votes. Next step: sign the decision with your key.',
+  'notice.alreadySignedDecision': 'You already signed this decision.',
+  'notice.alreadySignedDecisionMember': '{name} already signed this decision.',
+  'verdict.selectedNotApproved': '{count} of {threshold} — this version is not approved',
+  'committee.versionOriginalLabel': 'Original — {count} of {threshold}',
+  'committee.versionCopyLabel': 'Copy #{index} — {count} of {threshold}',
+  'stepper.detail.selectedNotApproved': 'Selected version not approved: {count} of {threshold}',
+  'entry.stepState.skipped': 'Skipped',
 } as const;
 
 export type Dictionary = { [K in keyof typeof en]: Phrase };

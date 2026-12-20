@@ -148,10 +148,20 @@ describe('Codex R8 review fixes (R7-2, R7-7 residual, R8-2, R8-3, R8-4)', () => 
     const verifyApproved = verifyJournal(approvedData.journal, approvedData.decisions);
     expect(verifyApproved.state?.verdict.status).toBe('approved');
     expect(verifyApproved.state?.verdict.approvedHash).toBe(origHash);
+    // M6 (intentional wording change): viewing the unapproved copy after quorum
+    // reports the SELECTED version's tally instead of "Quorum reached".
+    const copyAfterQuorum = formatVerdictDisplay(
+      verifyApproved.state?.verdict,
+      { status: 'approved', activeDecisionHash: copyHash },
+      en
+    );
+    expect(copyAfterQuorum.text).toBe('0 of 2 — this version is not approved');
+    expect(copyAfterQuorum.tone).toBe('warn');
+    // Viewing the approved original still claims quorum.
     expect(
       formatVerdictDisplay(
         verifyApproved.state?.verdict,
-        { status: 'approved', activeDecisionHash: copyHash },
+        { status: 'approved', activeDecisionHash: origHash },
         en
       ).text
     ).toBe('Quorum reached');
