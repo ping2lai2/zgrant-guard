@@ -1,1 +1,0 @@
-This ran on Zcash testnet with a real shielded payment. ZGrant Guard: a Zcash payment that carries its own authorization.

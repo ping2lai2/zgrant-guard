@@ -1,1 +1,0 @@
-Boris opens his invite and creates his own key, right in the browser. Only the public key leaves his device. Nobody, not even the coordinator, can vote for him.

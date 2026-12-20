@@ -1,1 +1,0 @@
-If anyone changes the recipient, it becomes a new version with zero votes. Old signatures never transfer.

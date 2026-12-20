@@ -1,1 +1,0 @@
-Three roles. The committee approves with signatures. The treasurer pays a checked payment request. The recipient and any auditor verify. Authority comes from signatures, not logins.

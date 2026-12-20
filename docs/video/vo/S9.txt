@@ -1,1 +1,0 @@
-Anyone can re-check the whole grant offline: every signature, the conflict-of-interest rule and the hash-chained journal. Exit zero. Change one character of the recipient — exit one.

@@ -1,1 +1,0 @@
-The coordinator creates a grant: three members, a threshold of two, and Aliya declares a conflict of interest on this milestone. Each member gets a personal invite link.

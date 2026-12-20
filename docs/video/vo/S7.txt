@@ -1,1 +1,0 @@
-The treasurer sees who approved and gets a ZIP-321 link. The wallet opens it with the amount and a shielded memo that carries the full hash of the approved decision. Send. Reload, and Guard asks for reconciliation instead of a second payment.

@@ -47,7 +47,9 @@ const P = {
 const manifest = existsSync(MANIFEST) ? JSON.parse(readFileSync(MANIFEST, 'utf8')) : { scenes: {} };
 const saveManifest = () => writeFileSync(MANIFEST, JSON.stringify(manifest, null, 2));
 
+const ONLY = opt('only');
 async function scene(name, fn, tabs) {
+  if (ONLY && !name.startsWith(ONLY)) return;
   console.log(`● ${name}`);
   const rec = new SceneRecorder(OUT, name);
   const api = { show: (t) => rec.show(t), rec };
@@ -222,7 +224,7 @@ async function part2(browser, txid) {
     await show(recipient);
     await recipient.caption('The grantee pastes the memo from their wallet');
     await recipient.point({ text: 'Recipient & auditor' });
-    await recipient.type({ label: 'Paste the memo' }, memo, { perChar: 10, chunk: 6 });
+    await recipient.type({ label: 'Paste the memo' }, memo, { perChar: 10, chunk: 10000 });
     await recipient.waitText('Memo matches', 10000).catch(() => {});
     await recipient.caption('Proof of which decision authorized this payment');
     await sleep(3500);
@@ -236,11 +238,12 @@ async function part2(browser, txid) {
     const before = new Set(readdirSync(DL));
     await auditor.point({ text: 'Export bundle.json' });
     await sleep(2000);
-    const file = readdirSync(DL).find((f) => !before.has(f) && f.endsWith('.json')) ?? readdirSync(DL).filter((f) => f.endsWith('.json')).at(-1);
-    const bundlePath = join(DL, file);
+    const bundlePath = join(OUT, 'grant.json');
+    const g = await (await fetch(`${BASE}/api/grants/${state.grantId}`)).json();
+    writeFileSync(bundlePath, JSON.stringify(g.bundle, null, 2));
     const tamperedPath = join(OUT, 'bundle.tampered.json');
     const b = JSON.parse(readFileSync(bundlePath, 'utf8'));
-    const r = b.decisions[0].recipient; b.decisions[0].recipient = r.slice(0, -1) + (r.at(-1) === 'n' ? 'm' : 'n');
+    b.decisions[0].amountZat = String(BigInt(b.decisions[0].amountZat) * 100n); // 0.01 → 1 TAZ
     writeFileSync(tamperedPath, JSON.stringify(b, null, 2));
     const run = (p) => { try { return { out: execFileSync('node', ['cli/zgg.ts', 'verify', p], { cwd: ROOT, encoding: 'utf8' }), code: 0 }; }
       catch (e) { return { out: String(e.stdout ?? '') + String(e.stderr ?? ''), code: e.status }; } };
@@ -249,18 +252,20 @@ async function part2(browser, txid) {
     const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
     const lines = [
       ['cmd', 'node cli/zgg.ts verify grant.json; echo "exit $?"'], ['out', ok.out.trim()], ['code', `exit ${ok.code}`],
-      ['cmd', '# change one character of the recipient'], ['cmd', 'node cli/zgg.ts verify grant.tampered.json; echo "exit $?"'],
-      ['out', bad.out.trim()], ['code', `exit ${bad.code}`],
+      ['cmd', '# someone edits the approved amount: 0.01 → 1 TAZ'], ['cmd', 'node cli/zgg.ts verify grant.tampered.json; echo "exit $?"'],
+      ['out', bad.out.trim().split('\n').slice(0, 5).join('\n') + '\n  …'], ['code', `exit ${bad.code}`],
     ];
-    const html = `<!doctype html><meta charset=utf-8><style>body{margin:0;background:#0d1117;color:#e6edf3;font:22px/1.45 ui-monospace,Menlo,monospace;padding:48px 56px}
+    const html = `<!doctype html><meta charset=utf-8><style>body{margin:0;background:#0d1117;color:#e6edf3;font:19px/1.4 ui-monospace,Menlo,monospace;padding:32px 48px}
       .bar{color:#8b949e;font-size:16px;margin-bottom:24px}.cmd::before{content:'$ ';color:#F4B728}.cmd{color:#fff}.out{color:#a5d6ff;white-space:pre-wrap}
       .code{font-weight:700;margin-bottom:18px}.ok{color:#3fb950}.bad{color:#f85149}.l{opacity:0}</style>
       <div class=bar>auditor@laptop · ~/zgrant-guard · offline</div>
       ${lines.map(([k, v]) => `<div class="l ${k} ${k === 'code' ? (v.endsWith(' 0') ? 'ok' : 'bad') : ''}">${esc(v)}</div>`).join('')}
       <script>let i=0;const ls=[...document.querySelectorAll('.l')];(function n(){if(i<ls.length){ls[i].style.opacity=1;const d=ls[i].classList.contains('cmd')?1300:900;i++;setTimeout(n,d)}})()</script>`;
     writeFileSync(join(OUT, 'terminal.html'), html);
-    await auditor.goto(`file://${join(OUT, 'terminal.html')}`);
-    await auditor.eval('window.__zgg.badge("Auditor", "terminal, offline")');
+    await auditor.eval(`document.open(); document.write(${JSON.stringify(html)}); document.close();`);
+    await auditor.eval(`(() => { const b = document.createElement('div'); b.textContent = 'Auditor · terminal, offline';
+      b.style.cssText = 'position:fixed;left:16px;bottom:16px;font:600 15px system-ui;color:#111;background:#F4B728;padding:8px 14px;border-radius:999px';
+      document.body.appendChild(b); const ls=[...document.querySelectorAll('.l')]; let i=0; (function n(){ if(i<ls.length){ ls[i].style.opacity=1; const d=ls[i].classList.contains('cmd')?1300:900; i++; setTimeout(n,d);} })(); })()`);
     await sleep(9500);
   }, all);
 }

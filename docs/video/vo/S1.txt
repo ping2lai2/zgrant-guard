@@ -1,1 +1,0 @@
-A grant committee approves a payout. A treasurer sends it. Months later, someone asks: who authorized paying exactly this amount, to exactly this recipient? Usually the only answer is a chat screenshot. ZGrant Guard makes the payment carry the answer — privately, on Zcash.
