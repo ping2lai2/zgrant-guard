@@ -43,7 +43,7 @@ corepack pnpm --filter @zgg/web dev --port 5174      # терминал 2: http:
 | S3 | 0:30–0:45 | профиль **Фонд** | Create a grant → boris/dana/aliya, порог 2, **+ Add recusal** m1/aliya → 0.01 TAZ → **Create grant & get invite links** → три личные ссылки. Скопировать ссылку Бориса | `vo/S3` |
 | S4 | 0:45–1:00 | профиль **Борис** | вставить приглашение → **Create my key** → «Done». Склейка: вкладка Фонда, Boris — **Key set** (живое обновление). Дана и Алия за кадром, затем **Fix rules & start voting** | `vo/S4` |
 | S5 | 1:00–1:20 | **Борис** → **Дана** → **Алия** | Open grant page → Endorse → Approve у Бориса и Даны (страницы обновляются сами); у Алии «recused, not counted»; **Votes 2 of 2** | `vo/S5` |
-| S6 | 1:20–1:30 | **Фонд** или демо | Edit a copy → другой адрес → у копии 0 голосов, diff `recipient` | `vo/S6` |
+| S6 | 1:20–1:30 | главная → **Try the demo** (в серверном гранте этой кнопки нет) | Edit a copy → другой адрес → у копии 0 голосов, diff `recipient` | `vo/S6` |
 | S7 | 1:30–1:55 | **Фонд (казначей)** + Zingo | общая ссылка на грант → карточка **Treasurer** → «Approved by Dana and Boris, Aliya excluded» → Open payment request → Zingo Ctrl+Shift+P → Send (0.01, memo `ZGG2;…`) → F5 → «Needs reconciliation» → txid → Close | `vo/S7` |
 | S8 | 1:55–2:10 | Zingo (получатель) + Guard | входящие 0.01, memo → Check Wallet Memo Fingerprint → «Memo matches» | `vo/S8` |
 | S9 | 2:10–2:30 | терминал | `node cli/zgg.ts verify fixtures/testnet/bundle.testnet.json` → 0; `… bundle.tampered.json` → 1 | `vo/S9` |
