@@ -63,6 +63,14 @@ import type {
   StorageSnapshot,
   StoredData,
 } from './storage.ts';
+import {
+  applyDeclareRecusal,
+  applyExternalApproval,
+  canDeclareRecusal,
+  detectMemoPii,
+  formatVerdictDisplay,
+  validateTxidInput,
+} from './real-mode.ts';
 
 const UTF8_ENCODER = new TextEncoder();
 
@@ -106,7 +114,8 @@ function voteStatusLabel(status: VoteStatus): string {
 function payoutBadgeInfo(
   ok: boolean,
   status: PayoutStatus | undefined,
-  openedInThisSession: boolean
+  openedInThisSession: boolean,
+  verdictStatus?: string
 ): { label: string; tone: string } {
   if (!ok || !status) return { label: 'Corrupt journal', tone: 'danger' };
   switch (status) {
@@ -123,7 +132,9 @@ function payoutBadgeInfo(
     case 'closed':
       return { label: 'Closed', tone: 'closed' };
     case 'blocked':
-      return { label: 'Blocked', tone: 'danger' };
+      return verdictStatus === 'unreachable'
+        ? { label: 'Unreachable', tone: 'danger' }
+        : { label: 'Blocked', tone: 'danger' };
   }
 }
 
@@ -273,9 +284,25 @@ export function App() {
   const [draftMemo, setDraftMemo] = useState('');
   const [editErrors, setEditErrors] = useState<string[]>([]);
 
+  // Committee "Add external approval" form state
+  const [externalApprovalText, setExternalApprovalText] = useState('');
+  const [externalApprovalError, setExternalApprovalError] = useState<string | null>(null);
+  const [externalApprovalSuccess, setExternalApprovalSuccess] = useState<{
+    memberName: string;
+    memberId: string;
+    pubkey: Hex;
+    decisionHash: Hex;
+    isRecused: boolean;
+  } | null>(null);
+
+  // Committee "Declare recusal" form state
+  const [recusalMemberId, setRecusalMemberId] = useState('');
+  const [recusalError, setRecusalError] = useState<string | null>(null);
+
   // Treasurer inputs
   const [txidInput, setTxidInput] = useState('');
   const [isDemoTxid, setIsDemoTxid] = useState(false);
+  const [txidError, setTxidError] = useState<string | null>(null);
   const [cancelReason, setCancelReason] = useState('');
   const [treasurerError, setTreasurerError] = useState<string | null>(null);
 
@@ -287,6 +314,7 @@ export function App() {
   const clearTreasurerDrafts = useCallback(() => {
     setTxidInput('');
     setIsDemoTxid(false);
+    setTxidError(null);
     setCancelReason('');
     setTreasurerError(null);
   }, []);
@@ -297,6 +325,9 @@ export function App() {
       setOpenedInThisSession(false);
       setEditingCopy(false);
       setEditErrors([]);
+      setExternalApprovalError(null);
+      setExternalApprovalSuccess(null);
+      setRecusalError(null);
       setConfirmReset(false);
       clearTreasurerDrafts();
 
@@ -490,25 +521,7 @@ export function App() {
   }, [isCorrupt, isViewingModified, originalEntry, activeEntry]);
 
   // Verdict text required by the demo script & spec
-  const verdictDisplay = useMemo(() => {
-    if (!verdict) {
-      return { text: 'Journal invalid — verdict unavailable', tone: 'danger' };
-    }
-    if (verdict.status === 'approved') {
-      return { text: 'Quorum reached', tone: 'success' };
-    }
-    if (verdict.status === 'conflict') {
-      return { text: 'Conflict of decisions — payout stopped', tone: 'danger' };
-    }
-    if (verdict.status === 'unreachable') {
-      return { text: 'Quorum unreachable', tone: 'danger' };
-    }
-    const maxCounted = verdict.tallies.reduce((acc, t) => Math.max(acc, t.counted), 0);
-    return {
-      text: `${maxCounted} of ${verdict.threshold} — payout stopped`,
-      tone: 'warn',
-    };
-  }, [verdict]);
+  const verdictDisplay = useMemo(() => formatVerdictDisplay(verdict), [verdict]);
 
   // Reconcile the open request (when present)
   const openReconcile = useMemo(() => {
@@ -545,6 +558,24 @@ export function App() {
     [journalVerify.ok, state?.allowed, activeEntry?.decision, currentRulesHash]
   );
   const canApprove = signGate.ok;
+  const canExternalApprove =
+    journalVerify.ok && Boolean(state?.allowed.includes('approve')) && Boolean(currentRulesHash);
+  const recusalGate = useMemo(
+    () =>
+      canDeclareRecusal({
+        journalOk: journalVerify.ok,
+        status: state?.status,
+        journal: data.journal,
+        currentRules: latestRules,
+        milestoneId,
+      }),
+    [journalVerify.ok, state?.status, data.journal, latestRules, milestoneId]
+  );
+  const effectiveRecusalMemberId = recusalGate.ok
+    ? recusalGate.eligibleForRecusal.some((m) => m.id === recusalMemberId)
+      ? recusalMemberId
+      : (recusalGate.eligibleForRecusal[0]?.id ?? '')
+    : '';
   const activeRulesMismatch = Boolean(
     activeEntry && currentRulesHash && activeEntry.decision.rulesHash !== currentRulesHash
   );
@@ -577,7 +608,7 @@ export function App() {
     }
   }, [canEditCopy, editingCopy]);
 
-  // Live memo byte length for Edit a copy form
+  // Live memo byte length & non-blocking PII warning for Edit a copy form
   const draftMemoBytes = useMemo(() => {
     if (!editingCopy || !canEditCopy || !originalEntry) return 0;
     const sample = formatPaymentMemo(
@@ -588,6 +619,14 @@ export function App() {
     );
     return UTF8_ENCODER.encode(sample).length;
   }, [editingCopy, canEditCopy, originalEntry, draftMemo]);
+
+  const draftMemoPii = useMemo(
+    () =>
+      editingCopy && canEditCopy
+        ? detectMemoPii(draftMemo)
+        : { hasWarning: false, kinds: [], message: null },
+    [editingCopy, canEditCopy, draftMemo]
+  );
 
   const approvalPeriodCounts = useMemo(() => {
     if (isCorrupt) {
@@ -601,7 +640,12 @@ export function App() {
     return countApprovalsByRulesPeriod(data.journal);
   }, [isCorrupt, data.journal]);
 
-  const badge = payoutBadgeInfo(journalVerify.ok, state?.status, openedInThisSession);
+  const badge = payoutBadgeInfo(
+    journalVerify.ok,
+    state?.status,
+    openedInThisSession,
+    verdict?.status
+  );
 
   function copyText(text: string, key: string) {
     if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -746,6 +790,99 @@ export function App() {
     }
   }
 
+  function handleAddExternalApproval(e: FormEvent) {
+    e.preventDefault();
+    setExternalApprovalError(null);
+    setExternalApprovalSuccess(null);
+    setNotice(null);
+    setTreasurerError(null);
+    if (!ensureFreshBeforeMutation()) return;
+
+    const result = applyExternalApproval({
+      rawText: externalApprovalText,
+      journalOk: journalVerify.ok,
+      allowed: state?.allowed,
+      currentRules: latestRules,
+      currentRulesHash,
+      data,
+      at: new Date().toISOString(),
+    });
+    if (!result.ok) {
+      setExternalApprovalError(result.reason);
+      return;
+    }
+
+    const saved = persistMutation(result.nextData, { suppressNotice: true });
+    if (!saved.ok) {
+      if (!saved.conflict) {
+        setExternalApprovalError(`Storage write failed — approval NOT saved. ${saved.error}`);
+      }
+      return;
+    }
+
+    setExternalApprovalText('');
+    setExternalApprovalSuccess({
+      memberName: result.member.name,
+      memberId: result.member.id,
+      pubkey: result.member.pubkey,
+      decisionHash: result.approval.decisionHash,
+      isRecused: result.isRecused,
+    });
+  }
+
+  function handleDeclareRecusal(e: FormEvent) {
+    e.preventDefault();
+    setRecusalError(null);
+    setNotice(null);
+    setTreasurerError(null);
+    if (!ensureFreshBeforeMutation()) return;
+
+    const targetMemberId = effectiveRecusalMemberId;
+    if (!targetMemberId) {
+      setRecusalError('Select a committee member to recuse.');
+      return;
+    }
+
+    const result = applyDeclareRecusal({
+      journalOk: journalVerify.ok,
+      status: state?.status,
+      currentRules: latestRules,
+      memberId: targetMemberId,
+      milestoneId,
+      data,
+      at: new Date().toISOString(),
+    });
+    if (!result.ok) {
+      setRecusalError(result.reason);
+      return;
+    }
+
+    const saved = persistMutation(result.nextData, { suppressNotice: true });
+    if (!saved.ok) {
+      if (!saved.conflict) {
+        setRecusalError(`Storage write failed — recusal NOT saved. ${saved.error}`);
+      }
+      return;
+    }
+
+    setExternalApprovalSuccess(null);
+    setExternalApprovalError(null);
+    setEditingCopy(false);
+    setEditErrors([]);
+    const memberLabel = memberNameById.get(targetMemberId) ?? targetMemberId;
+    if (result.verify.state?.verdict.status === 'unreachable') {
+      setNotice({
+        tone: 'warn',
+        text: `Recusal recorded for ${memberLabel} on ${milestoneId} (new rulesHash ${shortHash(result.rulesHash)}). Quorum is now unreachable — threshold is never lowered.`,
+      });
+    } else {
+      setNotice({
+        tone: 'info',
+        text: `Recusal recorded for ${memberLabel} on ${milestoneId} (new rulesHash ${shortHash(result.rulesHash)}). Earlier votes no longer count — use "Edit a copy" to create a decision bound to the current rules.`,
+      });
+    }
+  }
+
   // --- Treasurer actions ---
   function handleOpenPaymentRequest() {
     setTreasurerError(null);
@@ -805,24 +942,25 @@ export function App() {
   function handleClaimPaid(e: FormEvent) {
     e.preventDefault();
     setTreasurerError(null);
+    setTxidError(null);
     if (!journalVerify.ok || !state?.allowed.includes('claim-paid')) return;
     if (!ensureFreshBeforeMutation()) return;
 
-    const trimmed = txidInput.trim();
-    if (trimmed.length === 0) {
-      setTreasurerError('Enter a txid (or a demo txid) before recording payment.');
+    const checkedTxid = validateTxidInput(txidInput, isDemoTxid);
+    if (!checkedTxid.ok) {
+      setTxidError(checkedTxid.error);
       return;
     }
     try {
       const nextJournal = appendEntry(
         data.journal,
         'paid-claimed',
-        { txid: trimmed, demo: isDemoTxid },
+        { txid: checkedTxid.txid, demo: checkedTxid.demo },
         new Date().toISOString()
       );
       const check = verifyJournal(nextJournal, data.decisions);
       if (!check.ok || check.errors.length > 0) {
-        setTreasurerError(`Cannot record payment: ${check.errors.join('; ')}`);
+        setTxidError(`Cannot record payment: ${check.errors.join('; ')}`);
         return;
       }
       const head = computeJournalHead(nextJournal);
@@ -832,7 +970,7 @@ export function App() {
         setOpenedInThisSession(false);
       }
     } catch (err) {
-      setTreasurerError(
+      setTxidError(
         `Failed to record paid-claimed: ${err instanceof Error ? err.message : String(err)}`
       );
     }
@@ -1075,6 +1213,11 @@ export function App() {
     setConfirmReset(false);
     setEditingCopy(false);
     setEditErrors([]);
+    setExternalApprovalText('');
+    setExternalApprovalError(null);
+    setExternalApprovalSuccess(null);
+    setRecusalMemberId('');
+    setRecusalError(null);
     clearTreasurerDrafts();
     setWalletMemoInput('');
     setNotice({ tone: 'info', text: 'Demo journal reset to initial rules-fixed state.' });
@@ -1434,6 +1577,21 @@ export function App() {
                 DEMO keys — public test fixtures only
               </span>
             </div>
+            {verdict?.status === 'unreachable' && (
+              <div
+                className="callout callout-danger"
+                role="alert"
+                data-testid="unreachable-banner"
+              >
+                <strong>Quorum unreachable — threshold is never lowered</strong>
+                <p>
+                  Only {verdict.eligibleMembers.length} eligible{' '}
+                  {verdict.eligibleMembers.length === 1 ? 'member remains' : 'members remain'} on
+                  milestone <code className="mono">{milestoneId}</code> (threshold{' '}
+                  {verdict.threshold}). Signing and payment requests are blocked.
+                </p>
+              </div>
+            )}
             {activeRulesMismatch && activeEntry && (
               <div
                 className="callout callout-warn"
@@ -1446,8 +1604,20 @@ export function App() {
                   <code className="mono">{shortHash(activeEntry.decision.rulesHash)}</code>, while
                   current journal rules are{' '}
                   <code className="mono">{shortHash(currentRulesHash)}</code>. Use{' '}
-                  <strong>Edit a copy</strong> below to create a copy bound to the current rules.
+                  <strong>Edit a copy</strong> below to create a decision bound to the current
+                  rules.
                 </p>
+                {canEditCopy && !editingCopy && verdict?.status !== 'unreachable' && (
+                  <div className="btn-row">
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={handleStartEditCopy}
+                    >
+                      Edit a copy (bind to current rules)
+                    </button>
+                  </div>
+                )}
               </div>
             )}
             <div className="members-grid">
@@ -1632,6 +1802,17 @@ export function App() {
                   </label>
                 </div>
 
+                {draftMemoPii.hasWarning && draftMemoPii.message && (
+                  <div
+                    className="callout callout-warn"
+                    role="status"
+                    data-testid="memo-pii-warning"
+                  >
+                    <strong>Personal data warning (non-blocking)</strong>
+                    <p>{draftMemoPii.message}</p>
+                  </div>
+                )}
+
                 {editErrors.length > 0 && (
                   <div className="inline-error" role="alert">
                     {editErrors.map((err, i) => (
@@ -1726,6 +1907,183 @@ export function App() {
             )}
           </div>
 
+          {/* Real-mode external approval panel (zgg sign) */}
+          <div className="subblock">
+            <div className="subblock-head">
+              <h3>Add external approval</h3>
+              <span className="pill pill-info">Real mode · zgg sign</span>
+            </div>
+            <form
+              className="panel-form"
+              onSubmit={handleAddExternalApproval}
+              data-testid="external-approval-form"
+            >
+              <p className="muted">
+                Paste an Approval JSON produced by <code className="mono">zgg sign</code> (
+                <code className="mono">&#123;memberId, decisionHash, sig&#125;</code>). Verified
+                against the member&apos;s registered public key in current rules (no DEMO keys
+                used).
+              </p>
+              <label className="field">
+                <span>Approval JSON</span>
+                <textarea
+                  className="textarea mono"
+                  rows={4}
+                  data-testid="external-approval-input"
+                  placeholder={'{\n  "memberId": "boris",\n  "decisionHash": "...",\n  "sig": "..."\n}'}
+                  value={externalApprovalText}
+                  disabled={!canExternalApprove}
+                  onChange={(e) => {
+                    setExternalApprovalText(e.target.value);
+                    if (externalApprovalError) setExternalApprovalError(null);
+                  }}
+                />
+              </label>
+
+              {!canExternalApprove && (
+                <p className="muted">
+                  External approvals are disabled in the current payout status ({badge.label}).
+                </p>
+              )}
+
+              {externalApprovalError && (
+                <div
+                  className="inline-error"
+                  role="alert"
+                  data-testid="external-approval-error"
+                >
+                  {externalApprovalError}
+                </div>
+              )}
+
+              {externalApprovalSuccess && (
+                <div
+                  className="callout callout-success"
+                  role="status"
+                  data-testid="external-approval-success"
+                >
+                  <strong>
+                    External approval verified for {externalApprovalSuccess.memberName} (
+                    <code className="mono">{externalApprovalSuccess.memberId}</code>)
+                  </strong>
+                  <p>
+                    Matched registered public key:{' '}
+                    <code className="mono break-all">{externalApprovalSuccess.pubkey}</code>
+                  </p>
+                  <p className="muted">
+                    Decision{' '}
+                    <code className="mono">
+                      {shortHash(externalApprovalSuccess.decisionHash)}
+                    </code>
+                    {externalApprovalSuccess.isRecused
+                      ? ` — member is recused on ${milestoneId} (recorded, not counted).`
+                      : ' — recorded in the current rules period.'}
+                  </p>
+                </div>
+              )}
+
+              <div className="btn-row">
+                <button
+                  type="submit"
+                  className="btn btn-primary btn-sm"
+                  data-testid="external-approval-submit"
+                  disabled={!canExternalApprove}
+                >
+                  Add external approval
+                </button>
+                {externalApprovalText.length > 0 && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => {
+                      setExternalApprovalText('');
+                      setExternalApprovalError(null);
+                    }}
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+            </form>
+          </div>
+
+          {/* Declare recusal (fixes new rules) */}
+          <div className="subblock">
+            <div className="subblock-head">
+              <h3>Declare recusal</h3>
+              <span className="muted">
+                Milestone: <code className="mono">{milestoneId}</code>
+              </span>
+            </div>
+            <form
+              className="panel-form"
+              onSubmit={handleDeclareRecusal}
+              data-testid="declare-recusal-form"
+            >
+              <p className="muted">
+                This fixes new rules; all votes of the current period stop counting. Decisions bound
+                to the previous <code className="mono">rulesHash</code> become stale — use{' '}
+                <strong>Edit a copy</strong> to bind a decision to the new rules.
+              </p>
+
+              <div className="recusal-row">
+                <label className="field">
+                  <span>Committee member</span>
+                  <select
+                    className="input"
+                    data-testid="recusal-member-select"
+                    value={effectiveRecusalMemberId}
+                    disabled={!recusalGate.ok}
+                    onChange={(e) => {
+                      setRecusalMemberId(e.target.value);
+                      if (recusalError) setRecusalError(null);
+                    }}
+                  >
+                    {latestRules.members.map((m) => {
+                      const alreadyRecused = recusedSet.has(m.id);
+                      return (
+                        <option key={m.id} value={m.id} disabled={alreadyRecused}>
+                          {m.name} ({m.id})
+                          {alreadyRecused ? ` — already recused on ${milestoneId}` : ''}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </label>
+
+                <label className="field recusal-milestone-field">
+                  <span>Current milestone</span>
+                  <input
+                    type="text"
+                    className="input mono"
+                    value={milestoneId}
+                    readOnly
+                    disabled
+                  />
+                </label>
+              </div>
+
+              {!recusalGate.ok && <p className="muted">{recusalGate.reason}</p>}
+
+              {recusalError && (
+                <div className="inline-error" role="alert" data-testid="recusal-error">
+                  {recusalError}
+                </div>
+              )}
+
+              <div className="btn-row">
+                <button
+                  type="submit"
+                  className="btn btn-secondary btn-sm"
+                  data-testid="declare-recusal-submit"
+                  disabled={!recusalGate.ok || !effectiveRecusalMemberId}
+                >
+                  Declare recusal
+                </button>
+              </div>
+            </form>
+          </div>
+
           {/* Votes table */}
           <div className="subblock">
             <div className="subblock-head">
@@ -1760,7 +2118,7 @@ export function App() {
                     <td colSpan={4} className="empty-cell">
                       {approvalPeriodCounts.earlierPeriodApprovals > 0
                         ? `No approvals recorded in the current rules period yet (${approvalPeriodCounts.earlierPeriodApprovals} earlier-period ${approvalPeriodCounts.earlierPeriodApprovals === 1 ? 'vote is' : 'votes are'} archived in the journal and not counted).`
-                        : 'No approvals recorded in the current rules period yet. Sign with the DEMO committee keys above.'}
+                        : 'No approvals recorded in the current rules period yet. Sign with the DEMO committee keys or add an external approval above.'}
                     </td>
                   </tr>
                 ) : (
@@ -2029,19 +2387,34 @@ export function App() {
                         type="text"
                         className="input mono"
                         maxLength={128}
-                        placeholder="Paste testnet txid or e.g. demo-tx-001"
+                        placeholder={
+                          isDemoTxid
+                            ? 'e.g. demo-tx-001'
+                            : '64-character hex testnet txid (0-9, a-f)'
+                        }
                         value={txidInput}
-                        onChange={(e) => setTxidInput(e.target.value)}
+                        onChange={(e) => {
+                          setTxidInput(e.target.value);
+                          if (txidError) setTxidError(null);
+                        }}
                       />
                     </label>
                     <label className="checkbox-row">
                       <input
                         type="checkbox"
                         checked={isDemoTxid}
-                        onChange={(e) => setIsDemoTxid(e.target.checked)}
+                        onChange={(e) => {
+                          setIsDemoTxid(e.target.checked);
+                          if (txidError) setTxidError(null);
+                        }}
                       />
                       <span>demo txid (no real payment)</span>
                     </label>
+                    {txidError && (
+                      <div className="inline-error" role="alert" data-testid="txid-error">
+                        {txidError}
+                      </div>
+                    )}
                     <button
                       type="submit"
                       className="btn btn-primary btn-sm"
@@ -2123,7 +2496,9 @@ export function App() {
                 ) : (
                   <p className="muted">
                     {state?.status === 'blocked'
-                      ? 'Payout is blocked. Resolve conflict or journal error before opening a request.'
+                      ? verdict?.status === 'unreachable'
+                        ? 'Payout is blocked: quorum is unreachable — threshold is never lowered.'
+                        : 'Payout is blocked. Resolve conflict or journal error before opening a request.'
                       : 'Waiting for committee quorum. Payment request opens only when one decision reaches threshold.'}
                   </p>
                 )}
