@@ -21,7 +21,7 @@ Requires Node ≥ 22.18 (type stripping) and Corepack.
 corepack pnpm install
 corepack pnpm test            # 27 ZIP-321 tests (node:test) + core/journal/CLI tests (Vitest)
 corepack pnpm dev             # web UI at http://127.0.0.1:5173
-corepack pnpm zgg verify fixtures/demo/bundle.valid.json   # exit 0
+node cli/zgg.ts verify fixtures/demo/bundle.valid.json   # exit 0 (call node directly: pnpm may rewrite exit codes)
 ```
 
 ### Demo script (web UI)
@@ -33,7 +33,7 @@ corepack pnpm zgg verify fixtures/demo/bundle.valid.json   # exit 0
 5. Reload the page → **"Needs reconciliation"**: enter a txid or cancel with a reason. A second request is impossible.
 6. Enter a txid (tick **demo txid** if no real payment was made) → **Close milestone**. Reload → closed.
 7. Paste the memo from the wallet into **Verify memo** → "Memo matches the approved decision".
-8. **Export bundle.json**, then run `corepack pnpm zgg verify <file>` → exit 0.
+8. **Export bundle.json**, then run `node cli/zgg.ts verify <file>` → exit 0.
 
 Reset with **Reset demo** (top right). Step-by-step manual checks are in Russian in [`docs/manual-test-plan.ru.md`](docs/manual-test-plan.ru.md).
 
@@ -62,7 +62,7 @@ Without `--expect-rules` the result is marked *internal consistency only*: compa
 - **Quorum**: a signature is checked with the key registered for that member. Duplicates count once. Recused votes are shown but not counted. Votes are grouped by decision version. Quorum for two versions → **conflict, stop**. Fewer eligible members than the threshold → **unreachable**; the threshold is never lowered. A vote for a version missing from the bundle → blocked.
 - **Journal**: append-only and hash-chained (`seq`, `prevHash`). Rules, votes and requests come **only** from the journal. Payout status is derived from it: `approved → request-open → sent (claimed) → closed`. A request is written to the journal **before** the link/QR is shown.
 
-Full details: [ARCHITECTURE.md](ARCHITECTURE.md), decisions: [DECISIONS.md](DECISIONS.md), plan and tasks: [PLAN.md](PLAN.md), [TASKS.md](TASKS.md).
+Everything a reviewer needs is in this README. The team's internal hackathon working notes are in Russian: architecture ([ARCHITECTURE.md](ARCHITECTURE.md)), decision log ([DECISIONS.md](DECISIONS.md)), schedule and task board ([PLAN.md](PLAN.md), [TASKS.md](TASKS.md)).
 
 ## Trust boundaries (honest limits)
 

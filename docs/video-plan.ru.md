@@ -30,7 +30,7 @@
 | 1:10–1:30 | Запрос | **Open payment request** → QR, «Open in Zcash wallet (zcash:)», блок «ZIP-321 independent reconciliation — All checks passed», memo `ZGG1;g=demo-grant;m=m1;d=…` | Навести на чек-лист и memo |
 | 1:30–1:45 | Кошелёк (опц.) | Zingo PC: Ctrl+Shift+P → вставить ссылку → экран Send: 0.01 TAZ и memo `ZGG1;…` | **Не отправлять**, если нет TAZ |
 | 1:45–2:00 | Без двойной оплаты | F5 → «Needs reconciliation — enter the txid or cancel with a reason; a new request is not possible». Ввести txid, галочка **demo txid**, **Mark as sent (paid-claimed)** → **Close milestone** | |
-| 2:00–2:10 | Проверка memo | **Copy memo** → вставить в «Check Wallet Memo Fingerprint» → «Memo matches the approved decision» | |
+| 2:00–2:10 | Проверка memo | Вставить в «Check Wallet Memo Fingerprint» memo **из кошелька получателя** (W1) → «Memo matches the approved decision». Без W1 — **Copy memo**, но в кадре подписать «demo: memo copied from the request» | Жюри замечает, если memo копируется со своей же страницы |
 | 2:10–2:35 | Аудит офлайн | **Export bundle.json** → терминал: `node cli/zgg.ts verify ~/Downloads/<файл>; echo "exit $?"` → `exit 0`; `node cli/zgg.ts verify fixtures/demo/bundle.tampered.json; echo "exit $?"` → `exit 1` | Крупный шрифт |
 | 2:35–2:50 | Финал | Титр: репозиторий, «Zcash testnet · MIT · 136 tests», три строки ограничений | Статика |
 

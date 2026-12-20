@@ -26,10 +26,10 @@ corepack pnpm check:web
 ## 2. CLI на готовых пакетах (1 мин)
 
 ```sh
-corepack pnpm zgg verify fixtures/demo/bundle.valid.json;         echo "exit $?"
-corepack pnpm zgg verify fixtures/demo/bundle.approval-only.json; echo "exit $?"
-corepack pnpm zgg verify fixtures/demo/bundle.tampered.json;      echo "exit $?"
-corepack pnpm zgg verify fixtures/demo/bundle.broken.json;        echo "exit $?"
+node cli/zgg.ts verify fixtures/demo/bundle.valid.json;         echo "exit $?"
+node cli/zgg.ts verify fixtures/demo/bundle.approval-only.json; echo "exit $?"
+node cli/zgg.ts verify fixtures/demo/bundle.tampered.json;      echo "exit $?"
+node cli/zgg.ts verify fixtures/demo/bundle.broken.json;        echo "exit $?"
 ```
 Ожидается: `exit 0`, `exit 0`, `exit 1` (uri does not match), `exit 2` (head does not match).
 При вызове через `corepack pnpm` код выхода может подменяться. Если он не совпадает, запустите напрямую: `node cli/zgg.ts verify …`.
