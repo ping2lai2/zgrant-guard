@@ -8,8 +8,63 @@ import type { StepId } from './ux-guidance.ts';
  */
 export const UI_INTRO_COLLAPSED_KEY = 'zgg:ui-intro-collapsed';
 export const UI_COLOR_SCHEME_KEY = 'zgg:ui-color-scheme';
+export const UI_ENTRY_ROLE_KEY = 'zgg:ui-entry-role';
 
 export type RoleTab = 'committee' | 'treasurer' | 'auditor';
+export type EntryRole = 'demo' | 'coordinator' | 'member' | 'treasurer' | 'auditor';
+
+export function isEntryRole(value: unknown): value is EntryRole {
+  return (
+    value === 'demo' ||
+    value === 'coordinator' ||
+    value === 'member' ||
+    value === 'treasurer' ||
+    value === 'auditor'
+  );
+}
+
+export function readStoredEntryRole(
+  storage?: Pick<Storage, 'getItem'> | null
+): EntryRole | null {
+  try {
+    const raw = (
+      storage ?? (typeof window !== 'undefined' ? window.localStorage : null)
+    )?.getItem(UI_ENTRY_ROLE_KEY);
+    return isEntryRole(raw) ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveStoredEntryRole(
+  role: EntryRole | null,
+  storage?: Pick<Storage, 'setItem' | 'removeItem'> | null
+): void {
+  try {
+    const store = storage ?? (typeof window !== 'undefined' ? window.localStorage : null);
+    if (!store) return;
+    if (role === null) {
+      store.removeItem(UI_ENTRY_ROLE_KEY);
+    } else {
+      store.setItem(UI_ENTRY_ROLE_KEY, role);
+    }
+  } catch {
+    // storage unavailable: preference stays session-only
+  }
+}
+
+export function entryRoleToTab(role: EntryRole): RoleTab {
+  switch (role) {
+    case 'treasurer':
+      return 'treasurer';
+    case 'auditor':
+      return 'auditor';
+    case 'demo':
+    case 'coordinator':
+    case 'member':
+      return 'committee';
+  }
+}
 
 export function isColorScheme(value: unknown): value is MantineColorScheme {
   return value === 'light' || value === 'dark' || value === 'auto';

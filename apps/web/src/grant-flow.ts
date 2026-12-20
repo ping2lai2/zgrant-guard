@@ -45,6 +45,10 @@ import {
   getCurrentPeriodEndorsements,
   hasCountedVoteInCurrentPeriod,
 } from './real-mode.ts';
+import {
+  containsSecretKeyPayload,
+  parseCoordinatorPubkeyInput,
+} from './committee-keys.ts';
 import { en } from './i18n/en.ts';
 import type { Dictionary } from './i18n/en.ts';
 import { translate } from './i18n/index.ts';
@@ -386,14 +390,33 @@ export function buildNewGrantRules(input: NewGrantInput, dict: Dictionary = en):
     );
   }
 
+  let secretKeyDetected = false;
+  const normalizedMembers = rawMembers.map((m) => {
+    const rawPubkey = typeof m.pubkey === 'string' ? m.pubkey : '';
+    if (containsSecretKeyPayload(rawPubkey)) {
+      secretKeyDetected = true;
+      return {
+        id: typeof m.id === 'string' ? m.id.trim() : '',
+        name: typeof m.name === 'string' ? m.name.trim() : '',
+        pubkey: '',
+      };
+    }
+    const parsedPubkey = parseCoordinatorPubkeyInput(rawPubkey);
+    return {
+      id: typeof m.id === 'string' ? m.id.trim() : '',
+      name: typeof m.name === 'string' ? m.name.trim() : '',
+      pubkey: parsedPubkey.ok ? parsedPubkey.pubkey : rawPubkey.trim(),
+    };
+  });
+
+  if (secretKeyDetected) {
+    errors.push(translate(dict, 'rulesErr.secretKeyRefused'));
+  }
+
   const candidate: Rules = {
     version: 1,
     grantId,
-    members: rawMembers.map((m) => ({
-      id: typeof m.id === 'string' ? m.id.trim() : '',
-      name: typeof m.name === 'string' ? m.name.trim() : '',
-      pubkey: typeof m.pubkey === 'string' ? m.pubkey.trim() : '',
-    })),
+    members: normalizedMembers,
     threshold: input.threshold,
     recusals: (Array.isArray(input.recusals) ? input.recusals : []).map((r) => ({
       milestoneId: typeof r.milestoneId === 'string' ? r.milestoneId.trim() : '',
@@ -403,7 +426,10 @@ export function buildNewGrantRules(input: NewGrantInput, dict: Dictionary = en):
 
   const checked = validateRules(candidate);
   if (!checked.ok) {
-    errors.push(...checked.errors);
+    for (const err of checked.errors) {
+      if (secretKeyDetected && /invalid ed25519 public key/i.test(err)) continue;
+      errors.push(err);
+    }
   }
 
   if (errors.length > 0 || !checked.ok) {

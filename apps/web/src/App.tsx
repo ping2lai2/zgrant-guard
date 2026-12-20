@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ChangeEvent, FormEvent, ReactNode } from 'react';
+import type { ChangeEvent, ClipboardEvent, DragEvent, FormEvent, ReactNode } from 'react';
 import {
   Accordion,
   ActionIcon,
@@ -129,6 +129,7 @@ import {
   inspectOwnKey,
   isDemoModeRules,
   tazToZat,
+  verifyOwnKeyMatchesMember,
   zatToTaz,
 } from './grant-flow.ts';
 import type { NewGrantMemberInput, NewGrantRecusalInput } from './grant-flow.ts';
@@ -192,13 +193,29 @@ import {
 } from './Icons.tsx';
 import {
   createSafeColorSchemeManager,
+  entryRoleToTab,
   getRecommendedRole,
   getRoleForStep,
   readIntroCollapsed,
+  readStoredEntryRole,
   saveIntroCollapsed,
+  saveStoredEntryRole,
 } from './ui-prefs.ts';
-import type { RoleTab } from './ui-prefs.ts';
+import type { EntryRole, RoleTab } from './ui-prefs.ts';
 import { syncThemeColorMeta } from './pwa.ts';
+import { CommitteeKeyPanel } from './CommitteeKeyPanel.tsx';
+import { RoleChecklistCard, RoleEntryChooser, buildRoleChecklist } from './RoleEntry.tsx';
+import {
+  clearRememberedCommitteeKey,
+  committeeKeyFilename,
+  generateCommitteeKey,
+  parseCommitteeKeyFileText,
+  parseCoordinatorPubkeyInput,
+  readRememberedCommitteeKey,
+  saveRememberedCommitteeKey,
+  serializeCommitteeKeyFile,
+} from './committee-keys.ts';
+import type { CommitteeKeyFile } from './committee-keys.ts';
 
 function shortHash(hex: string): string {
   if (hex.length <= 18) return hex;
@@ -662,8 +679,37 @@ function AppContent() {
   const [grantMilestoneIdInput, setGrantMilestoneIdInput] = useState('m1');
   const [grantThresholdInput, setGrantThresholdInput] = useState('2');
   const [grantMembers, setGrantMembers] = useState<NewGrantMemberInput[]>(emptyGrantMembers);
+  const [grantMemberPubkeyErrors, setGrantMemberPubkeyErrors] = useState<Record<number, string>>(
+    {}
+  );
   const [grantRecusals, setGrantRecusals] = useState<NewGrantRecusalInput[]>([]);
   const [grantFormErrors, setGrantFormErrors] = useState<string[]>([]);
+
+  // Prominent "My committee key" panel state (default in-memory only; optional separate localStorage key)
+  const [loadedCommitteeKey, setLoadedCommitteeKey] = useState<CommitteeKeyFile | null>(() =>
+    readRememberedCommitteeKey()
+  );
+  const [rememberCommitteeKey, setRememberCommitteeKey] = useState<boolean>(
+    () => readRememberedCommitteeKey() !== null
+  );
+  const [committeeKeyJustCreated, setCommitteeKeyJustCreated] = useState(false);
+  const [committeeKeyError, setCommitteeKeyError] = useState<ReadableError | null>(null);
+  const [committeeKeySuccess, setCommitteeKeySuccess] = useState<
+    | {
+        kind: 'approval';
+        memberName: string;
+        memberId: string;
+        decisionHash: Hex;
+        isRecused: boolean;
+      }
+    | {
+        kind: 'rules-signature';
+        memberName: string;
+        memberId: string;
+        rulesHash: Hex;
+      }
+    | null
+  >(null);
 
   // First decision form state (when a newly started grant has 0 decisions; R6-11 single milestone source)
   const [newDecisionMilestoneId, setNewDecisionMilestoneId] = useState(() => {
@@ -752,8 +798,16 @@ function AppContent() {
   const [introCollapsed, setIntroCollapsed] = useState<boolean>(readIntroCollapsed);
   const guidedStartRef = useRef<HTMLElement | null>(null);
 
-  // Active role tab: initialized from verified status so reloads open the right role panel directly
+  // Top-level role chooser ("What do you want to do?"), persisted in its own UI-only storage key
+  const [entryRole, setEntryRole] = useState<EntryRole | null>(readStoredEntryRole);
+  const [showRoleChooser, setShowRoleChooser] = useState<boolean>(
+    () => readStoredEntryRole() === null
+  );
+
+  // Active role tab: initialized from chosen entry role or verified status so reloads open the right panel
   const [activeRole, setActiveRole] = useState<RoleTab>(() => {
+    const savedEntry = readStoredEntryRole();
+    if (savedEntry) return entryRoleToTab(savedEntry);
     if (viewState.storageError) return 'committee';
     const v = verifyJournal(viewState.data.journal, viewState.data.decisions);
     const s = v.ok ? v.state : undefined;
@@ -790,12 +844,15 @@ function AppContent() {
       setOwnKeySecretInput('');
       setOwnKeyError(null);
       setOwnKeySuccess(null);
+      setCommitteeKeyError(null);
+      setCommitteeKeySuccess(null);
       setRecusalMemberId('');
       setRecusalError(null);
       setConfirmReset(false);
       setConfirmNewGrant(false);
       setCreatingGrant(false);
       setGrantFormErrors([]);
+      setGrantMemberPubkeyErrors({});
       setNewDecisionRecipient('');
       setNewDecisionAmountTaz('');
       setNewDecisionMemo('');
@@ -1026,6 +1083,32 @@ function AppContent() {
         : null,
     [ownKeySuccess, milestoneId, dict]
   );
+  const committeeKeySuccessDisplay = useMemo(() => {
+    if (!committeeKeySuccess) return null;
+    if (committeeKeySuccess.kind === 'rules-signature') {
+      return {
+        title: t('advanced.endorsedRulesTitle', { name: committeeKeySuccess.memberName }),
+        detail: t('advanced.appendedJournal'),
+        memberId: committeeKeySuccess.memberId,
+      };
+    }
+    const formatted = formatApprovalSuccess(
+      {
+        scope: 'own-key',
+        memberName: committeeKeySuccess.memberName,
+        decisionHash: committeeKeySuccess.decisionHash,
+        isRecused: committeeKeySuccess.isRecused,
+        milestoneId,
+      },
+      dict
+    );
+    return {
+      title: formatted.title,
+      detail: formatted.detail,
+      memberId: committeeKeySuccess.memberId,
+    };
+  }, [committeeKeySuccess, milestoneId, dict, t]);
+
   const externalApprovalFeedback = useMemo(
     () =>
       externalApprovalSuccess?.kind === 'approval'
@@ -1652,6 +1735,8 @@ function AppContent() {
     setExternalApprovalError(null);
     setOwnKeySuccess(null);
     setOwnKeyError(null);
+    setCommitteeKeySuccess(null);
+    setCommitteeKeyError(null);
     setSelectedHash(hash);
     setEditingCopy(false);
   }
@@ -1749,6 +1834,219 @@ function AppContent() {
     });
   }
 
+  // --- Prominent "My committee key" panel actions ---
+  function handleCreateCommitteeKey(rawMemberId: string) {
+    setCommitteeKeyError(null);
+    setCommitteeKeySuccess(null);
+    setNotice(null);
+    const created = generateCommitteeKey(rawMemberId);
+    if (!created.ok) {
+      setCommitteeKeyError({
+        message:
+          created.code === 'crypto-unavailable'
+            ? t('myKey.cryptoUnavailable')
+            : t('myKey.invalidMemberId'),
+        technical: `code: my-key.${created.code} · ${created.reason}`,
+      });
+      return;
+    }
+    setLoadedCommitteeKey(created.key);
+    setCommitteeKeyJustCreated(true);
+    if (rememberCommitteeKey) {
+      saveRememberedCommitteeKey(created.key);
+    }
+    setNotice({
+      tone: 'success',
+      text: t('myKey.createdNotice', {
+        id: created.key.memberId,
+        filename: created.filename,
+      }),
+    });
+  }
+
+  async function handleLoadCommitteeKeyFile(file: File) {
+    setCommitteeKeyError(null);
+    setCommitteeKeySuccess(null);
+    setNotice(null);
+    let buffer: ArrayBuffer;
+    try {
+      buffer = await file.arrayBuffer();
+    } catch {
+      setCommitteeKeyError({
+        message: t('myKey.loadReadFailed'),
+        technical: 'code: my-key.read-failed',
+      });
+      return;
+    }
+    const decoded = decodeUtf8Strict(buffer);
+    if (!decoded.ok) {
+      setCommitteeKeyError({
+        message: t('myKey.loadInvalidUtf8'),
+        technical: 'code: my-key.invalid-utf8',
+      });
+      return;
+    }
+    const parsed = parseCommitteeKeyFileText(decoded.text);
+    if (!parsed.ok) {
+      setCommitteeKeyError({
+        message: t('myKey.loadInvalidJson'),
+        technical: `code: my-key.${parsed.code} · ${parsed.reason}`,
+      });
+      return;
+    }
+    setLoadedCommitteeKey(parsed.key);
+    setCommitteeKeyJustCreated(false);
+    if (rememberCommitteeKey) {
+      saveRememberedCommitteeKey(parsed.key);
+    }
+  }
+
+  function handleLoadPastedCommitteeKey(rawText: string): boolean {
+    setCommitteeKeyError(null);
+    setCommitteeKeySuccess(null);
+    setNotice(null);
+    const parsed = parseCommitteeKeyFileText(rawText);
+    if (!parsed.ok) {
+      setCommitteeKeyError({
+        message: t('myKey.loadInvalidJson'),
+        technical: `code: my-key.${parsed.code} · ${parsed.reason}`,
+      });
+      return false;
+    }
+    setLoadedCommitteeKey(parsed.key);
+    setCommitteeKeyJustCreated(false);
+    if (rememberCommitteeKey) {
+      saveRememberedCommitteeKey(parsed.key);
+    }
+    return true;
+  }
+
+  function handleDownloadCommitteeKey() {
+    if (!loadedCommitteeKey) return;
+    try {
+      const content = serializeCommitteeKeyFile(loadedCommitteeKey);
+      const blob = new Blob([content], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = committeeKeyFilename(loadedCommitteeKey.memberId);
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch {
+      setCommitteeKeyError({
+        message: t('myKey.loadReadFailed'),
+        technical: 'code: my-key.download-failed',
+      });
+    }
+  }
+
+  function handleToggleRememberCommitteeKey(checked: boolean) {
+    setRememberCommitteeKey(checked);
+    if (checked && loadedCommitteeKey) {
+      saveRememberedCommitteeKey(loadedCommitteeKey);
+    } else if (!checked) {
+      clearRememberedCommitteeKey();
+    }
+  }
+
+  function handleForgetCommitteeKey() {
+    setLoadedCommitteeKey(null);
+    setCommitteeKeyJustCreated(false);
+    setRememberCommitteeKey(false);
+    setCommitteeKeyError(null);
+    setCommitteeKeySuccess(null);
+    clearRememberedCommitteeKey();
+  }
+
+  function handleOneClickCommitteeKeySign() {
+    if (!loadedCommitteeKey) return;
+    setCommitteeKeyError(null);
+    setCommitteeKeySuccess(null);
+    setNotice(null);
+    setTreasurerError(null);
+    setPendingImport(null);
+    if (!ensureFreshBeforeMutation()) return;
+
+    const transientKeyJson = JSON.stringify({
+      memberId: loadedCommitteeKey.memberId,
+      secretKey: loadedCommitteeKey.secretKey,
+      pubkey: loadedCommitteeKey.pubkey,
+    });
+
+    if (isRulesPending) {
+      const result = applyOwnKeyRulesEndorsement({
+        rawInput: transientKeyJson,
+        mode: 'json',
+        journalOk: journalVerify.ok,
+        allowed: state?.allowed,
+        currentRules: latestRules,
+        currentRulesHash,
+        data,
+        at: new Date().toISOString(),
+      });
+      if (!result.ok) {
+        setCommitteeKeyError(formatOwnKeyError(result.code, result.reason, dict));
+        return;
+      }
+
+      const saved = persistMutation(result.nextData, { suppressNotice: true });
+      if (!saved.ok) {
+        if (!saved.conflict) {
+          setCommitteeKeyError({
+            message: t('notice.ownKeySaveEndorseFailed'),
+            technical: `code: storage.write-failed · ${saved.error}`,
+          });
+        }
+        return;
+      }
+
+      setCommitteeKeySuccess({
+        kind: 'rules-signature',
+        memberName: result.member.name,
+        memberId: result.member.id,
+        rulesHash: result.signature.rulesHash,
+      });
+      return;
+    }
+
+    const result = applyOwnKeyApproval({
+      rawInput: transientKeyJson,
+      mode: 'json',
+      journalOk: journalVerify.ok,
+      allowed: state?.allowed,
+      currentRules: latestRules,
+      currentRulesHash,
+      decision: activeEntry?.decision,
+      data,
+      at: new Date().toISOString(),
+    });
+    if (!result.ok) {
+      setCommitteeKeyError(formatOwnKeyError(result.code, result.reason, dict));
+      return;
+    }
+
+    const saved = persistMutation(result.nextData, { suppressNotice: true });
+    if (!saved.ok) {
+      if (!saved.conflict) {
+        setCommitteeKeyError({
+          message: t('notice.ownKeySaveApprovalFailed'),
+          technical: `code: storage.write-failed · ${saved.error}`,
+        });
+      }
+      return;
+    }
+
+    setCommitteeKeySuccess({
+      kind: 'approval',
+      memberName: result.member.name,
+      memberId: result.member.id,
+      decisionHash: result.decisionHash,
+      isRecused: result.isRecused,
+    });
+  }
+
   // --- Start a new grant & New decision actions ---
   function handleOpenNewGrantForm() {
     setNotice(null);
@@ -1763,6 +2061,7 @@ function AppContent() {
     setGrantMilestoneIdInput('m1');
     setGrantThresholdInput('2');
     setGrantMembers(emptyGrantMembers());
+    setGrantMemberPubkeyErrors({});
     setGrantRecusals([]);
     setGrantFormErrors([]);
     setCreatingGrant(true);
@@ -1789,6 +2088,7 @@ function AppContent() {
       }
       return next;
     });
+    setGrantMemberPubkeyErrors({});
   }
 
   function handleUpdateGrantMember(
@@ -1796,9 +2096,79 @@ function AppContent() {
     field: keyof NewGrantMemberInput,
     value: string
   ) {
+    if (field === 'pubkey') {
+      applyCoordinatorMemberPubkey(index, value);
+      return;
+    }
     setGrantMembers((prev) =>
       prev.map((row, i) => (i === index ? { ...row, [field]: value } : row))
     );
+  }
+
+  function applyCoordinatorMemberPubkey(index: number, raw: string) {
+    const parsed = parseCoordinatorPubkeyInput(raw);
+    if (!parsed.ok && parsed.code === 'secret-key-refused') {
+      // Never retain a pasted or dropped secret key in form state or DOM.
+      setGrantMembers((prev) =>
+        prev.map((row, i) => (i === index ? { ...row, pubkey: '' } : row))
+      );
+      setGrantMemberPubkeyErrors((prev) => ({
+        ...prev,
+        [index]: t('rulesErr.secretKeyRefused'),
+      }));
+      return;
+    }
+    setGrantMemberPubkeyErrors((prev) => {
+      if (!(index in prev)) return prev;
+      const next = { ...prev };
+      delete next[index];
+      return next;
+    });
+    if (parsed.ok) {
+      setGrantMembers((prev) =>
+        prev.map((row, i) => {
+          if (i !== index) return row;
+          const nextId =
+            row.id.trim().length === 0 && parsed.memberIdHint ? parsed.memberIdHint : row.id;
+          return { ...row, id: nextId, pubkey: parsed.pubkey };
+        })
+      );
+      return;
+    }
+    setGrantMembers((prev) =>
+      prev.map((row, i) => (i === index ? { ...row, pubkey: parsed.value } : row))
+    );
+  }
+
+  function handleCoordinatorPubkeyPaste(index: number, e: ClipboardEvent<HTMLInputElement>) {
+    const text = e.clipboardData?.getData('text/plain') ?? '';
+    if (!text) return;
+    const parsed = parseCoordinatorPubkeyInput(text);
+    if ((!parsed.ok && parsed.code === 'secret-key-refused') || parsed.ok) {
+      e.preventDefault();
+      applyCoordinatorMemberPubkey(index, text);
+    }
+  }
+
+  async function handleCoordinatorPubkeyDrop(index: number, e: DragEvent<HTMLElement>) {
+    e.preventDefault();
+    const droppedFile = e.dataTransfer?.files?.[0];
+    if (droppedFile) {
+      try {
+        const buffer = await droppedFile.arrayBuffer();
+        const decoded = decodeUtf8Strict(buffer);
+        if (decoded.ok) {
+          applyCoordinatorMemberPubkey(index, decoded.text);
+        }
+      } catch {
+        // ignore unreadable drop
+      }
+      return;
+    }
+    const text = e.dataTransfer?.getData('text/plain') ?? '';
+    if (text) {
+      applyCoordinatorMemberPubkey(index, text);
+    }
   }
 
   function handleAddGrantRecusalRow() {
@@ -1867,6 +2237,9 @@ function AppContent() {
     setConfirmNewGrant(false);
     setPendingImport(null);
     setGrantFormErrors([]);
+    setGrantMemberPubkeyErrors({});
+    setCommitteeKeyError(null);
+    setCommitteeKeySuccess(null);
     setSelectedHash('');
     setOpenedInThisSession(false);
     setEditingCopy(false);
@@ -2362,6 +2735,8 @@ function AppContent() {
     setExternalApprovalText('');
     setExternalApprovalError(null);
     setExternalApprovalSuccess(null);
+    setCommitteeKeyError(null);
+    setCommitteeKeySuccess(null);
     setRecusalMemberId('');
     setRecusalError(null);
     setWalletMemoInput('');
@@ -2371,12 +2746,16 @@ function AppContent() {
     const importedVerify = verifyJournal(params.importedData.journal, params.importedData.decisions);
     const importedState = importedVerify.ok ? importedVerify.state : undefined;
     setActiveRole(
-      getRecommendedRole({
-        status: importedState?.status,
-        hasBlockedOpenRequest: Boolean(
-          importedState?.status === 'blocked' && importedState.openRequest && !importedState.claim
-        ),
-      })
+      entryRole && entryRole !== 'demo'
+        ? entryRoleToTab(entryRole)
+        : getRecommendedRole({
+            status: importedState?.status,
+            hasBlockedOpenRequest: Boolean(
+              importedState?.status === 'blocked' &&
+                importedState.openRequest &&
+                !importedState.claim
+            ),
+          })
     );
 
     if (params.verifiedCode === 0) {
@@ -2549,6 +2928,74 @@ function AppContent() {
       );
       setNotice({ tone: 'error', text: mapped.message, technical: mapped.technical });
     }
+  }
+
+  const loadedKeyMatch = useMemo(
+    () =>
+      loadedCommitteeKey
+        ? verifyOwnKeyMatchesMember({
+            memberId: loadedCommitteeKey.memberId,
+            derivedPubkey: loadedCommitteeKey.pubkey,
+            currentRules: latestRules,
+          })
+        : null,
+    [loadedCommitteeKey, latestRules]
+  );
+
+  const roleChecklistSteps = useMemo(() => {
+    if (!entryRole) return [];
+    return buildRoleChecklist(
+      entryRole,
+      {
+        status: state?.status,
+        isDemoMode,
+        needsFirstDecision,
+        isRulesPending,
+        endorsedCount: endorsements?.endorsedCount ?? 0,
+        hasLoadedKey: loadedCommitteeKey !== null,
+        loadedMemberId: loadedCommitteeKey?.memberId ?? null,
+        loadedKeyMatchesGrant: Boolean(loadedKeyMatch?.ok),
+        memberAlreadyEndorsed: Boolean(
+          loadedCommitteeKey &&
+            endorsements?.endorsedMemberIds.includes(loadedCommitteeKey.memberId)
+        ),
+        memberAlreadyApproved: Boolean(
+          loadedCommitteeKey && countedMembersForActive.has(loadedCommitteeKey.memberId)
+        ),
+        memoMatches: walletMemoResult?.status === 'matches',
+      },
+      t
+    );
+  }, [
+    entryRole,
+    state?.status,
+    isDemoMode,
+    needsFirstDecision,
+    isRulesPending,
+    endorsements,
+    loadedCommitteeKey,
+    loadedKeyMatch,
+    countedMembersForActive,
+    walletMemoResult,
+    t,
+  ]);
+
+  function handleSelectEntryRole(role: EntryRole) {
+    setEntryRole(role);
+    saveStoredEntryRole(role);
+    setShowRoleChooser(false);
+    setActiveRole(entryRoleToTab(role));
+    if (role === 'coordinator') {
+      handleOpenNewGrantForm();
+    } else {
+      setCreatingGrant(false);
+      setGrantFormErrors([]);
+      setGrantMemberPubkeyErrors({});
+    }
+  }
+
+  function handleSwitchRole() {
+    setShowRoleChooser(true);
   }
 
   function handleToggleIntro(nextCollapsed: boolean) {
@@ -2983,6 +3430,15 @@ function AppContent() {
 
             <Stack align="flex-end" gap="xs" className="zgg-header-controls">
               <Group gap="xs" wrap="wrap" justify="flex-end" className="zgg-header-actions">
+                <Button
+                  type="button"
+                  variant="default"
+                  size="xs"
+                  data-testid="switch-role-btn"
+                  onClick={handleSwitchRole}
+                >
+                  {t('header.switchRole')}
+                </Button>
                 <LangSwitcher lang={lang} onSelect={setLang} ariaLabel={t('lang.switcherAria')} />
                 <ThemeToggle t={t} />
                 <Button
@@ -3018,6 +3474,36 @@ function AppContent() {
             </Stack>
           </Group>
         </Paper>
+
+        {/* TOP-LEVEL ROLE ENTRY CHOOSER / PER-ROLE CHECKLIST (RIGHT UNDER HEADER, ABOVE DEMO STEPPER) */}
+        {showRoleChooser ? (
+          <RoleEntryChooser
+            selectedRole={entryRole}
+            onSelectRole={handleSelectEntryRole}
+            t={t}
+          />
+        ) : (
+          entryRole && (
+            <RoleChecklistCard
+              role={entryRole}
+              steps={roleChecklistSteps}
+              canStartNewGrant={startGrantGate.ok}
+              startGrantDisabledReason={startGrantGate.ok ? undefined : startGrantGate.reason}
+              onSwitchRole={handleSwitchRole}
+              onStartNewGrant={() => {
+                setConfirmReset(false);
+                handleOpenNewGrantForm();
+              }}
+              onImportGrantFile={() => fileInputRef.current?.click()}
+              onExportBundle={handleExportBundle}
+              onResetDemo={() => {
+                setConfirmNewGrant(false);
+                setConfirmReset(true);
+              }}
+              t={t}
+            />
+          )
+        )}
 
         {/* EXPLICIT DEMO MODE BANNER */}
         {isDemoMode && (
@@ -3321,6 +3807,7 @@ function AppContent() {
                   onClick={() => {
                     setCreatingGrant(false);
                     setGrantFormErrors([]);
+                    setGrantMemberPubkeyErrors({});
                   }}
                 >
                   {t('common.cancel')}
@@ -3405,58 +3892,85 @@ function AppContent() {
                       </Button>
                     </Group>
                     <Text size="xs" c="dimmed">
-                      {t('wizard.membersHintBefore')}
-                      <code className="mono">zgg keygen &lt;memberId&gt;</code>
-                      {t('wizard.membersHintAfter')}
+                      {t('wizard.membersHintInBrowser')}
                     </Text>
                     <Stack gap="xs">
                       {grantMembers.map((row, idx) => (
-                        <Paper key={idx} withBorder p="xs" radius="sm">
-                          <Group align="flex-end" gap="xs" wrap="wrap">
-                            <TextInput
-                              size="xs"
-                              style={{ flex: '1 1 120px' }}
-                              label={t('wizard.memberId')}
-                              placeholder={t('wizard.memberIdPlaceholder', { index: idx + 1 })}
-                              classNames={{ input: 'mono' }}
-                              value={row.id}
-                              onChange={(e) => handleUpdateGrantMember(idx, 'id', e.currentTarget.value)}
-                              required
-                            />
-                            <TextInput
-                              size="xs"
-                              style={{ flex: '1 1 160px' }}
-                              label={t('wizard.displayName')}
-                              placeholder={t('wizard.displayNamePlaceholder')}
-                              value={row.name}
-                              onChange={(e) =>
-                                handleUpdateGrantMember(idx, 'name', e.currentTarget.value)
-                              }
-                              required
-                            />
-                            <TextInput
-                              size="xs"
-                              style={{ flex: '2 1 260px' }}
-                              label={t('wizard.pubkeyLabel')}
-                              placeholder={t('wizard.pubkeyPlaceholder')}
-                              classNames={{ input: 'mono' }}
-                              value={row.pubkey}
-                              onChange={(e) =>
-                                handleUpdateGrantMember(idx, 'pubkey', e.currentTarget.value)
-                              }
-                              required
-                            />
-                            <Button
-                              type="button"
-                              color="red"
-                              variant="light"
-                              size="xs"
-                              disabled={grantMembers.length <= MIN_GRANT_MEMBERS}
-                              onClick={() => handleRemoveGrantMemberRow(idx)}
-                            >
-                              {t('common.remove')}
-                            </Button>
-                          </Group>
+                        <Paper
+                          key={idx}
+                          withBorder
+                          p="xs"
+                          radius="sm"
+                          onDragOver={(e) => e.preventDefault()}
+                          onDrop={(e) => handleCoordinatorPubkeyDrop(idx, e)}
+                        >
+                          <Stack gap="xs">
+                            <Group align="flex-end" gap="xs" wrap="wrap">
+                              <TextInput
+                                size="xs"
+                                style={{ flex: '1 1 120px' }}
+                                label={t('wizard.memberId')}
+                                placeholder={t('wizard.memberIdPlaceholder', { index: idx + 1 })}
+                                classNames={{ input: 'mono' }}
+                                data-testid={`grant-member-id-${idx}`}
+                                value={row.id}
+                                onChange={(e) =>
+                                  handleUpdateGrantMember(idx, 'id', e.currentTarget.value)
+                                }
+                                required
+                              />
+                              <TextInput
+                                size="xs"
+                                style={{ flex: '1 1 160px' }}
+                                label={t('wizard.displayName')}
+                                placeholder={t('wizard.displayNamePlaceholder')}
+                                data-testid={`grant-member-name-${idx}`}
+                                value={row.name}
+                                onChange={(e) =>
+                                  handleUpdateGrantMember(idx, 'name', e.currentTarget.value)
+                                }
+                                required
+                              />
+                              <TextInput
+                                size="xs"
+                                style={{ flex: '2 1 260px' }}
+                                label={t('wizard.pubkeyLabel')}
+                                description={t('wizard.pubkeyHint')}
+                                placeholder={t('wizard.pubkeyPlaceholder')}
+                                classNames={{ input: 'mono' }}
+                                data-testid={`grant-member-pubkey-${idx}`}
+                                value={row.pubkey}
+                                onPaste={(e) => handleCoordinatorPubkeyPaste(idx, e)}
+                                onChange={(e) =>
+                                  handleUpdateGrantMember(idx, 'pubkey', e.currentTarget.value)
+                                }
+                                error={Boolean(grantMemberPubkeyErrors[idx])}
+                                required
+                              />
+                              <Button
+                                type="button"
+                                color="red"
+                                variant="light"
+                                size="xs"
+                                disabled={grantMembers.length <= MIN_GRANT_MEMBERS}
+                                onClick={() => handleRemoveGrantMemberRow(idx)}
+                              >
+                                {t('common.remove')}
+                              </Button>
+                            </Group>
+                            {grantMemberPubkeyErrors[idx] && (
+                              <Alert
+                                color="red"
+                                variant="light"
+                                role="alert"
+                                icon={<AlertTriangleIcon size={15} />}
+                                title={t('wizard.pubkeySecretRefusedTitle')}
+                                data-testid={`grant-member-pubkey-error-${idx}`}
+                              >
+                                <Text size="xs">{grantMemberPubkeyErrors[idx]}</Text>
+                              </Alert>
+                            )}
+                          </Stack>
                         </Paper>
                       ))}
                     </Stack>
@@ -3575,6 +4089,7 @@ function AppContent() {
                       onClick={() => {
                         setCreatingGrant(false);
                         setGrantFormErrors([]);
+                        setGrantMemberPubkeyErrors({});
                       }}
                     >
                       {t('common.cancel')}
@@ -3756,6 +4271,38 @@ function AppContent() {
                   </Group>
 
                   <Divider />
+
+                  {/* Prominent "My committee key" panel (create, load file, one-click sign/endorse) */}
+                  <CommitteeKeyPanel
+                    loadedKey={loadedCommitteeKey}
+                    justCreated={committeeKeyJustCreated}
+                    rememberOnDevice={rememberCommitteeKey}
+                    currentRules={latestRules}
+                    isRulesPending={isRulesPending}
+                    canEndorseRules={canEndorseRules}
+                    canApprove={canApprove}
+                    alreadyEndorsed={Boolean(
+                      loadedCommitteeKey &&
+                        endorsements?.endorsedMemberIds.includes(loadedCommitteeKey.memberId)
+                    )}
+                    alreadyApproved={Boolean(
+                      loadedCommitteeKey && countedMembersForActive.has(loadedCommitteeKey.memberId)
+                    )}
+                    signDisabledReason={signDisabledReason}
+                    endorseDisabledReason={endorseGate.ok ? null : endorseGate.reason}
+                    isDemoMode={isDemoMode}
+                    panelError={committeeKeyError}
+                    panelSuccess={committeeKeySuccessDisplay}
+                    onCreateKey={handleCreateCommitteeKey}
+                    onLoadKeyFile={handleLoadCommitteeKeyFile}
+                    onLoadPastedKey={handleLoadPastedCommitteeKey}
+                    onDownloadKey={handleDownloadCommitteeKey}
+                    onToggleRemember={handleToggleRememberCommitteeKey}
+                    onForgetKey={handleForgetCommitteeKey}
+                    onOneClickSign={handleOneClickCommitteeKeySign}
+                    t={t}
+                    dict={dict}
+                  />
 
                   {/* Rules endorsement UI while status is rules-pending (contract v2, K1) */}
                   {isRulesPending && endorsements && (
