@@ -62,17 +62,23 @@ Each member keeps their own key; nobody shares a secret. `zgg` below is shorthan
 ```sh
 # 1. each member, on their own machine; publish only "pubkey"
 zgg keygen aliya > aliya.key.json
-# 2. coordinator writes rules.json (members' pubkeys, threshold 2, recusals),
-#    gets its hash and puts it into decision.json as "rulesHash", then creates the bundle
+zgg keygen boris > boris.key.json
+zgg keygen dana  > dana.key.json
+# 2. coordinator writes rules.json and decision.json (copy the shape of
+#    fixtures/demo/rules.json and fixtures/demo/decision.json: put the members' pubkeys
+#    into rules.json, keep "v": 1 in decision.json), then gets the rules hash,
+#    sets it as "rulesHash" in decision.json and publishes it independently (grant page, chat)
 zgg rules-hash rules.json            # prints the 64-hex rulesHash
 zgg init --rules rules.json --decision decision.json --out bundle.json
-# publish that rulesHash somewhere independent (grant page, chat) before voting
 # 3. each voting member, own machine: endorse the rules, then sign the decision
 zgg sign-rules rules.json --key boris.key.json > boris.rules.json
 zgg sign decision.json    --key boris.key.json > boris.approval.json
-#    (same for dana)
+zgg sign-rules rules.json --key dana.key.json  > dana.rules.json
+zgg sign decision.json    --key dana.key.json  > dana.approval.json
 # 4. coordinator collects the files; endorsements are applied before votes
 zgg add-approval bundle.json boris.rules.json dana.rules.json boris.approval.json dana.approval.json --out bundle.2.json
+# 5. anyone: verify against the hash published in step 2
+read -r PUBLISHED_RULES_HASH         # paste the published 64-hex hash
 zgg verify bundle.2.json --expect-rules "$PUBLISHED_RULES_HASH"   # exit 0, approval-only
 ```
 
@@ -91,7 +97,7 @@ Without `--expect-rules` the result is marked *internal consistency only*: compa
 ## Model
 
 - **Rules**: members, ed25519 public keys, threshold 2, recusals. `rulesHash = sha256(JCS(rules))`, fixed in the journal before voting and endorsed by at least *threshold* members: each signs UTF-8 `zgg:rules:v1:` ‖ the 32 raw `rulesHash` bytes (domain-separated from decision signatures). Changing a recusal produces new rules, and old votes no longer count: only approvals recorded after the latest `rules-fixed` entry are counted, even if earlier rules are restored. Committee keys must be canonical, non-small-order ed25519 points; signatures are verified in strict (non-ZIP-215) mode.
-- **Decision**: `{grantId, milestoneId, rulesHash, network:"test", recipient, amountZat, memo}`. `decisionHash = sha256(JCS(decision))` per RFC 8785. Members sign the 32 raw hash bytes.
+- **Decision**: `{v:1, grantId, milestoneId, rulesHash, network:"test", recipient, amountZat, memo}`. `decisionHash = sha256(JCS(decision))` per RFC 8785. Members sign the 32 raw hash bytes.
 - **Quorum**: a signature is checked with the key registered for that member. Duplicates count once. Recused votes are shown but not counted. Votes are grouped by decision version. Quorum for two versions → **conflict, stop**. Fewer eligible members than the threshold → **unreachable**; the threshold is never lowered. A vote for a version missing from the bundle → blocked.
 - **Journal**: append-only and hash-chained (`seq`, `prevHash`). Rules, votes and requests come **only** from the journal. Payout status is derived from it: `rules-pending → voting → approved → request-open → sent (claimed) → closed`. A request is written to the journal **before** the link/QR is shown.
 

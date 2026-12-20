@@ -54,7 +54,7 @@ corepack pnpm dev
 | 3.2 | **Sign as Dana** | «Quorum reached», статус Approved |
 | 3.3 | **Edit a copy** → другой адрес (например, из `fixtures/demo/decision.tampered.json`) → сохранить | У копии 0 голосов, таблица разницы показывает поле `recipient` |
 | 3.4 | **Back to original** | Снова «Approved» |
-| 3.5 | **Open payment request** | Появляются ссылка `zcash:`, QR и блок «All checks passed» по пяти пунктам; memo начинается с `ZGG2;g=demo-grant;m=m1;d=` и содержит 64 hex-символа хеша |
+| 3.5 | **Open payment request** | Появляются ссылка `zcash:`, QR и блок «All checks passed» по шести пунктам (ZIP-321, сеть, Orchard, получатель, сумма, memo); memo начинается с `ZGG2;g=demo-grant;m=m1;d=` и содержит 64 hex-символа хеша |
 | 3.6 | Перезагрузить страницу | «Needs reconciliation»; кнопки нового запроса нет |
 | 3.7 | Ввести txid, поставить галочку **demo txid**, нажать «Mark as sent», затем **Close milestone** | Статус Closed, txid помечен demo |
 | 3.8 | Перезагрузить страницу | Closed; новый запрос невозможен |
