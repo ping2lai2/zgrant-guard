@@ -144,6 +144,7 @@ import {
   getOpenRequestDisabledReason,
   getPrimaryAction,
 } from './ux-guidance.ts';
+import type { StepId } from './ux-guidance.ts';
 import {
   formatDecisionValidationError,
   formatDemoEndorsementError,
@@ -210,6 +211,41 @@ function memberShortName(name: string): string {
 }
 
 type AppTranslate = (key: Key, args?: I18nArgs) => string;
+
+/**
+ * Role tabs that cannot act yet are locked until the flow reaches them:
+ * Treasurer opens after quorum, Recipient & auditor after payment is sent.
+ * Blocked (error) states keep every role reachable so their banners stay accessible.
+ */
+function getLockedRoles(status: PayoutStatus | undefined): ReadonlySet<RoleTab> {
+  switch (status) {
+    case 'approved':
+    case 'request-open':
+    case 'sent-claimed':
+      return new Set(['auditor']);
+    case 'closed':
+    case 'blocked':
+      return new Set();
+    default:
+      return new Set(['treasurer', 'auditor']);
+  }
+}
+
+/** Tooltip for a locked stepper step: which earlier step must finish first. */
+function lockedStepHint(stepId: StepId, t: AppTranslate): string {
+  switch (stepId) {
+    case 'votes':
+      return t('stepper.lockedAfterRules');
+    case 'request':
+      return t('stepper.lockedAfterVotes');
+    case 'sent':
+      return t('stepper.lockedAfterRequest');
+    case 'closed':
+      return t('stepper.lockedAfterSent');
+    default:
+      return '';
+  }
+}
 
 function voteStatusLabel(status: VoteStatus, t: AppTranslate): string {
   switch (status) {
@@ -1319,6 +1355,8 @@ function AppContent() {
       txidInput,
     ]
   );
+
+  const lockedRoles = useMemo(() => getLockedRoles(state?.status), [state?.status]);
 
   const committeePlainSummary = useMemo(
     () =>
@@ -3022,7 +3060,7 @@ function AppContent() {
         {/* EXPLICIT DEMO MODE BANNER */}
         {isDemoMode && (
           <Alert
-            color="zcash"
+            color="yellow"
             variant="light"
             className="zgg-demo-banner"
             role="status"
@@ -3084,17 +3122,9 @@ function AppContent() {
             <Stack gap="md">
               <Group justify="space-between" align="flex-start" wrap="wrap" gap="md">
                 <Stack gap={6} style={{ flex: '1 1 260px', minWidth: 0 }}>
-                  <Group gap={6}>
-                    <ShieldIcon size={14} />
-                    <Text
-                      size="xs"
-                      fw={700}
-                      tt="uppercase"
-                      style={{ letterSpacing: '0.07em', color: 'var(--mantine-color-zcash-light-color)' }}
-                    >
-                      {t('hero.eyebrow')}
-                    </Text>
-                  </Group>
+                  <Text size="xs" fw={600} tt="uppercase" c="dimmed" style={{ letterSpacing: '0.07em' }}>
+                    {t('hero.eyebrow')}
+                  </Text>
                   <Title order={2} size="h3">
                     {t('hero.headline')}
                   </Title>
@@ -3115,67 +3145,62 @@ function AppContent() {
               </Group>
 
               <Box className="zgg-hero-roles" aria-label={t('hero.ariaLabel')}>
-                <Paper withBorder radius="md" p="sm">
-                  <Group align="flex-start" gap="sm" wrap="nowrap">
-                    <ThemeIcon color="zcash" variant="light" size={36} radius="md">
-                      <CommitteeIcon size={19} />
-                    </ThemeIcon>
-                    <Stack gap={3} style={{ minWidth: 0 }}>
-                      <Text fw={700} size="sm">
-                        {t('hero.role1Title')}
-                      </Text>
-                      <Text size="xs" c="dimmed">
-                        {t('hero.role1Line')}
-                      </Text>
-                    </Stack>
-                  </Group>
-                </Paper>
+                <Box className="zgg-hero-role">
+                  <ThemeIcon color="gray" variant="light" size={32}>
+                    <CommitteeIcon size={17} />
+                  </ThemeIcon>
+                  <Stack gap={2} style={{ minWidth: 0 }}>
+                    <Text fw={600} size="sm">
+                      {t('hero.role1Title')}
+                    </Text>
+                    <Text size="xs" c="dimmed">
+                      {t('hero.role1Line')}
+                    </Text>
+                  </Stack>
+                </Box>
 
                 <span className="zgg-hero-arrow" aria-hidden="true">
                   <ArrowRightIcon size={18} />
                 </span>
 
-                <Paper withBorder radius="md" p="sm">
-                  <Group align="flex-start" gap="sm" wrap="nowrap">
-                    <ThemeIcon color="zcash" variant="light" size={36} radius="md">
-                      <TreasurerIcon size={19} />
-                    </ThemeIcon>
-                    <Stack gap={3} style={{ minWidth: 0 }}>
-                      <Text fw={700} size="sm">
-                        {t('hero.role2Title')}
-                      </Text>
-                      <Text size="xs" c="dimmed">
-                        {t('hero.role2Line')}
-                      </Text>
-                    </Stack>
-                  </Group>
-                </Paper>
+                <Box className="zgg-hero-role">
+                  <ThemeIcon color="gray" variant="light" size={32}>
+                    <TreasurerIcon size={17} />
+                  </ThemeIcon>
+                  <Stack gap={2} style={{ minWidth: 0 }}>
+                    <Text fw={600} size="sm">
+                      {t('hero.role2Title')}
+                    </Text>
+                    <Text size="xs" c="dimmed">
+                      {t('hero.role2Line')}
+                    </Text>
+                  </Stack>
+                </Box>
 
                 <span className="zgg-hero-arrow" aria-hidden="true">
                   <ArrowRightIcon size={18} />
                 </span>
 
-                <Paper withBorder radius="md" p="sm">
-                  <Group align="flex-start" gap="sm" wrap="nowrap">
-                    <ThemeIcon color="zcash" variant="light" size={36} radius="md">
-                      <AuditorIcon size={19} />
-                    </ThemeIcon>
-                    <Stack gap={3} style={{ minWidth: 0 }}>
-                      <Text fw={700} size="sm">
-                        {t('hero.role3Title')}
-                      </Text>
-                      <Text size="xs" c="dimmed">
-                        {t('hero.role3Line')}
-                      </Text>
-                    </Stack>
-                  </Group>
-                </Paper>
+                <Box className="zgg-hero-role">
+                  <ThemeIcon color="gray" variant="light" size={32}>
+                    <AuditorIcon size={17} />
+                  </ThemeIcon>
+                  <Stack gap={2} style={{ minWidth: 0 }}>
+                    <Text fw={600} size="sm">
+                      {t('hero.role3Title')}
+                    </Text>
+                    <Text size="xs" c="dimmed">
+                      {t('hero.role3Line')}
+                    </Text>
+                  </Stack>
+                </Box>
               </Box>
 
               <Group gap="sm">
                 <Button
                   type="button"
-                  variant="filled"
+                  variant="light"
+                  color="zcash"
                   leftSection={<PlayIcon size={14} />}
                   data-testid="start-guided-demo-btn"
                   onClick={handleStartGuidedDemo}
@@ -3206,10 +3231,18 @@ function AppContent() {
                     : targetRole === 'treasurer'
                       ? t('roles.stepTag.treasurer')
                       : t('roles.stepTag.auditor');
+                const locked = step.state === 'upcoming';
+                const lockHint = locked ? lockedStepHint(step.id, t) : undefined;
                 return (
                   <li
                     key={step.id}
-                    className={`zgg-step-item ${activeRole === targetRole ? 'step-in-active-role' : ''}`}
+                    className={[
+                      'zgg-step-item',
+                      activeRole === targetRole ? 'step-in-active-role' : '',
+                      locked ? 'step-locked' : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' ')}
                     data-testid={`step-${step.id}`}
                     data-step-state={step.state}
                     aria-current={step.state === 'current' ? 'step' : undefined}
@@ -3217,10 +3250,21 @@ function AppContent() {
                     <UnstyledButton
                       type="button"
                       className="zgg-step-btn"
-                      onClick={() => setActiveRole(targetRole)}
+                      aria-disabled={locked || undefined}
+                      tabIndex={locked ? -1 : undefined}
+                      title={lockHint}
+                      onClick={locked ? undefined : () => setActiveRole(targetRole)}
                     >
                       <span className="zgg-step-indicator" aria-hidden="true">
-                        {step.state === 'done' ? '✓' : step.state === 'blocked' ? '✕' : idx + 1}
+                        {step.state === 'done' ? (
+                          <CheckIcon size={12} strokeWidth={3} />
+                        ) : step.state === 'blocked' ? (
+                          <XCircleIcon size={13} />
+                        ) : locked ? (
+                          <LockIcon size={11} />
+                        ) : (
+                          idx + 1
+                        )}
                       </span>
                       <Stack gap={2} style={{ minWidth: 0 }}>
                         <Text
@@ -3281,7 +3325,8 @@ function AppContent() {
                 {activeRole !== recommendedRole && (
                   <Button
                     type="button"
-                    variant="filled"
+                    variant="light"
+                    color="zcash"
                     size="xs"
                     className="zgg-mobile-full"
                     rightSection={<ArrowRightIcon size={14} />}
@@ -3667,13 +3712,22 @@ function AppContent() {
               ] as const
             ).map((tab) => {
               const isNext = recommendedRole === tab.id;
+              const locked = lockedRoles.has(tab.id);
+              const lockTitle = locked
+                ? tab.id === 'treasurer'
+                  ? t('stepper.lockedAfterVotes')
+                  : t('stepper.lockedAfterSent')
+                : undefined;
               return (
                 <Tabs.Tab
                   key={tab.id}
                   value={tab.id}
                   id={`tab-${tab.id}`}
                   data-testid={`role-tab-${tab.id}`}
-                  className="zgg-role-tab"
+                  className={`zgg-role-tab ${locked ? 'role-locked' : ''}`}
+                  disabled={locked}
+                  aria-disabled={locked || undefined}
+                  title={lockTitle}
                 >
                   <Group align="flex-start" gap="sm" wrap="nowrap" className="zgg-role-tab-inner">
                     <ThemeIcon
@@ -3690,6 +3744,9 @@ function AppContent() {
                         <Text fw={700} size="sm" className="zgg-role-tab-title">
                           {tab.title}
                         </Text>
+                        {locked && (
+                          <LockIcon size={13} className="zgg-role-tab-lock" />
+                        )}
                         {isNext && (
                           <Badge
                             color="zcash"
@@ -3727,7 +3784,7 @@ function AppContent() {
                         size="xs"
                         fw={700}
                         tt="uppercase"
-                        style={{ color: 'var(--mantine-color-zcash-light-color)', letterSpacing: '0.06em' }}
+                        c="dimmed" style={{ letterSpacing: '0.06em' }}
                       >
                         {t('committee.kicker')}
                       </Text>
@@ -3777,8 +3834,10 @@ function AppContent() {
                         <Text size="sm">{t('committee.endorseExplain')}</Text>
                       </Alert>
 
-                      <Stack gap="xs">
-                        {endorsements.perMember.map(({ member, endorsed }) => {
+                      <Stack gap="xs" className="zgg-list-rows">
+                        {(() => {
+                          let endorsePrimaryAssigned = false;
+                          return endorsements.perMember.map(({ member, endorsed }) => {
                           const shortName = memberShortName(member.name);
                           const demoFixture = isDemoMode ? DEMO_KEYS[member.id] : undefined;
                           const keyCheck = isDemoMode
@@ -3795,7 +3854,9 @@ function AppContent() {
                             primaryAction === 'endorse-rules' &&
                             canEndorseRules &&
                             !endorsed &&
-                            keyCheck.ok;
+                            keyCheck.ok &&
+                            !endorsePrimaryAssigned;
+                          if (isEndorsePrimary) endorsePrimaryAssigned = true;
                           return (
                             <Paper
                               key={member.id}
@@ -3848,7 +3909,8 @@ function AppContent() {
                               </Group>
                             </Paper>
                           );
-                        })}
+                          });
+                        })()}
                       </Stack>
 
                       <Text size="xs" c="dimmed">
@@ -3968,8 +4030,10 @@ function AppContent() {
                       </Alert>
                     )}
 
-                    <Stack gap="xs">
-                      {latestRules.members.map((member) => {
+                    <Stack gap="xs" className="zgg-list-rows">
+                      {(() => {
+                        let signPrimaryAssigned = false;
+                        return latestRules.members.map((member) => {
                         const isRecused = recusedSet.has(member.id);
                         const shortName = memberShortName(member.name);
                         const demoFixture = isDemoMode ? DEMO_KEYS[member.id] : undefined;
@@ -3987,7 +4051,11 @@ function AppContent() {
                             ? keyCheck.reason
                             : signDisabledReason ?? undefined;
                         const isSignPrimary =
-                          primaryAction === 'sign-vote' && !isSignDisabled && !isRecused;
+                          primaryAction === 'sign-vote' &&
+                          !isSignDisabled &&
+                          !isRecused &&
+                          !signPrimaryAssigned;
+                        if (isSignPrimary) signPrimaryAssigned = true;
                         return (
                           <Paper
                             key={member.id}
@@ -4058,7 +4126,8 @@ function AppContent() {
                             </Group>
                           </Paper>
                         );
-                      })}
+                        });
+                      })()}
                     </Stack>
 
                     {signDisabledReason && (
@@ -4555,7 +4624,7 @@ function AppContent() {
                             </Text>
                           </Group>
                           <Table.ScrollContainer minWidth={480} className="zgg-table-scroll">
-                            <Table striped highlightOnHover withTableBorder className="zgg-responsive-table">
+                            <Table highlightOnHover withTableBorder className="zgg-responsive-table">
                               <Table.Thead>
                                 <Table.Tr>
                                   <Table.Th>{t('committee.diffField')}</Table.Th>
@@ -4628,7 +4697,7 @@ function AppContent() {
                     )}
 
                     <Table.ScrollContainer minWidth={480} className="zgg-table-scroll">
-                      <Table striped highlightOnHover withTableBorder className="zgg-responsive-table">
+                      <Table highlightOnHover withTableBorder className="zgg-responsive-table">
                         <Table.Thead>
                           <Table.Tr>
                             <Table.Th>{t('committee.tableNo')}</Table.Th>
@@ -4847,7 +4916,7 @@ function AppContent() {
                         size="xs"
                         fw={700}
                         tt="uppercase"
-                        style={{ color: 'var(--mantine-color-zcash-light-color)', letterSpacing: '0.06em' }}
+                        c="dimmed" style={{ letterSpacing: '0.06em' }}
                       >
                         {t('treasurer.kicker')}
                       </Text>
@@ -5509,7 +5578,7 @@ function AppContent() {
                         size="xs"
                         fw={700}
                         tt="uppercase"
-                        style={{ color: 'var(--mantine-color-zcash-light-color)', letterSpacing: '0.06em' }}
+                        c="dimmed" style={{ letterSpacing: '0.06em' }}
                       >
                         {t('verify.kicker')}
                       </Text>
@@ -5589,7 +5658,7 @@ function AppContent() {
                           size="xs"
                           fw={700}
                           tt="uppercase"
-                          style={{ color: 'var(--mantine-color-zcash-light-color)', letterSpacing: '0.06em' }}
+                          c="dimmed" style={{ letterSpacing: '0.06em' }}
                         >
                           {t('auditor.exportKicker')}
                         </Text>
@@ -5623,7 +5692,7 @@ function AppContent() {
                               size="xs"
                               fw={700}
                               tt="uppercase"
-                              style={{ color: 'var(--mantine-color-zcash-light-color)', letterSpacing: '0.06em' }}
+                              c="dimmed" style={{ letterSpacing: '0.06em' }}
                             >
                               {t('auditor.cliKicker')}
                             </Text>
