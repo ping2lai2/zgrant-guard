@@ -68,8 +68,8 @@ export const ru: Dictionary = {
 
   // demo banner
   'demo.banner.text': 'ДЕМО-режим — публичные тестовые ключи, только тестнет',
-  'demo.banner.hintBefore': 'Участники комитета совпадают с публичными ДЕМО-ключами. Используйте ',
-  'demo.banner.hintAfter': ' выше, чтобы создать реальный грант в тестнете со своими ключами ed25519.',
+  'demo.banner.hintBefore': 'Участники комитета совпадают с публичными ДЕМО-ключами. Откройте ',
+  'demo.banner.hintAfter': ' в разделе «Дополнительно» ниже, чтобы создать реальный грант в тестнете со своими ключами.',
 
   // action button labels
   'action.endorseAs': 'Утвердить правила как {name}',
@@ -116,8 +116,8 @@ export const ru: Dictionary = {
   // next-step guidance
   'next.prefix': 'Следующий шаг: ',
   'next.or': ' или ',
-  'next.treasurerSection': 'Раздел 2 (Казначей)',
-  'next.verifySection': 'Раздел 3',
+  'next.treasurerSection': 'Казначей',
+  'next.verifySection': 'Получатель и аудитор',
   'next.corruptReason': 'Ошибка целостности журнала: {reason}',
   'next.corrupt': 'При необходимости скачайте резервную копию, затем нажмите {reset}, чтобы восстановить чистый журнал.',
   'next.conflictReason': 'Конфликт: две разные версии решения набрали кворум — выплата остановлена.',
@@ -154,7 +154,9 @@ export const ru: Dictionary = {
 
   // committee section
   'committee.kicker': '1 · Комитет',
-  'committee.heading': 'Кворум и одобрения ({count} из {total})',
+  'committee.heading': 'Одобрение выплаты (нужно {count} из {total})',
+  'committee.helper': 'Участники комитета подписывают решение. Участники с конфликтом интересов не учитываются.',
+  'committee.decisionHelper': 'Проверьте получателя, сумму и мемо перед подписью. Любая правка создаёт новую копию с 0 голосов.',
   'committee.endorseExplain': 'Участники комитета должны утвердить текущие правила, прежде чем голоса начнут учитываться. Участники с самоотводом могут утверждать правила.',
   'committee.endorsedPill': 'Утверждено',
   'committee.awaitingSignaturePill': 'Ожидает подписи',
@@ -192,7 +194,7 @@ export const ru: Dictionary = {
   'committee.diffField': 'Поле',
   'committee.diffBefore': 'Было (оригинал)',
   'committee.diffAfter': 'Стало (изменённая копия)',
-  'committee.votesHeading': 'Записанные голоса (текущий период правил)',
+  'committee.votesHeading': 'Журнал голосов',
   'committee.eligibleCount': 'С правом голоса на этапе {milestone}: {count} из {total}',
   'committee.earlierVotesBefore': 'Прошлые периоды правил: ',
   'committee.earlierVotesStrong': '{count} в архиве ({word})',
@@ -219,6 +221,7 @@ export const ru: Dictionary = {
 
   // decision details
   'decision.amount': 'Сумма',
+  'decision.testnetNote': 'тестнет',
   'decision.zatNote': '({amount} zat · тестнет)',
   'decision.recipient': 'Получатель',
   'decision.memo': 'Мемо',
@@ -254,7 +257,7 @@ export const ru: Dictionary = {
   'editCopy.bindNote': 'Новая копия будет автоматически привязана к текущим правилам комитета.',
   'editCopy.sourceLabel': 'Источник: {label}',
   'editCopy.recipientLabel': 'Получатель (тестнет Orchard UA)',
-  'editCopy.amountLabel': 'Сумма (zat) — {formatted}',
+  'editCopy.amountLabel': 'Сумма (TAZ)',
   'editCopy.submit': 'Добавить изменённую копию',
 
   // advanced actions
@@ -305,7 +308,8 @@ export const ru: Dictionary = {
 
   // treasurer section
   'treasurer.kicker': '2 · Казначей',
-  'treasurer.heading': 'Запрос платежа и статус выплаты',
+  'treasurer.heading': 'Отправка одобренной выплаты',
+  'treasurer.helper': 'После одобрения откройте проверенную ссылку и QR-код для Zcash-кошелька, затем запишите ID транзакции.',
   'treasurer.blockedOpenTitle': 'Незакрытый запрос платежа в заблокированном состоянии — ссылка отключена',
   'treasurer.blockedOpenText': 'В журнале есть открытый запрос платежа без подтверждения оплаты, а действия по выплате заблокированы ошибками проверки (например, запрос v1, открытый без утверждения правил комитета). Создание нового гранта заблокировано, чтобы этот запрос не был утерян.',
   'treasurer.blockedOpenFooterBefore': 'Сначала экспортируйте бандл, проверьте в кошельке, отправлены ли средства, и только после сохранения доказательств используйте ',
@@ -333,14 +337,14 @@ export const ru: Dictionary = {
   'treasurer.copyUriButton': 'Копировать URI',
   'treasurer.copyMemoButton': 'Копировать мемо',
   'treasurer.allChecksPassed': 'Все проверки пройдены',
-  'treasurer.reconcilePassedNote': 'Независимая проверка ZIP-321 подтвердила адрес, точную сумму и мемо.',
+  'treasurer.reconcilePassedNote': 'Проверены адрес получателя, точная сумма и отпечаток решения в мемо.',
   'treasurer.reconcileTechTitle': 'Независимая сверка ZIP-321',
   'treasurer.passedCount': '{count} из {total} пройдено',
   'treasurer.mismatchDetected': 'Обнаружено несоответствие',
   'treasurer.hiddenTitle': 'Ссылка и QR скрыты — сверка ZIP-321 не пройдена',
   'treasurer.hiddenProblems': 'Обнаруженные проблемы: {problems}.',
   'treasurer.hiddenFallback': 'Открытый запрос платежа не удалось сверить с одобренным решением.',
-  'treasurer.recordPayment': 'Записать платёж (paid-claimed)',
+  'treasurer.recordPayment': 'Записать отправленный платёж',
   'treasurer.txidLabel': 'ID транзакции (txid)',
   'treasurer.demoTxidPlaceholder': 'например demo-tx-001',
   'treasurer.txidPlaceholder': '64-значный hex-txid тестнета (0-9, a-f)',
@@ -356,7 +360,7 @@ export const ru: Dictionary = {
   'treasurer.cancelButton': 'Отменить запрос',
   'treasurer.cancelNoRequest': 'Нет открытого запроса для отмены.',
   'treasurer.cancelNeedReason': 'Сначала укажите причину отмены.',
-  'treasurer.approvedTitle': 'Одобренное решение готово к ZIP-321-запросу платежа',
+  'treasurer.approvedTitle': 'Одобренная выплата готова к отправке в Zcash-кошельке',
   'treasurer.amountMeta': 'Сумма: ',
   'treasurer.recipientMeta': 'Получатель: ',
   'treasurer.approvedHashLabel': 'Одобренный decisionHash',
@@ -378,6 +382,7 @@ export const ru: Dictionary = {
   // verify memo section
   'verify.kicker': '3 · Проверка мемо',
   'verify.heading': 'Проверка отпечатка мемо кошелька',
+  'verify.helper': 'Вставьте мемо из Zcash-кошелька получателя, чтобы подтвердить соответствие одобренному решению комитета.',
   'verify.label': 'Вставьте мемо из кошелька получателя',
   'verify.matchesApproved': 'Мемо совпадает с одобренным решением',
   'verify.matchesSelected': 'Мемо совпадает с выбранным решением (ещё не одобрено)',
@@ -666,12 +671,62 @@ export const ru: Dictionary = {
   'verdict.conflict': 'Конфликт решений — выплата остановлена',
   'verdict.unreachable': 'Кворум недостижим — порог никогда не снижается',
   'verdict.stopped': '{count} из {threshold} — выплата остановлена',
-  'firstDecision.unreachable': 'Создано первое решение {hash} ({amount} zat). На этом этапе кворум недостижим ({eligible} с правом голоса при пороге {threshold}) — подписание заблокировано.',
-  'firstDecision.blocked': 'Создано первое решение {hash} ({amount} zat). Выплата заблокирована — подписание недоступно.',
-  'firstDecision.endorse': 'Создано первое решение {hash} ({amount} zat). Участники комитета должны утвердить правила, прежде чем голоса начнут учитываться.',
-  'firstDecision.sign': 'Создано первое решение {hash} ({amount} zat). Участники комитета могут подписывать.',
-  'firstDecision.status': 'Создано первое решение {hash} ({amount} zat). Текущий статус: {status}.',
+  'firstDecision.unreachable': 'Создано первое решение {hash} ({amount}). На этом этапе кворум недостижим ({eligible} с правом голоса при пороге {threshold}) — подписание заблокировано.',
+  'firstDecision.blocked': 'Создано первое решение {hash} ({amount}). Выплата заблокирована — подписание недоступно.',
+  'firstDecision.endorse': 'Создано первое решение {hash} ({amount}). Участники комитета должны утвердить правила, прежде чем голоса начнут учитываться.',
+  'firstDecision.sign': 'Создано первое решение {hash} ({amount}). Участники комитета могут подписывать.',
+  'firstDecision.status': 'Создано первое решение {hash} ({amount}). Текущий статус: {status}.',
 
   // QR aria label
   'qr.label': 'QR-код ZIP-321-запроса платежа',
+
+  // intro / hero
+  'hero.ariaLabel': 'Как работает ZGrant Guard',
+  'hero.eyebrow': 'Управление приватным казначейством · Zcash Testnet',
+  'hero.headline': 'Докажите, кто одобрил выплату именно этой суммы именно этому получателю — при сохранении приватности платежа.',
+  'hero.subline': 'Голоса с конфликтом интересов не учитываются, правки обнуляют старые подписи, а приватный мемо связывает платёж с одобренным решением.',
+  'hero.role1Title': '1. Комитет',
+  'hero.role1Line': 'Одобряет выплату (2 из 3). Участники с конфликтом интересов не учитываются.',
+  'hero.role2Title': '2. Казначей',
+  'hero.role2Line': 'Оплачивает проверенный ZIP-321-запрос, в приватном мемо которого записан хэш решения.',
+  'hero.role3Title': '3. Получатель и аудитор',
+  'hero.role3Line': 'Сверяет мемо из кошелька с решением и проверяет бандл офлайн.',
+  'hero.startDemo': 'Запустить демо по шагам',
+  'hero.hideOverview': 'Свернуть обзор',
+  'hero.showOverview': 'Показать обзор',
+  'hero.collapsedSummary': 'Как это работает: Комитет одобряет (2 из 3) → Казначей оплачивает проверенный запрос → Получатель и аудитор проверяют мемо и бандл.',
+
+  // role tabs & navigation
+  'roles.tablistAria': 'Рабочая область по ролям',
+  'roles.nextBadge': 'Следующий шаг',
+  'roles.jumpToRole': 'Перейти: {role}',
+  'roles.committee.title': 'Комитет',
+  'roles.committee.subtitle': 'Правила, решение, голоса и самоотвод',
+  'roles.treasurer.title': 'Казначей',
+  'roles.treasurer.subtitle': 'Запрос платежа, QR и статус выплаты',
+  'roles.auditor.title': 'Получатель и аудитор',
+  'roles.auditor.subtitle': 'Проверка мемо, экспорт и CLI',
+  'roles.stepTag.committee': 'Комитет',
+  'roles.stepTag.treasurer': 'Казначей',
+  'roles.stepTag.auditor': 'Аудитор',
+
+  // auditor panel (export + zgg verify)
+  'auditor.exportKicker': '3 · Бандл доказательств',
+  'auditor.exportHeading': 'Экспорт подписанного бандла',
+  'auditor.exportBody': 'Скачайте автономный JSON-файл с правилами, голосами комитета и запросом платежа для офлайн-проверки. Валидный бандл доказывает, кто одобрил запрос, но не поступление средств в сети.',
+  'auditor.cliKicker': 'Офлайн-проверка',
+  'auditor.cliHeading': 'Проверка через CLI zgg',
+  'auditor.cliBody': 'Запустите эту команду локально с экспортированным файлом и хэшем правил, опубликованным до голосования. Код выхода 0 означает, что кворум, запрос и хэш мемо совпадают.',
+  'auditor.cliCopyButton': 'Копировать команду',
+  'auditor.cliExitLegend': 'Коды выхода: 0 ок · 1 проверка не пройдена · 2 файл повреждён или неверные аргументы',
+
+  // advanced area
+  'advanced.areaTitle': 'Дополнительно — реальные ключи, импорт, новый грант и технические детали',
+  'advanced.areaHint': 'Подписание своим ключом, импорт бандла, создание своего гранта и просмотр сырого журнала.',
+  'advanced.areaPillDemo': 'Необязательно в демо',
+  'advanced.areaPillReal': 'Реальный режим',
+  'advanced.grantToolsHeading': 'Управление грантом и бандлом',
+  'advanced.grantToolsHelp': 'Создайте грант с публичными ключами вашего комитета или импортируйте/экспортируйте файл бандла.',
+  'advanced.keyToolsHeading': 'Ключи комитета и внешние подписи',
+  'advanced.keyToolsHelp': 'Подпишите в памяти своим ключом или вставьте JSON подписи, созданной офлайн через CLI.',
 };

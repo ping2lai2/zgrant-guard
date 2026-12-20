@@ -65,8 +65,8 @@ export const en = {
 
   // demo banner
   'demo.banner.text': 'DEMO mode — public test keys, testnet only',
-  'demo.banner.hintBefore': 'Committee members match the public DEMO fixture keys. Use ',
-  'demo.banner.hintAfter': ' above to create a real testnet grant with your own ed25519 keys.',
+  'demo.banner.hintBefore': 'Committee members match the public DEMO fixture keys. Open ',
+  'demo.banner.hintAfter': ' in Advanced below to create a real testnet grant with your own keys.',
 
   // action button labels (reused in next-step texts and titles)
   'action.endorseAs': 'Endorse rules as {name}',
@@ -113,8 +113,8 @@ export const en = {
   // next-step guidance
   'next.prefix': 'Next step: ',
   'next.or': ' or ',
-  'next.treasurerSection': 'Section 2 (Treasurer)',
-  'next.verifySection': 'Section 3',
+  'next.treasurerSection': 'Treasurer',
+  'next.verifySection': 'Recipient & auditor',
   'next.corruptReason': 'Journal integrity error: {reason}',
   'next.corrupt': 'Download a raw backup if needed, then click {reset} to restore a clean journal.',
   'next.conflictReason': 'Conflict: two different decision versions both reached quorum — payout stopped.',
@@ -151,7 +151,9 @@ export const en = {
 
   // committee section
   'committee.kicker': '1 · Committee',
-  'committee.heading': 'Quorum & Approvals ({count} of {total})',
+  'committee.heading': 'Approve the payout ({count} of {total} required)',
+  'committee.helper': 'Committee members sign the decision. Members with a conflict are not counted.',
+  'committee.decisionHelper': 'Check the recipient, amount, and memo before signing. Any edit creates a fresh copy with 0 votes.',
   'committee.endorseExplain': 'Committee members must endorse the current rules before decision approvals count. Recused members may still endorse rules.',
   'committee.endorsedPill': 'Endorsed',
   'committee.awaitingSignaturePill': 'Awaiting signature',
@@ -189,7 +191,7 @@ export const en = {
   'committee.diffField': 'Field',
   'committee.diffBefore': 'Before (original)',
   'committee.diffAfter': 'After (modified copy)',
-  'committee.votesHeading': 'Recorded votes (current rules period)',
+  'committee.votesHeading': 'Vote log',
   'committee.eligibleCount': 'Eligible on {milestone}: {count} of {total}',
   'committee.earlierVotesBefore': 'Earlier rules period(s): ',
   'committee.earlierVotesStrong': '{count} archived {word}',
@@ -216,6 +218,7 @@ export const en = {
 
   // decision details
   'decision.amount': 'Amount',
+  'decision.testnetNote': 'testnet',
   'decision.zatNote': '({amount} zat · testnet)',
   'decision.recipient': 'Recipient',
   'decision.memo': 'Memo',
@@ -251,7 +254,7 @@ export const en = {
   'editCopy.bindNote': 'The new copy will automatically bind to the current committee rules.',
   'editCopy.sourceLabel': 'Source: {label}',
   'editCopy.recipientLabel': 'Recipient (testnet Orchard UA)',
-  'editCopy.amountLabel': 'Amount (zat) — {formatted}',
+  'editCopy.amountLabel': 'Amount (TAZ)',
   'editCopy.submit': 'Add modified copy',
 
   // advanced actions
@@ -302,7 +305,8 @@ export const en = {
 
   // treasurer section
   'treasurer.kicker': '2 · Treasurer',
-  'treasurer.heading': 'Payment Request & Payout Status',
+  'treasurer.heading': 'Send the approved payout',
+  'treasurer.helper': 'Once approved, open a checked payment link and QR code for your Zcash wallet, then record the transaction ID.',
   'treasurer.blockedOpenTitle': 'Unresolved payment request in blocked state — link disabled',
   'treasurer.blockedOpenText': 'This journal has an open payment request with no recorded payment claim, and payout actions are blocked by verification errors (for example, a legacy v1 request opened without committee rules endorsements). Starting a new grant is locked so this open request is not silently discarded.',
   'treasurer.blockedOpenFooterBefore': 'Export the bundle first, verify with your wallet whether funds were sent, then use ',
@@ -330,14 +334,14 @@ export const en = {
   'treasurer.copyUriButton': 'Copy URI',
   'treasurer.copyMemoButton': 'Copy memo',
   'treasurer.allChecksPassed': 'All checks passed',
-  'treasurer.reconcilePassedNote': 'Independent ZIP-321 check verified address, exact amount, and memo.',
+  'treasurer.reconcilePassedNote': 'Checked recipient address, exact amount, and decision fingerprint in the memo.',
   'treasurer.reconcileTechTitle': 'ZIP-321 independent reconciliation',
   'treasurer.passedCount': '{count} of {total} passed',
   'treasurer.mismatchDetected': 'Mismatch detected',
   'treasurer.hiddenTitle': 'Payment link and QR hidden — ZIP-321 reconciliation failed',
   'treasurer.hiddenProblems': 'Detected problems: {problems}.',
   'treasurer.hiddenFallback': 'The open payment request could not be reconciled against the approved decision.',
-  'treasurer.recordPayment': 'Record payment (paid-claimed)',
+  'treasurer.recordPayment': 'Record sent payment',
   'treasurer.txidLabel': 'Transaction ID (txid)',
   'treasurer.demoTxidPlaceholder': 'e.g. demo-tx-001',
   'treasurer.txidPlaceholder': '64-character hex testnet txid (0-9, a-f)',
@@ -353,7 +357,7 @@ export const en = {
   'treasurer.cancelButton': 'Cancel request',
   'treasurer.cancelNoRequest': 'No open request to cancel.',
   'treasurer.cancelNeedReason': 'Enter a cancellation reason first.',
-  'treasurer.approvedTitle': 'Approved decision ready for ZIP-321 payment request',
+  'treasurer.approvedTitle': 'Approved payout ready for your Zcash wallet',
   'treasurer.amountMeta': 'Amount: ',
   'treasurer.recipientMeta': 'Recipient: ',
   'treasurer.approvedHashLabel': 'Approved decisionHash',
@@ -375,6 +379,7 @@ export const en = {
   // verify memo section
   'verify.kicker': '3 · Verify Memo',
   'verify.heading': 'Check Wallet Memo Fingerprint',
+  'verify.helper': 'Paste the memo from the recipient’s Zcash wallet to confirm it matches the committee’s approved decision.',
   'verify.label': 'Paste the memo from the recipient’s wallet',
   'verify.matchesApproved': 'Memo matches the approved decision',
   'verify.matchesSelected': 'Memo matches the selected decision (not yet approved)',
@@ -663,14 +668,64 @@ export const en = {
   'verdict.conflict': 'Conflict of decisions — payout stopped',
   'verdict.unreachable': 'Quorum unreachable — threshold is never lowered',
   'verdict.stopped': '{count} of {threshold} — payout stopped',
-  'firstDecision.unreachable': 'Created first decision {hash} ({amount} zat). Quorum is unreachable on this milestone ({eligible} eligible for threshold {threshold}) — signing is blocked.',
-  'firstDecision.blocked': 'Created first decision {hash} ({amount} zat). Payout is currently blocked — no signing actions are allowed.',
-  'firstDecision.endorse': 'Created first decision {hash} ({amount} zat). Committee members must endorse the rules before approvals count.',
-  'firstDecision.sign': 'Created first decision {hash} ({amount} zat). Committee members can now sign.',
-  'firstDecision.status': 'Created first decision {hash} ({amount} zat). Current status: {status}.',
+  'firstDecision.unreachable': 'Created first decision {hash} ({amount}). Quorum is unreachable on this milestone ({eligible} eligible for threshold {threshold}) — signing is blocked.',
+  'firstDecision.blocked': 'Created first decision {hash} ({amount}). Payout is currently blocked — no signing actions are allowed.',
+  'firstDecision.endorse': 'Created first decision {hash} ({amount}). Committee members must endorse the rules before approvals count.',
+  'firstDecision.sign': 'Created first decision {hash} ({amount}). Committee members can now sign.',
+  'firstDecision.status': 'Created first decision {hash} ({amount}). Current status: {status}.',
 
   // QR aria label
   'qr.label': 'ZIP-321 payment request QR code',
+
+  // intro / hero
+  'hero.ariaLabel': 'How ZGrant Guard works',
+  'hero.eyebrow': 'Private Treasury Governance · Zcash Testnet',
+  'hero.headline': 'Prove who authorized paying this exact amount to this exact recipient — while the payment stays private.',
+  'hero.subline': 'Conflicts of interest are excluded automatically, edits void old votes, and the shielded memo links the payout straight back to the approved decision.',
+  'hero.role1Title': '1. Committee',
+  'hero.role1Line': 'Approves the payout (2 of 3). Members with a conflict of interest are not counted.',
+  'hero.role2Title': '2. Treasurer',
+  'hero.role2Line': 'Pays a checked ZIP-321 request whose shielded memo carries the decision hash.',
+  'hero.role3Title': '3. Recipient & auditor',
+  'hero.role3Line': 'Matches the wallet memo to the approved decision and verifies the bundle offline.',
+  'hero.startDemo': 'Start guided demo',
+  'hero.hideOverview': 'Hide overview',
+  'hero.showOverview': 'Show overview',
+  'hero.collapsedSummary': 'How it works: Committee approves (2 of 3) → Treasurer pays checked link → Recipient & auditor check memo & bundle.',
+
+  // role tabs & navigation
+  'roles.tablistAria': 'Role workspace',
+  'roles.nextBadge': 'Acts next',
+  'roles.jumpToRole': 'Go to {role}',
+  'roles.committee.title': 'Committee',
+  'roles.committee.subtitle': 'Rules, decision, voting & recusal',
+  'roles.treasurer.title': 'Treasurer',
+  'roles.treasurer.subtitle': 'Payment link, QR & payout status',
+  'roles.auditor.title': 'Recipient & auditor',
+  'roles.auditor.subtitle': 'Memo check, export & CLI verify',
+  'roles.stepTag.committee': 'Committee',
+  'roles.stepTag.treasurer': 'Treasurer',
+  'roles.stepTag.auditor': 'Auditor',
+
+  // auditor panel (export + zgg verify)
+  'auditor.exportKicker': '3 · Proof bundle',
+  'auditor.exportHeading': 'Export signed decision bundle',
+  'auditor.exportBody': 'Download a self-contained JSON record of the rules, committee votes, and payment request for offline audit. A valid bundle proves who authorized the request, not that funds arrived on-chain.',
+  'auditor.cliKicker': 'Offline verification',
+  'auditor.cliHeading': 'Verify with the zgg CLI',
+  'auditor.cliBody': 'Run this command locally against the exported file and the rules hash published before voting. Exit 0 means quorum, payment request, and memo hash all check out.',
+  'auditor.cliCopyButton': 'Copy command',
+  'auditor.cliExitLegend': 'Exit codes: 0 valid · 1 verification failed · 2 corrupt file or usage error',
+
+  // advanced area
+  'advanced.areaTitle': 'Advanced — Real-mode keys, import, new grant & technical details',
+  'advanced.areaHint': 'Use your own keys, import a bundle, start a custom grant, or inspect the raw journal.',
+  'advanced.areaPillDemo': 'Optional in demo',
+  'advanced.areaPillReal': 'Real mode',
+  'advanced.grantToolsHeading': 'Grant & bundle tools',
+  'advanced.grantToolsHelp': 'Create a grant with your own committee public keys, or import/export a signed bundle file.',
+  'advanced.keyToolsHeading': 'Committee keys & external signatures',
+  'advanced.keyToolsHelp': 'Sign in memory with your own key, or paste a signature JSON generated offline with the CLI.',
 } as const;
 
 export type Dictionary = { [K in keyof typeof en]: Phrase };

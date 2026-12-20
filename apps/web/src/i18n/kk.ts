@@ -67,8 +67,8 @@ export const kk: Dictionary = {
 
   // demo banner
   'demo.banner.text': 'ДЕМО режимі — ашық тест кілттері, тек тестнет',
-  'demo.banner.hintBefore': 'Комиссия мүшелері ашық ДЕМО кілттеріне сәйкес келеді. Өз ed25519 кілттеріңізбен нақты тестнет грантын жасау үшін жоғарыдағы ',
-  'demo.banner.hintAfter': ' пайдаланыңыз.',
+  'demo.banner.hintBefore': 'Комиссия мүшелері ашық ДЕМО кілттеріне сәйкес келеді. Өз кілттеріңізбен нақты тестнет грантын жасау үшін төмендегі «Қосымша» бөлімінде ',
+  'demo.banner.hintAfter': ' ашыңыз.',
 
   // action button labels
   'action.endorseAs': '{name} ретінде ережелерді мақұлдау',
@@ -115,8 +115,8 @@ export const kk: Dictionary = {
   // next-step guidance
   'next.prefix': 'Келесі қадам: ',
   'next.or': ' немесе ',
-  'next.treasurerSection': '2-бөлім (Қазынашы)',
-  'next.verifySection': '3-бөлім',
+  'next.treasurerSection': 'Қазынашы',
+  'next.verifySection': 'Алушы және аудитор',
   'next.corruptReason': 'Журнал тұтастығының қатесі: {reason}',
   'next.corrupt': 'Қажет болса, резервтік көшірмені жүктеп алыңыз, содан кейін таза журналды қалпына келтіру үшін {reset} басыңыз.',
   'next.conflictReason': 'Қақтығыс: шешімнің екі түрлі нұсқасы да кворумға жетті — төлем тоқтатылды.',
@@ -153,7 +153,9 @@ export const kk: Dictionary = {
 
   // committee section
   'committee.kicker': '1 · Комиссия',
-  'committee.heading': 'Кворум және мақұлдаулар ({count} / {total})',
+  'committee.heading': 'Төлемді мақұлдау ({total} мүшеден {count} қажет)',
+  'committee.helper': 'Комиссия мүшелері шешімге қол қояды. Мүдделер қақтығысы бар мүшелер есептелмейді.',
+  'committee.decisionHelper': 'Қол қоймас бұрын алушыны, соманы және мемоны тексеріңіз. Кез келген өзгерту 0 дауысы бар жаңа көшірме жасайды.',
   'committee.endorseExplain': 'Дауыстар есептелуі үшін комиссия мүшелері алдымен ағымдағы ережелерді мақұлдауы керек. Қатысудан бас тартқан мүшелер де ережелерді мақұлдай алады.',
   'committee.endorsedPill': 'Мақұлданды',
   'committee.awaitingSignaturePill': 'Қолтаңба күтілуде',
@@ -191,7 +193,7 @@ export const kk: Dictionary = {
   'committee.diffField': 'Өріс',
   'committee.diffBefore': 'Бұрын (түпнұсқа)',
   'committee.diffAfter': 'Кейін (өзгертілген көшірме)',
-  'committee.votesHeading': 'Жазылған дауыстар (ағымдағы ереже кезеңі)',
+  'committee.votesHeading': 'Дауыстар журналы',
   'committee.eligibleCount': '{milestone} кезеңінде құқығы бар: {count} / {total}',
   'committee.earlierVotesBefore': 'Алдыңғы ереже кезеңдері: ',
   'committee.earlierVotesStrong': '{count} мұрағатталған {word}',
@@ -218,6 +220,7 @@ export const kk: Dictionary = {
 
   // decision details
   'decision.amount': 'Сома',
+  'decision.testnetNote': 'тестнет',
   'decision.zatNote': '({amount} zat · тестнет)',
   'decision.recipient': 'Алушы',
   'decision.memo': 'Мемо',
@@ -253,7 +256,7 @@ export const kk: Dictionary = {
   'editCopy.bindNote': 'Жаңа көшірме ағымдағы комиссия ережелеріне автоматты түрде байланады.',
   'editCopy.sourceLabel': 'Қайнар көз: {label}',
   'editCopy.recipientLabel': 'Алушы (тестнет Orchard UA)',
-  'editCopy.amountLabel': 'Сома (zat) — {formatted}',
+  'editCopy.amountLabel': 'Сома (TAZ)',
   'editCopy.submit': 'Өзгертілген көшірмені қосу',
 
   // advanced actions
@@ -304,7 +307,8 @@ export const kk: Dictionary = {
 
   // treasurer section
   'treasurer.kicker': '2 · Қазынашы',
-  'treasurer.heading': 'Төлем сұрауы және төлем мәртебесі',
+  'treasurer.heading': 'Мақұлданған төлемді жіберу',
+  'treasurer.helper': 'Мақұлданғаннан кейін Zcash әмиянына арналған тексерілген сілтеме мен QR-кодты ашып, транзакция ID-ін енгізіңіз.',
   'treasurer.blockedOpenTitle': 'Бұғатталған күйдегі шешілмеген төлем сұрауы — сілтеме өшірілген',
   'treasurer.blockedOpenText': 'Бұл журналда төлем растауынсыз ашық төлем сұрауы бар, ал төлем әрекеттері тексеру қателерімен бұғатталған (мысалы, комиссия ережелері мақұлданбай ашылған ескі v1 сұрауы). Бұл ашық сұрау жоғалып кетпеуі үшін жаңа грант бастау құлыпталған.',
   'treasurer.blockedOpenFooterBefore': 'Алдымен бандлды экспорттаңыз, қаражат жіберілгенін әмияннан тексеріңіз, содан кейін дәлелді сақтап болған соң ғана ',
@@ -332,14 +336,14 @@ export const kk: Dictionary = {
   'treasurer.copyUriButton': 'URI көшіру',
   'treasurer.copyMemoButton': 'Мемоны көшіру',
   'treasurer.allChecksPassed': 'Барлық тексерулер өтті',
-  'treasurer.reconcilePassedNote': 'Тәуелсіз ZIP-321 тексеруі мекенжайды, нақты соманы және мемоны растады.',
+  'treasurer.reconcilePassedNote': 'Алушы мекенжайы, нақты сома және мемодағы шешім саусақ ізі тексерілді.',
   'treasurer.reconcileTechTitle': 'ZIP-321 тәуелсіз салыстыруы',
   'treasurer.passedCount': '{count} / {total} өтті',
   'treasurer.mismatchDetected': 'Сәйкессіздік табылды',
   'treasurer.hiddenTitle': 'Төлем сілтемесі мен QR жасырылды — ZIP-321 салыстыруы сәтсіз',
   'treasurer.hiddenProblems': 'Табылған мәселелер: {problems}.',
   'treasurer.hiddenFallback': 'Ашық төлем сұрауын мақұлданған шешіммен салыстыру мүмкін болмады.',
-  'treasurer.recordPayment': 'Төлемді жазу (paid-claimed)',
+  'treasurer.recordPayment': 'Жіберілген төлемді жазу',
   'treasurer.txidLabel': 'Транзакция ID (txid)',
   'treasurer.demoTxidPlaceholder': 'мысалы demo-tx-001',
   'treasurer.txidPlaceholder': '64 таңбалы тестнет hex txid (0-9, a-f)',
@@ -355,7 +359,7 @@ export const kk: Dictionary = {
   'treasurer.cancelButton': 'Сұрауды болдырмау',
   'treasurer.cancelNoRequest': 'Болдырмайтын ашық сұрау жоқ.',
   'treasurer.cancelNeedReason': 'Алдымен болдырмау себебін енгізіңіз.',
-  'treasurer.approvedTitle': 'Мақұлданған шешім ZIP-321 төлем сұрауына дайын',
+  'treasurer.approvedTitle': 'Мақұлданған төлем Zcash әмиянына дайын',
   'treasurer.amountMeta': 'Сома: ',
   'treasurer.recipientMeta': 'Алушы: ',
   'treasurer.approvedHashLabel': 'Мақұлданған decisionHash',
@@ -377,6 +381,7 @@ export const kk: Dictionary = {
   // verify memo section
   'verify.kicker': '3 · Мемоны тексеру',
   'verify.heading': 'Әмиян мемосының саусақ ізін тексеру',
+  'verify.helper': 'Комиссия мақұлдаған шешімге сәйкестігін растау үшін алушының Zcash әмиянындағы мемоны қойыңыз.',
   'verify.label': 'Алушының әмиянынан мемоны қойыңыз',
   'verify.matchesApproved': 'Мемо мақұлданған шешімге сәйкес келеді',
   'verify.matchesSelected': 'Мемо таңдалған шешімге сәйкес келеді (әлі мақұлданбаған)',
@@ -665,12 +670,62 @@ export const kk: Dictionary = {
   'verdict.conflict': 'Шешімдер қақтығысы — төлем тоқтатылды',
   'verdict.unreachable': 'Кворумға қол жетпейді — шек ешқашан төмендетілмейді',
   'verdict.stopped': '{count} / {threshold} — төлем тоқтатылды',
-  'firstDecision.unreachable': 'Бірінші шешім жасалды: {hash} ({amount} zat). Бұл кезеңде кворумға қол жетпейді ({threshold} шегі үшін {eligible} құқығы бар) — қол қою бұғатталған.',
-  'firstDecision.blocked': 'Бірінші шешім жасалды: {hash} ({amount} zat). Төлем қазір бұғатталған — қол қою әрекеттеріне рұқсат жоқ.',
-  'firstDecision.endorse': 'Бірінші шешім жасалды: {hash} ({amount} zat). Дауыстар есептелуі үшін комиссия мүшелері ережелерді мақұлдауы керек.',
-  'firstDecision.sign': 'Бірінші шешім жасалды: {hash} ({amount} zat). Комиссия мүшелері енді қол қоя алады.',
-  'firstDecision.status': 'Бірінші шешім жасалды: {hash} ({amount} zat). Ағымдағы мәртебе: {status}.',
+  'firstDecision.unreachable': 'Бірінші шешім жасалды: {hash} ({amount}). Бұл кезеңде кворумға қол жетпейді ({threshold} шегі үшін {eligible} құқығы бар) — қол қою бұғатталған.',
+  'firstDecision.blocked': 'Бірінші шешім жасалды: {hash} ({amount}). Төлем қазір бұғатталған — қол қою әрекеттеріне рұқсат жоқ.',
+  'firstDecision.endorse': 'Бірінші шешім жасалды: {hash} ({amount}). Дауыстар есептелуі үшін комиссия мүшелері ережелерді мақұлдауы керек.',
+  'firstDecision.sign': 'Бірінші шешім жасалды: {hash} ({amount}). Комиссия мүшелері енді қол қоя алады.',
+  'firstDecision.status': 'Бірінші шешім жасалды: {hash} ({amount}). Ағымдағы мәртебе: {status}.',
 
   // QR aria label
   'qr.label': 'ZIP-321 төлем сұрауының QR коды',
+
+  // intro / hero
+  'hero.ariaLabel': 'ZGrant Guard қалай жұмыс істейді',
+  'hero.eyebrow': 'Құпия қазынаны басқару · Zcash Testnet',
+  'hero.headline': 'Дәл осы соманы дәл осы алушыға төлеуді кім мақұлдағанын дәлелдеңіз — төлемнің өзі құпия болып қалады.',
+  'hero.subline': 'Мүдделер қақтығысы бар дауыстар есептелмейді, өзгертулер ескі дауыстарды жояды, ал қорғалған мемо төлемді мақұлданған шешіммен байланыстырады.',
+  'hero.role1Title': '1. Комиссия',
+  'hero.role1Line': 'Төлемді мақұлдайды (3-тен 2). Мүдделер қақтығысы бар мүшелер есептелмейді.',
+  'hero.role2Title': '2. Қазынашы',
+  'hero.role2Line': 'Қорғалған мемосында шешім хэші бар тексерілген ZIP-321 сұрауын төлейді.',
+  'hero.role3Title': '3. Алушы және аудитор',
+  'hero.role3Line': 'Әмиян мемосын шешіммен салыстырып, бандлды офлайн тексереді.',
+  'hero.startDemo': 'Қадамдық демоны бастау',
+  'hero.hideOverview': 'Шолуды жасыру',
+  'hero.showOverview': 'Шолуды көрсету',
+  'hero.collapsedSummary': 'Қалай жұмыс істейді: Комиссия мақұлдайды (3-тен 2) → Қазынашы тексерілген сұрауды төлейді → Алушы мен аудитор мемо мен бандлды тексереді.',
+
+  // role tabs & navigation
+  'roles.tablistAria': 'Рөлдер бойынша жұмыс аймағы',
+  'roles.nextBadge': 'Келесі әрекет',
+  'roles.jumpToRole': 'Өту: {role}',
+  'roles.committee.title': 'Комиссия',
+  'roles.committee.subtitle': 'Ережелер, шешім, дауыс және бас тарту',
+  'roles.treasurer.title': 'Қазынашы',
+  'roles.treasurer.subtitle': 'Төлем сілтемесі, QR және төлем күйі',
+  'roles.auditor.title': 'Алушы және аудитор',
+  'roles.auditor.subtitle': 'Мемо тексеру, экспорт және CLI',
+  'roles.stepTag.committee': 'Комиссия',
+  'roles.stepTag.treasurer': 'Қазынашы',
+  'roles.stepTag.auditor': 'Аудитор',
+
+  // auditor panel (export + zgg verify)
+  'auditor.exportKicker': '3 · Дәлел бандлы',
+  'auditor.exportHeading': 'Қол қойылған бандлды экспорттау',
+  'auditor.exportBody': 'Офлайн аудит үшін ережелер, комиссия дауыстары және төлем сұрауы бар JSON файлын жүктеңіз. Жарамды бандл сұрауды кім мақұлдағанын дәлелдейді, бірақ қаражаттың желіде жеткенін дәлелдемейді.',
+  'auditor.cliKicker': 'Офлайн тексеру',
+  'auditor.cliHeading': 'zgg CLI арқылы тексеру',
+  'auditor.cliBody': 'Осы команданы экспортталған файлмен және дауыс беруден бұрын жарияланған ережелер хэшімен локалды іске қосыңыз. 0 коды кворум, сұрау және мемо хэші сәйкес келетінін білдіреді.',
+  'auditor.cliCopyButton': 'Команданы көшіру',
+  'auditor.cliExitLegend': 'Шығу кодтары: 0 жарамды · 1 тексеру сәтсіз · 2 файл бүлінген немесе қате аргумент',
+
+  // advanced area
+  'advanced.areaTitle': 'Қосымша — нақты кілттер, импорт, жаңа грант және техникалық мәліметтер',
+  'advanced.areaHint': 'Өз кілтіңізбен қол қою, бандл импорттау, жаңа грант бастау немесе журналды қарау.',
+  'advanced.areaPillDemo': 'Демода міндетті емес',
+  'advanced.areaPillReal': 'Нақты режим',
+  'advanced.grantToolsHeading': 'Грант және бандл құралдары',
+  'advanced.grantToolsHelp': 'Комиссияңыздың ашық кілттерімен жаңа грант жасаңыз немесе бандл файлын импорттаңыз/экспорттаңыз.',
+  'advanced.keyToolsHeading': 'Комиссия кілттері және сыртқы қолтаңбалар',
+  'advanced.keyToolsHelp': 'Өз кілтіңізбен жадта қол қойыңыз немесе CLI арқылы офлайн жасалған қолтаңба JSON-ын қойыңыз.',
 };

@@ -91,10 +91,12 @@ import {
   createNewGrantData,
   estimatePaymentMemoBytes,
   formatFirstDecisionNotice,
+  formatTaz,
   hasAnyDemoPubkey,
   inspectOwnKey,
   isDemoModeRules,
   tazToZat,
+  zatToTaz,
 } from './grant-flow.ts';
 import type { NewGrantMemberInput, NewGrantRecusalInput } from './grant-flow.ts';
 import {
@@ -133,21 +135,33 @@ import {
 } from './i18n/index.ts';
 import type { I18nArgs, Lang } from './i18n/index.ts';
 import type { Key } from './i18n/en.ts';
+import {
+  AlertTriangleIcon,
+  ArrowRightIcon,
+  AuditorIcon,
+  CheckCircleIcon,
+  ChevronDownIcon,
+  CommitteeIcon,
+  InfoCircleIcon,
+  LockIcon,
+  PlayIcon,
+  ShieldIcon,
+  SlidersIcon,
+  TerminalIcon,
+  TreasurerIcon,
+  XCircleIcon,
+} from './Icons.tsx';
+import {
+  getRecommendedRole,
+  getRoleForStep,
+  readIntroCollapsed,
+  saveIntroCollapsed,
+} from './ui-prefs.ts';
+import type { RoleTab } from './ui-prefs.ts';
 
 function shortHash(hex: string): string {
   if (hex.length <= 18) return hex;
   return `${hex.slice(0, 10)}…${hex.slice(-8)}`;
-}
-
-function formatTaz(amountZat: string): string {
-  try {
-    const zat = BigInt(amountZat);
-    const whole = zat / 100_000_000n;
-    const frac = (zat % 100_000_000n).toString().padStart(8, '0').replace(/0+$/, '');
-    return frac.length > 0 ? `${whole.toString()}.${frac} TAZ` : `${whole.toString()} TAZ`;
-  } catch {
-    return `${amountZat} zat`;
-  }
 }
 
 function memberShortName(name: string): string {
@@ -405,6 +419,21 @@ function LangSwitcher({
   );
 }
 
+function StatusToneIcon({ tone }: { tone: string }) {
+  switch (tone) {
+    case 'success':
+      return <CheckCircleIcon size={14} />;
+    case 'warn':
+      return <AlertTriangleIcon size={14} />;
+    case 'danger':
+      return <XCircleIcon size={14} />;
+    case 'closed':
+      return <LockIcon size={14} />;
+    default:
+      return <InfoCircleIcon size={14} />;
+  }
+}
+
 export function App() {
   const { t, lang, setLang } = useI18n();
   const dict = DICTIONARIES[lang];
@@ -493,7 +522,7 @@ export function App() {
   // Committee "Edit a copy" form state
   const [editingCopy, setEditingCopy] = useState(false);
   const [draftRecipient, setDraftRecipient] = useState('');
-  const [draftAmountZat, setDraftAmountZat] = useState('');
+  const [draftAmountTaz, setDraftAmountTaz] = useState('');
   const [draftMemo, setDraftMemo] = useState('');
   const [editErrors, setEditErrors] = useState<ReadableError[]>([]);
 
@@ -533,6 +562,21 @@ export function App() {
   // Section 3: Verify memo input
   const [walletMemoInput, setWalletMemoInput] = useState('');
 
+  // Intro / Hero collapsible state (persisted in its own UI localStorage key, separate from journal)
+  const [introCollapsed, setIntroCollapsed] = useState<boolean>(readIntroCollapsed);
+  const guidedStartRef = useRef<HTMLElement | null>(null);
+
+  // Active role tab: initialized from verified status so reloads open the right role panel directly
+  const [activeRole, setActiveRole] = useState<RoleTab>(() => {
+    if (viewState.storageError) return 'committee';
+    const v = verifyJournal(viewState.data.journal, viewState.data.decisions);
+    const s = v.ok ? v.state : undefined;
+    return getRecommendedRole({
+      status: s?.status,
+      hasBlockedOpenRequest: Boolean(s?.status === 'blocked' && s.openRequest && !s.claim),
+    });
+  });
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const clearTreasurerDrafts = useCallback(() => {
@@ -550,7 +594,7 @@ export function App() {
       setPendingImport(null);
       setEditingCopy(false);
       setDraftRecipient('');
-      setDraftAmountZat('');
+      setDraftAmountTaz('');
       setDraftMemo('');
       setEditErrors([]);
       // R6-12: Clear previous signature feedback, drafts, and in-memory key on cross-tab reload
@@ -1013,6 +1057,25 @@ export function App() {
     state?.status === 'blocked' && state.openRequest && !state.claim
   );
 
+  const recommendedRole: RoleTab = getRecommendedRole({
+    status: state?.status,
+    hasBlockedOpenRequest,
+  });
+
+  const roleLabelByTab: Record<RoleTab, string> = {
+    committee: t('roles.committee.title'),
+    treasurer: t('roles.treasurer.title'),
+    auditor: t('roles.auditor.title'),
+  };
+
+  const verifyCliCommand = useMemo(() => {
+    const file = `bundle-${latestRules.grantId}-${milestoneId}.json`;
+    if (currentRulesHash) {
+      return `node cli/zgg.ts verify ${file} \\\n  --expect-rules ${currentRulesHash}`;
+    }
+    return `node cli/zgg.ts verify ${file}`;
+  }, [latestRules.grantId, milestoneId, currentRulesHash]);
+
   const flowStepper = useMemo(
     () =>
       buildFlowStepper(
@@ -1193,7 +1256,12 @@ export function App() {
     }
   }, [startGrantGate.ok, confirmNewGrant, creatingGrant]);
 
-  // Live memo byte length & non-blocking PII warning for Edit a copy form
+  // Live amount validation, memo byte length & non-blocking PII warning for Edit a copy form
+  const draftAmountTazPreview = useMemo(() => {
+    if (!editingCopy || !canEditCopy || draftAmountTaz.trim().length === 0) return null;
+    return tazToZat(draftAmountTaz);
+  }, [editingCopy, canEditCopy, draftAmountTaz]);
+
   const draftMemoBytes = useMemo(() => {
     if (!editingCopy || !canEditCopy || !editCopySource) return 0;
     return estimatePaymentMemoBytes(
@@ -1620,6 +1688,7 @@ export function App() {
     }
 
     setCreatingGrant(false);
+    setActiveRole('committee');
     setConfirmNewGrant(false);
     setPendingImport(null);
     setGrantFormErrors([]);
@@ -1711,7 +1780,7 @@ export function App() {
     // Pre-existing fix: seed from the SELECTED entry, not always the original.
     if (!canEditCopy || !editCopySource) return;
     setDraftRecipient(editCopySource.decision.recipient);
-    setDraftAmountZat(editCopySource.decision.amountZat);
+    setDraftAmountTaz(zatToTaz(editCopySource.decision.amountZat));
     setDraftMemo(editCopySource.decision.memo);
     setEditErrors([]);
     setEditingCopy(true);
@@ -1722,10 +1791,16 @@ export function App() {
     if (!canEditCopy || !editCopySource || !currentRulesHash) return;
     if (!ensureFreshBeforeMutation()) return;
 
+    const convertedAmount = tazToZat(draftAmountTaz);
+    if (!convertedAmount.ok) {
+      setEditErrors([formatTazError(convertedAmount.error, dict)]);
+      return;
+    }
+
     // Bind new copies to the current rulesHash (R3-7).
     const candidate: Decision = buildCopyDecision(editCopySource.decision, currentRulesHash, {
       recipient: draftRecipient.trim(),
-      amountZat: draftAmountZat.trim(),
+      amountZat: convertedAmount.amountZat,
       memo: draftMemo,
     });
     const checked = validateDecision(candidate, latestRules);
@@ -2118,6 +2193,16 @@ export function App() {
     handleForgetOwnKey();
     clearTreasurerDrafts();
     setSelectedHash(safeFirstDecisionHash(params.importedData.decisions));
+    const importedVerify = verifyJournal(params.importedData.journal, params.importedData.decisions);
+    const importedState = importedVerify.ok ? importedVerify.state : undefined;
+    setActiveRole(
+      getRecommendedRole({
+        status: importedState?.status,
+        hasBlockedOpenRequest: Boolean(
+          importedState?.status === 'blocked' && importedState.openRequest && !importedState.claim
+        ),
+      })
+    );
 
     if (params.verifiedCode === 0) {
       setNotice({
@@ -2291,6 +2376,21 @@ export function App() {
     }
   }
 
+  function handleToggleIntro(nextCollapsed: boolean) {
+    setIntroCollapsed(nextCollapsed);
+    saveIntroCollapsed(nextCollapsed);
+  }
+
+  function handleStartGuidedDemo() {
+    if (decisionEntries.length === 0 && startGrantGate.ok) {
+      handleConfirmReset();
+    }
+    setActiveRole('committee');
+    if (guidedStartRef.current && typeof guidedStartRef.current.scrollIntoView === 'function') {
+      guidedStartRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }
+
   function handleConfirmReset() {
     if (!ensureFreshBeforeMutation()) return;
     const fresh = createInitialDemoData();
@@ -2304,6 +2404,7 @@ export function App() {
       return;
     }
     setSelectedHash(safeFirstDecisionHash(fresh.decisions));
+    setActiveRole('committee');
     clearMilestoneDraft();
     setOpenedInThisSession(false);
     setPendingImport(null);
@@ -2551,6 +2652,9 @@ export function App() {
       <header className="top-header">
         <div className="header-brand">
           <div className="brand-row">
+            <span className="brand-mark" aria-hidden="true">
+              <ShieldIcon size={20} />
+            </span>
             <h1>{t('brand.name')}</h1>
             {isDemoMode ? (
               <span className="pill pill-demo">{t('header.testnetDemoPill')}</span>
@@ -2572,95 +2676,12 @@ export function App() {
         </div>
 
         <div className="header-right">
-          <LangSwitcher lang={lang} onSelect={setLang} ariaLabel={t('lang.switcherAria')} />
-          <div className="status-cluster">
-            <span className={`status-badge tone-${badge.tone}`} data-testid="header-status">
-              {badge.label}
-            </span>
-            {state?.claim?.demo && <span className="pill pill-warn">{t('header.demoTxidPill')}</span>}
-          </div>
-
-          <div className="bundle-actions">
-            {!confirmNewGrant ? (
-              <button
-                type="button"
-                className="btn btn-secondary"
-                data-testid="start-new-grant-btn"
-                disabled={!startGrantGate.ok}
-                title={
-                  startGrantGate.ok
-                    ? t('header.startNewGrantTitle')
-                    : startGrantGate.reason
-                }
-                onClick={() => {
-                  setConfirmReset(false);
-                  setConfirmNewGrant(true);
-                }}
-              >
-                {t('action.startNewGrant')}
-              </button>
-            ) : (
-              <div
-                className="inline-confirm inline-confirm-warn"
-                role="group"
-                aria-label={t('header.confirmNewGrantAria')}
-                data-testid="confirm-new-grant"
-              >
-                <span className="confirm-prompt">{t('header.confirmNewGrantPrompt')}</span>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={handleExportBundle}
-                >
-                  {t('action.exportBundle')}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-primary btn-sm"
-                  data-testid="confirm-new-grant-proceed"
-                  disabled={!startGrantGate.ok}
-                  onClick={handleOpenNewGrantForm}
-                >
-                  {t('common.continue')}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => setConfirmNewGrant(false)}
-                >
-                  {t('common.cancel')}
-                </button>
-              </div>
-            )}
-
-            <button
-              type="button"
-              className={`btn ${primaryAction === 'export-bundle' ? 'btn-primary' : 'btn-secondary'}`}
-              onClick={handleExportBundle}
-            >
-              {t('action.exportBundle')}
-            </button>
-
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".json,application/json"
-              hidden
-              onChange={handleImportBundle}
-            />
-            <button
-              type="button"
-              className="btn btn-secondary"
-              title={t('header.importBundleTitle')}
-              onClick={() => fileInputRef.current?.click()}
-            >
-              {t('action.importBundle')}
-            </button>
-
+          <div className="header-top-controls">
+            <LangSwitcher lang={lang} onSelect={setLang} ariaLabel={t('lang.switcherAria')} />
             {!confirmReset ? (
               <button
                 type="button"
-                className="btn btn-ghost-danger"
+                className="btn btn-ghost-danger btn-sm"
                 onClick={() => {
                   setConfirmNewGrant(false);
                   setConfirmReset(true);
@@ -2688,11 +2709,13 @@ export function App() {
               </div>
             )}
           </div>
-          {!startGrantGate.ok && (
-            <p className="disabled-hint header-disabled-hint" data-testid="start-grant-disabled-reason">
-              {startGrantGate.reason}
-            </p>
-          )}
+          <div className="status-cluster">
+            <span className={`status-badge tone-${badge.tone}`} data-testid="header-status">
+              <StatusToneIcon tone={badge.tone} />
+              <span>{badge.label}</span>
+            </span>
+            {state?.claim?.demo && <span className="pill pill-warn">{t('header.demoTxidPill')}</span>}
+          </div>
         </div>
       </header>
 
@@ -2708,30 +2731,158 @@ export function App() {
         </div>
       )}
 
+      {/* INTRO / HERO (COLLAPSIBLE AFTER FIRST VIEW) */}
+      <section
+        className={`card hero-card ${introCollapsed ? 'hero-collapsed' : ''}`}
+        aria-label={t('hero.ariaLabel')}
+        data-testid="intro-hero"
+      >
+        {introCollapsed ? (
+          <div className="hero-collapsed-bar">
+            <div className="hero-collapsed-text">
+              <ShieldIcon size={16} className="hero-inline-icon" />
+              <span>{t('hero.collapsedSummary')}</span>
+            </div>
+            <div className="hero-collapsed-actions">
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                data-testid="start-guided-demo-btn"
+                onClick={handleStartGuidedDemo}
+              >
+                <PlayIcon size={13} />
+                {t('hero.startDemo')}
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                data-testid="toggle-intro-btn"
+                aria-expanded={false}
+                onClick={() => handleToggleIntro(false)}
+              >
+                {t('hero.showOverview')}
+                <ChevronDownIcon size={14} />
+              </button>
+            </div>
+          </div>
+        ) : (
+          <>
+            <div className="hero-top">
+              <div className="hero-copy">
+                <span className="hero-eyebrow">
+                  <ShieldIcon size={14} />
+                  {t('hero.eyebrow')}
+                </span>
+                <h2 className="hero-headline">{t('hero.headline')}</h2>
+                <p className="hero-subline">{t('hero.subline')}</p>
+              </div>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm hero-collapse-btn"
+                data-testid="toggle-intro-btn"
+                aria-expanded={true}
+                onClick={() => handleToggleIntro(true)}
+              >
+                {t('hero.hideOverview')}
+              </button>
+            </div>
+
+            <div className="hero-roles" aria-label={t('hero.ariaLabel')}>
+              <div className="hero-role-card">
+                <span className="hero-role-icon">
+                  <CommitteeIcon size={20} />
+                </span>
+                <div className="hero-role-body">
+                  <strong>{t('hero.role1Title')}</strong>
+                  <p>{t('hero.role1Line')}</p>
+                </div>
+              </div>
+
+              <span className="hero-role-arrow" aria-hidden="true">
+                <ArrowRightIcon size={18} />
+              </span>
+
+              <div className="hero-role-card">
+                <span className="hero-role-icon">
+                  <TreasurerIcon size={20} />
+                </span>
+                <div className="hero-role-body">
+                  <strong>{t('hero.role2Title')}</strong>
+                  <p>{t('hero.role2Line')}</p>
+                </div>
+              </div>
+
+              <span className="hero-role-arrow" aria-hidden="true">
+                <ArrowRightIcon size={18} />
+              </span>
+
+              <div className="hero-role-card">
+                <span className="hero-role-icon">
+                  <AuditorIcon size={20} />
+                </span>
+                <div className="hero-role-body">
+                  <strong>{t('hero.role3Title')}</strong>
+                  <p>{t('hero.role3Line')}</p>
+                </div>
+              </div>
+            </div>
+
+            <div className="hero-actions">
+              <button
+                type="button"
+                className="btn btn-primary"
+                data-testid="start-guided-demo-btn"
+                onClick={handleStartGuidedDemo}
+              >
+                <PlayIcon size={14} />
+                {t('hero.startDemo')}
+              </button>
+            </div>
+          </>
+        )}
+      </section>
+
       {/* UX-1: PROGRESS STEPPER + NEXT-STEP GUIDANCE */}
       <section
+        ref={guidedStartRef}
         className={`card stepper-card ${flowStepper.blockedReason ? 'stepper-blocked' : ''}`}
         aria-label={t('stepper.ariaLabel')}
         data-testid="progress-stepper"
       >
         <ol className="stepper-list">
-          {flowStepper.steps.map((step, idx) => (
-            <li
-              key={step.id}
-              className={`stepper-item step-${step.state}`}
-              data-testid={`step-${step.id}`}
-              data-step-state={step.state}
-              aria-current={step.state === 'current' ? 'step' : undefined}
-            >
-              <span className="step-indicator" aria-hidden="true">
-                {step.state === 'done' ? '✓' : step.state === 'blocked' ? '✕' : idx + 1}
-              </span>
-              <span className="step-text">
-                <span className="step-label">{step.label}</span>
-                {step.detail && <span className="step-detail">{step.detail}</span>}
-              </span>
-            </li>
-          ))}
+          {flowStepper.steps.map((step, idx) => {
+            const targetRole = getRoleForStep(step.id, state?.status);
+            const stepRoleTag =
+              targetRole === 'committee'
+                ? t('roles.stepTag.committee')
+                : targetRole === 'treasurer'
+                  ? t('roles.stepTag.treasurer')
+                  : t('roles.stepTag.auditor');
+            return (
+              <li
+                key={step.id}
+                className={`stepper-item step-${step.state} ${activeRole === targetRole ? 'step-in-active-role' : ''}`}
+                data-testid={`step-${step.id}`}
+                data-step-state={step.state}
+                aria-current={step.state === 'current' ? 'step' : undefined}
+              >
+                <button
+                  type="button"
+                  className="stepper-btn"
+                  onClick={() => setActiveRole(targetRole)}
+                >
+                  <span className="step-indicator" aria-hidden="true">
+                    {step.state === 'done' ? '✓' : step.state === 'blocked' ? '✕' : idx + 1}
+                  </span>
+                  <span className="step-text">
+                    <span className="step-role-tag">{stepRoleTag}</span>
+                    <span className="step-label">{step.label}</span>
+                    {step.detail && <span className="step-detail">{step.detail}</span>}
+                  </span>
+                </button>
+              </li>
+            );
+          })}
         </ol>
 
         {flowStepper.blockedReason && (
@@ -2754,8 +2905,21 @@ export function App() {
           </div>
         )}
 
-        <div className="next-step-bar" data-testid="next-step-guidance">
-          {flowStepper.nextStepText}
+        <div className="next-step-bar">
+          <span className="next-step-text" data-testid="next-step-guidance">
+            {flowStepper.nextStepText}
+          </span>
+          {activeRole !== recommendedRole && (
+            <button
+              type="button"
+              className="btn btn-primary btn-sm next-step-jump"
+              data-testid="jump-to-next-role"
+              onClick={() => setActiveRole(recommendedRole)}
+            >
+              {t('roles.jumpToRole', { role: roleLabelByTab[recommendedRole] })}
+              <ArrowRightIcon size={14} />
+            </button>
+          )}
         </div>
       </section>
 
@@ -3105,10 +3269,74 @@ export function App() {
         </div>
       )}
 
-      {/* MAIN THREE SECTIONS */}
-      <main className="sections-grid">
-        {/* SECTION 1: COMMITTEE */}
-        <section className="card section-committee" aria-labelledby="sec-committee">
+      {/* ROLE TABS */}
+      <nav className="role-tabs" role="tablist" aria-label={t('roles.tablistAria')} data-testid="role-tabs">
+        {(
+          [
+            {
+              id: 'committee' as const,
+              title: t('roles.committee.title'),
+              subtitle: t('roles.committee.subtitle'),
+              icon: <CommitteeIcon size={18} />,
+            },
+            {
+              id: 'treasurer' as const,
+              title: t('roles.treasurer.title'),
+              subtitle: t('roles.treasurer.subtitle'),
+              icon: <TreasurerIcon size={18} />,
+            },
+            {
+              id: 'auditor' as const,
+              title: t('roles.auditor.title'),
+              subtitle: t('roles.auditor.subtitle'),
+              icon: <AuditorIcon size={18} />,
+            },
+          ] as const
+        ).map((tab) => {
+          const isSelected = activeRole === tab.id;
+          const isNext = recommendedRole === tab.id;
+          return (
+            <button
+              key={tab.id}
+              id={`tab-${tab.id}`}
+              type="button"
+              role="tab"
+              aria-selected={isSelected}
+              aria-controls={`panel-${tab.id}`}
+              data-testid={`role-tab-${tab.id}`}
+              className={`role-tab ${isSelected ? 'role-tab-active' : ''} ${isNext ? 'role-tab-next' : ''}`}
+              onClick={() => setActiveRole(tab.id)}
+            >
+              <span className="role-tab-icon" aria-hidden="true">
+                {tab.icon}
+              </span>
+              <span className="role-tab-copy">
+                <span className="role-tab-title-row">
+                  <span className="role-tab-title">{tab.title}</span>
+                  {isNext && (
+                    <span className="pill pill-accent role-next-pill" data-testid={`role-next-${tab.id}`}>
+                      {t('roles.nextBadge')}
+                    </span>
+                  )}
+                </span>
+                <span className="role-tab-subtitle">{tab.subtitle}</span>
+              </span>
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* MAIN THREE ROLE PANELS (ALL MOUNTED FOR ACCESSIBILITY & TESTS; INACTIVE HIDDEN VIA CSS/HIDDEN) */}
+      <main className="role-workspace">
+        {/* PANEL 1: COMMITTEE */}
+        <section
+          id="panel-committee"
+          role="tabpanel"
+          aria-labelledby="tab-committee"
+          hidden={activeRole !== 'committee'}
+          className={`card role-panel section-committee ${activeRole !== 'committee' ? 'role-panel-hidden' : ''}`}
+          data-testid="role-panel-committee"
+        >
           <div className="section-head">
             <div>
               <span className="section-kicker">{t('committee.kicker')}</span>
@@ -3118,12 +3346,14 @@ export function App() {
                   total: latestRules.members.length,
                 })}
               </h2>
+              <p className="section-helper">{t('committee.helper')}</p>
               <p className="plain-summary" data-testid="committee-plain-summary">
                 {committeePlainSummary}
               </p>
             </div>
             <div className={`verdict-pill tone-${verdictDisplay.tone}`} data-testid="verdict-text">
-              {verdictDisplay.text}
+              <StatusToneIcon tone={verdictDisplay.tone} />
+              <span>{verdictDisplay.text}</span>
             </div>
           </div>
 
@@ -3411,6 +3641,9 @@ export function App() {
                 {editCopyDisabledReason}
               </p>
             )}
+            {!needsFirstDecision && (
+              <p className="muted">{t('committee.decisionHelper')}</p>
+            )}
 
             {needsFirstDecision && (
               <form
@@ -3448,12 +3681,7 @@ export function App() {
                   </label>
 
                   <label className="field">
-                    <span>
-                      {t('newDecision.amountLabel')}
-                      {newDecisionTazPreview && newDecisionTazPreview.ok && (
-                        <>{t('newDecision.amountZat', { amount: newDecisionTazPreview.amountZat })}</>
-                      )}
-                    </span>
+                    <span>{t('newDecision.amountLabel')}</span>
                     <input
                       type="text"
                       className="input mono"
@@ -3616,14 +3844,20 @@ export function App() {
 
                 <div className="field-row">
                   <label className="field">
-                    <span>{t('editCopy.amountLabel', { formatted: formatTaz(draftAmountZat) })}</span>
+                    <span>{t('editCopy.amountLabel')}</span>
                     <input
                       type="text"
                       className="input mono"
-                      value={draftAmountZat}
-                      onChange={(e) => setDraftAmountZat(e.target.value)}
+                      placeholder={t('newDecision.amountPlaceholder')}
+                      value={draftAmountTaz}
+                      onChange={(e) => setDraftAmountTaz(e.target.value)}
                       required
                     />
+                    {draftAmountTazPreview && !draftAmountTazPreview.ok && (
+                      <span className="field-error">
+                        {formatTazError(draftAmountTazPreview.error, dict).message}
+                      </span>
+                    )}
                   </label>
 
                   <label className="field">
@@ -3687,9 +3921,7 @@ export function App() {
                     <dt>{t('decision.amount')}</dt>
                     <dd>
                       <strong>{formatTaz(activeEntry.decision.amountZat)}</strong>{' '}
-                      <span className="muted">
-                        {t('decision.zatNote', { amount: activeEntry.decision.amountZat })}
-                      </span>
+                      <span className="muted">({t('decision.testnetNote')})</span>
                     </dd>
                   </div>
                   <div className="kv-row">
@@ -3717,6 +3949,10 @@ export function App() {
                   <summary>{t('common.technicalDetails')}</summary>
                   <div className="tech-details-body">
                     <dl className="kv-grid tech-kv">
+                      <div className="kv-row">
+                        <dt>amountZat</dt>
+                        <dd className="mono">{activeEntry.decision.amountZat} zat</dd>
+                      </div>
                       <div className="kv-row">
                         <dt>decisionHash</dt>
                         <dd className="mono break-all">
@@ -3805,15 +4041,21 @@ export function App() {
                     </tr>
                   </thead>
                   <tbody>
-                    {activeDiffs.map((diff) => (
-                      <tr key={diff.field}>
-                        <td>
-                          <code className="mono field-badge">{diff.field}</code>
-                        </td>
-                        <td className="mono break-all diff-before">{diff.before}</td>
-                        <td className="mono break-all diff-after">{diff.after}</td>
-                      </tr>
-                    ))}
+                    {activeDiffs.map((diff) => {
+                      const beforeVal =
+                        diff.field === 'amountZat' ? formatTaz(diff.before) : diff.before;
+                      const afterVal =
+                        diff.field === 'amountZat' ? formatTaz(diff.after) : diff.after;
+                      return (
+                        <tr key={diff.field}>
+                          <td>
+                            <code className="mono field-badge">{diff.field}</code>
+                          </td>
+                          <td className="mono break-all diff-before">{beforeVal}</td>
+                          <td className="mono break-all diff-after">{afterVal}</td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -3929,8 +4171,850 @@ export function App() {
             )}
           </div>
 
-          {/* Advanced / real-mode actions (collapsed in demo mode for clarity; accessible names preserved) */}
+          {/* Declare recusal (fixes new rules) — stays in Committee panel */}
+          <div className="subblock committee-recusal-block">
+            <details className="action-disclosure">
+              <summary className="action-disclosure-summary">
+                <span>{t('advanced.declareRecusal')}</span>
+                <span className="muted">{t('advanced.recusalMilestone', { milestone: milestoneId })}</span>
+              </summary>
+              <form
+                className="panel-form"
+                onSubmit={handleDeclareRecusal}
+                data-testid="declare-recusal-form"
+              >
+                <p className="muted">
+                  {t('advanced.recusalHintBefore')}
+                  <strong>{t('action.editCopy')}</strong>
+                  {t('advanced.recusalHintAfter')}
+                </p>
+
+                <div className="recusal-row">
+                  <label className="field">
+                    <span>{t('advanced.memberSelect')}</span>
+                    <select
+                      className="input"
+                      data-testid="recusal-member-select"
+                      value={effectiveRecusalMemberId}
+                      disabled={!recusalGate.ok}
+                      onChange={(e) => {
+                        setRecusalMemberId(e.target.value);
+                        if (recusalError) setRecusalError(null);
+                      }}
+                    >
+                      {latestRules.members.map((m) => {
+                        const alreadyRecused = recusedSet.has(m.id);
+                        return (
+                          <option key={m.id} value={m.id} disabled={alreadyRecused}>
+                            {m.name} ({m.id})
+                            {alreadyRecused
+                              ? t('advanced.alreadyRecusedOption', { milestone: milestoneId })
+                              : ''}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </label>
+
+                  <label className="field recusal-milestone-field">
+                    <span>{t('advanced.currentMilestone')}</span>
+                    <input
+                      type="text"
+                      className="input mono"
+                      value={milestoneId}
+                      readOnly
+                      disabled
+                    />
+                  </label>
+                </div>
+
+                {!recusalGate.ok && <p className="disabled-hint">{recusalGate.reason}</p>}
+
+                {recusalError && (
+                  <div className="inline-error" role="alert" data-testid="recusal-error">
+                    {recusalError}
+                  </div>
+                )}
+
+                <div className="btn-row">
+                  <button
+                    type="submit"
+                    className="btn btn-secondary btn-sm"
+                    data-testid="declare-recusal-submit"
+                    disabled={!recusalGate.ok || !effectiveRecusalMemberId}
+                    title={recusalGate.ok ? undefined : recusalGate.reason}
+                  >
+                    {t('advanced.declareRecusalButton')}
+                  </button>
+                </div>
+              </form>
+            </details>
+          </div>
+        </section>
+
+        {/* PANEL 2: TREASURER */}
+        <section
+          id="panel-treasurer"
+          role="tabpanel"
+          aria-labelledby="tab-treasurer"
+          hidden={activeRole !== 'treasurer'}
+          className={`card role-panel section-treasurer ${activeRole !== 'treasurer' ? 'role-panel-hidden' : ''}`}
+          data-testid="role-panel-treasurer"
+        >
+          <div className="section-head">
+            <div>
+              <span className="section-kicker">{t('treasurer.kicker')}</span>
+              <h2 id="sec-treasurer">{t('treasurer.heading')}</h2>
+              <p className="section-helper">{t('treasurer.helper')}</p>
+            </div>
+            <span className={`status-badge tone-${badge.tone}`}>
+              <StatusToneIcon tone={badge.tone} />
+              <span>{badge.label}</span>
+            </span>
+          </div>
+
+            {treasurerError && (
+              <div className="inline-error" role="alert">
+                {treasurerError}
+              </div>
+            )}
+
+            {/* R6-8: BLOCKED OPEN REQUEST WITHOUT CLAIM (NO PAYMENT LINK ENABLED) */}
+            {hasBlockedOpenRequest && state?.openRequest && (
+              <div
+                className="callout callout-danger"
+                role="alert"
+                data-testid="blocked-open-request-banner"
+              >
+                <strong>{t('treasurer.blockedOpenTitle')}</strong>
+                <p>{t('treasurer.blockedOpenText')}</p>
+                <div className="btn-row">
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={handleExportBundle}
+                  >
+                    {t('action.exportBundle')}
+                  </button>
+                </div>
+                <p className="muted">
+                  {t('treasurer.blockedOpenFooterBefore')}
+                  <strong>{t('action.resetDemo')}</strong>
+                  {t('treasurer.blockedOpenFooterAfter')}
+                </p>
+              </div>
+            )}
+
+            {/* CLOSED STATE */}
+            {state?.status === 'closed' && (
+              <div className="treasurer-block">
+                <div className="callout callout-closed" data-testid="closed-banner">
+                  <strong>{t('treasurer.closedTitle')}</strong>
+                  <p>{t('treasurer.closedText')}</p>
+                </div>
+                {state.claim && (
+                  <div className="claim-summary">
+                    <span className="meta-label">{t('treasurer.recordedPayment')}</span>
+                    <div className="claim-row">
+                      <span>
+                        {state.claim.demo
+                          ? t('treasurer.demoTxidRecorded')
+                          : t('treasurer.txidRecorded')}
+                      </span>
+                      {state.claim.demo && (
+                        <span className="pill pill-warn">{t('treasurer.demoTxidPill')}</span>
+                      )}
+                    </div>
+                    <details className="tech-details">
+                      <summary>{t('common.technicalDetails')}</summary>
+                      <div className="tech-details-body">
+                        <div className="meta-label">txid</div>
+                        <code className="mono break-all">{state.claim.txid}</code>
+                      </div>
+                    </details>
+                  </div>
+                )}
+                {activePaymentMemo && (
+                  <MemoDisplay
+                    memo={activePaymentMemo}
+                    copied={copiedKey === 'memo'}
+                    onCopy={() => copyText(activePaymentMemo, 'memo')}
+                    t={t}
+                  />
+                )}
+              </div>
+            )}
+
+            {/* SENT-CLAIMED STATE */}
+            {state?.status === 'sent-claimed' && (
+              <div className="treasurer-block">
+                <div className="callout callout-info">
+                  <strong>{t('treasurer.sentTitle')}</strong>
+                  <p>{t('treasurer.sentText')}</p>
+                </div>
+
+                {state.claim && (
+                  <div className="claim-summary">
+                    <span className="meta-label">{t('treasurer.claimedPayment')}</span>
+                    <div className="claim-row">
+                      <span>
+                        {state.claim.demo
+                          ? t('treasurer.demoTxidRecorded')
+                          : t('treasurer.txidRecorded')}
+                      </span>
+                      {state.claim.demo && (
+                        <span className="pill pill-warn">{t('treasurer.demoTxidPill')}</span>
+                      )}
+                    </div>
+                    <details className="tech-details">
+                      <summary>{t('common.technicalDetails')}</summary>
+                      <div className="tech-details-body">
+                        <div className="meta-label">txid</div>
+                        <code className="mono break-all">{state.claim.txid}</code>
+                      </div>
+                    </details>
+                  </div>
+                )}
+
+                {activePaymentMemo && (
+                  <MemoDisplay
+                    memo={activePaymentMemo}
+                    copied={copiedKey === 'memo'}
+                    onCopy={() => copyText(activePaymentMemo, 'memo')}
+                    t={t}
+                  />
+                )}
+
+                <div className="btn-row">
+                  <button
+                    type="button"
+                    className={`btn ${primaryAction === 'close-milestone' ? 'btn-primary' : 'btn-secondary'}`}
+                    disabled={!state.allowed.includes('close')}
+                    title={
+                      state.allowed.includes('close')
+                        ? t('treasurer.closeTitleOk')
+                        : t('treasurer.closeTitleDisabled')
+                    }
+                    onClick={handleCloseMilestone}
+                  >
+                    {t('treasurer.closeButton')}
+                  </button>
+                </div>
+                {!state.allowed.includes('close') && (
+                  <p className="disabled-hint">{t('treasurer.closeHint')}</p>
+                )}
+              </div>
+            )}
+
+            {/* REQUEST-OPEN STATE */}
+            {state?.status === 'request-open' && state.openRequest && (
+              <div className="treasurer-block">
+                {!openedInThisSession && (
+                  <div
+                    className="callout callout-warn"
+                    role="alert"
+                    data-testid="reconciliation-banner"
+                  >
+                    <strong>{t('treasurer.reconcileTitle')}</strong>
+                    <p>{t('treasurer.reconcileText')}</p>
+                  </div>
+                )}
+
+                {/* R7-5: read-only identity of the outstanding payment during reconciliation */}
+                {!openedInThisSession && openRequestEntry && (
+                  <div className="open-request-summary" data-testid="open-request-summary">
+                    <strong>{t('treasurer.openRequestSummaryTitle')}</strong>
+                    <div className="approved-details">
+                      <div>
+                        <span className="meta-label">{t('treasurer.amountMeta')}</span>
+                        <strong>{formatTaz(openRequestEntry.decision.amountZat)}</strong>
+                      </div>
+                      <div>
+                        <span className="meta-label">{t('treasurer.recipientMeta')}</span>
+                        <code className="mono break-all">{openRequestEntry.decision.recipient}</code>
+                      </div>
+                      <div>
+                        <span className="meta-label">{t('treasurer.requestDecisionLabel')}</span>
+                        <code className="mono">{shortHash(openRequestEntry.hash)}</code>
+                      </div>
+                    </div>
+                    <details className="tech-details">
+                      <summary>{t('common.technicalDetails')}</summary>
+                      <div className="tech-details-body">
+                        <div>
+                          <span className="meta-label">amountZat </span>
+                          <code className="mono">{openRequestEntry.decision.amountZat} zat</code>
+                        </div>
+                        <span className="meta-label">decisionHash</span>
+                        <code className="mono break-all">{openRequestEntry.hash}</code>
+                      </div>
+                    </details>
+                    {activeEntry && activeEntry.hash !== openRequestEntry.hash && (
+                      <div
+                        className="callout callout-warn"
+                        data-testid="open-request-mismatch-warn"
+                      >
+                        <strong>{t('treasurer.openRequestMismatchTitle')}</strong>
+                        <p>
+                          {t('treasurer.openRequestMismatchText', {
+                            hash: shortHash(openRequestEntry.hash),
+                          })}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {canShowOpenRequestVisual && (
+                  <>
+                    <div className="request-visual">
+                      <QrCode value={state.openRequest.uri} label={t('qr.label')} />
+                      <div className="request-links">
+                        <div className="btn-row">
+                          <a
+                            href={state.openRequest.uri}
+                            className={`btn uri-cta ${primaryAction === 'open-wallet' ? 'btn-primary' : 'btn-secondary'}`}
+                            data-testid="zcash-link"
+                          >
+                            {t('treasurer.openWalletButton')}
+                          </a>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => copyText(state.openRequest!.uri, 'uri')}
+                          >
+                            {copiedKey === 'uri' ? t('common.copied') : t('treasurer.copyUriButton')}
+                          </button>
+                        </div>
+                        {openReconcile && (
+                          <div className="reconcile-summary-bar">
+                            <span
+                              className="pill pill-success"
+                              data-testid="reconcile-status"
+                            >
+                              {t('treasurer.allChecksPassed')}
+                            </span>
+                            <span className="muted">
+                              {t('treasurer.reconcilePassedNote')}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <details className="tech-details" data-testid="request-technical-details">
+                      <summary>{t('common.technicalDetails')}</summary>
+                      <div className="tech-details-body">
+                        <div className="meta-label">ZIP-321 URI</div>
+                        <div className="uri-box">
+                          <code className="mono break-all">{state.openRequest.uri}</code>
+                        </div>
+                        {openReconcile && (
+                          <div className="reconcile-box">
+                            <div className="reconcile-head">
+                              <strong>{t('treasurer.reconcileTechTitle')}</strong>
+                              <span className="pill pill-success">
+                                {t('treasurer.passedCount', {
+                                  count: reconcileChecks.filter((c) => c.ok).length,
+                                  total: reconcileChecks.length,
+                                })}
+                              </span>
+                            </div>
+                            <ul className="checklist">
+                              {reconcileChecks.map((item) => (
+                                <li
+                                  key={item.label}
+                                  className={item.ok ? 'check-ok' : 'check-fail'}
+                                >
+                                  <span className="check-icon" aria-hidden="true">
+                                    {item.ok ? '✓' : '✗'}
+                                  </span>
+                                  <span>{item.label}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+                      </div>
+                    </details>
+
+                    {activePaymentMemo && (
+                      <MemoDisplay
+                        memo={activePaymentMemo}
+                        copied={copiedKey === 'memo'}
+                        onCopy={() => copyText(activePaymentMemo, 'memo')}
+                        t={t}
+                      />
+                    )}
+                  </>
+                )}
+
+                {((openedInThisSession && !canShowOpenRequestVisual) ||
+                  (openReconcile && (!openReconcile.ok || openReconcile.problems.length > 0))) && (
+                  <>
+                    <div
+                      className="callout callout-danger"
+                      role="alert"
+                      data-testid="reconcile-failed-banner"
+                    >
+                      <strong>{t('treasurer.hiddenTitle')}</strong>
+                      <p>
+                        {openReconcile && openReconcile.problems.length > 0
+                          ? t('treasurer.hiddenProblems', {
+                              problems: openReconcile.problems.join(', '),
+                            })
+                          : t('treasurer.hiddenFallback')}
+                      </p>
+                    </div>
+                    {openReconcile && (
+                      <div className="reconcile-box">
+                        <div className="reconcile-head">
+                          <strong>{t('treasurer.reconcileTechTitle')}</strong>
+                          <span
+                            className="pill pill-danger"
+                            data-testid="reconcile-status"
+                          >
+                            {t('treasurer.mismatchDetected')}
+                          </span>
+                        </div>
+                        <ul className="checklist">
+                          {reconcileChecks.map((item) => (
+                            <li
+                              key={item.label}
+                              className={item.ok ? 'check-ok' : 'check-fail'}
+                            >
+                              <span className="check-icon" aria-hidden="true">
+                                {item.ok ? '✓' : '✗'}
+                              </span>
+                              <span>{item.label}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </>
+                )}
+
+                {/* Record txid or cancel */}
+                <div className="reconcile-forms">
+                  <form className="action-form" onSubmit={handleClaimPaid}>
+                    <h4>{t('treasurer.recordPayment')}</h4>
+                    <label className="field">
+                      <span>{t('treasurer.txidLabel')}</span>
+                      <input
+                        type="text"
+                        className="input mono"
+                        maxLength={128}
+                        placeholder={
+                          isDemoTxid
+                            ? t('treasurer.demoTxidPlaceholder')
+                            : t('treasurer.txidPlaceholder')
+                        }
+                        value={txidInput}
+                        onChange={(e) => {
+                          setTxidInput(e.target.value);
+                          if (txidError) setTxidError(null);
+                        }}
+                      />
+                    </label>
+                    <label className="checkbox-row">
+                      <input
+                        type="checkbox"
+                        checked={isDemoTxid}
+                        onChange={(e) => {
+                          setIsDemoTxid(e.target.checked);
+                          if (txidError) setTxidError(null);
+                        }}
+                      />
+                      <span>{t('treasurer.demoTxidCheckbox')}</span>
+                    </label>
+                    {txidError && (
+                      <div className="inline-error" role="alert" data-testid="txid-error">
+                        <div>{txidError.message}</div>
+                        <div className="error-tech mono">{txidError.technical}</div>
+                      </div>
+                    )}
+                    {(() => {
+                      const markSentDisabled =
+                        !state.allowed.includes('claim-paid') || txidInput.trim().length === 0;
+                      // R7-7: ticking "demo txid" alone is not enough — an identifier
+                      // must also be entered.
+                      const markSentReason = getMarkSentDisabledReason(
+                        {
+                          allowedClaimPaid: state.allowed.includes('claim-paid'),
+                          hasTxidInput: txidInput.trim().length > 0,
+                          isDemoTxid,
+                        },
+                        dict
+                      );
+                      return (
+                        <>
+                          <button
+                            type="submit"
+                            className={`btn btn-sm ${primaryAction === 'mark-sent' ? 'btn-primary' : 'btn-secondary'}`}
+                            disabled={markSentDisabled}
+                            title={markSentReason ?? undefined}
+                          >
+                            {t('treasurer.markSentButton')}
+                          </button>
+                          {markSentDisabled && markSentReason && (
+                            <p className="disabled-hint" data-testid="mark-sent-disabled-reason">
+                              {markSentReason}
+                            </p>
+                          )}
+                        </>
+                      );
+                    })()}
+                  </form>
+
+                  <form className="action-form" onSubmit={handleCancelRequest}>
+                    <h4>{t('treasurer.cancelOpenRequest')}</h4>
+                    <label className="field">
+                      <span>{t('treasurer.reasonLabel')}</span>
+                      <input
+                        type="text"
+                        className="input"
+                        maxLength={200}
+                        placeholder={t('treasurer.reasonPlaceholder')}
+                        value={cancelReason}
+                        onChange={(e) => setCancelReason(e.target.value)}
+                      />
+                    </label>
+                    {(() => {
+                      const cancelDisabled =
+                        !state.allowed.includes('cancel') || cancelReason.trim().length === 0;
+                      const cancelReasonHint = !state.allowed.includes('cancel')
+                        ? t('treasurer.cancelNoRequest')
+                        : cancelReason.trim().length === 0
+                          ? t('treasurer.cancelNeedReason')
+                          : undefined;
+                      return (
+                        <>
+                          <button
+                            type="submit"
+                            className="btn btn-secondary btn-sm"
+                            disabled={cancelDisabled}
+                            title={cancelReasonHint}
+                          >
+                            {t('treasurer.cancelButton')}
+                          </button>
+                          {cancelDisabled && cancelReasonHint && (
+                            <p className="disabled-hint">{cancelReasonHint}</p>
+                          )}
+                        </>
+                      );
+                    })()}
+                  </form>
+                </div>
+              </div>
+            )}
+
+            {/* RULES-PENDING / VOTING / BLOCKED / APPROVED (NO OPEN REQUEST YET) */}
+            {(!state ||
+              state.status === 'rules-pending' ||
+              state.status === 'voting' ||
+              state.status === 'approved' ||
+              state.status === 'blocked') && (
+              <div className="treasurer-block">
+                {state?.status === 'approved' && approvedEntry ? (
+                  <>
+                    <div className="callout callout-success" data-testid="approved-summary">
+                      <strong>{t('treasurer.approvedTitle')}</strong>
+                      <div className="approved-details">
+                        <div>
+                          <span className="meta-label">{t('treasurer.amountMeta')}</span>
+                          <strong>{formatTaz(approvedEntry.decision.amountZat)}</strong>
+                        </div>
+                        <div>
+                          <span className="meta-label">{t('treasurer.recipientMeta')}</span>
+                          <code className="mono break-all">{approvedEntry.decision.recipient}</code>
+                        </div>
+                      </div>
+                      <details className="tech-details">
+                        <summary>{t('common.technicalDetails')}</summary>
+                        <div className="tech-details-body">
+                          <div>
+                            <span className="meta-label">amountZat </span>
+                            <code className="mono">{approvedEntry.decision.amountZat} zat</code>
+                          </div>
+                          <span className="meta-label">{t('treasurer.approvedHashLabel')}</span>
+                          <code className="mono break-all">{approvedEntry.hash}</code>
+                        </div>
+                      </details>
+                    </div>
+                    {isSelectedDifferentFromApproved && activeEntry && (
+                      <div className="callout callout-warn" data-testid="selection-mismatch-warn">
+                        <strong>{t('treasurer.selectionMismatchTitle')}</strong>
+                        <p>{t('treasurer.selectionMismatchText')}</p>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  !hasBlockedOpenRequest && (
+                    <p className="muted">
+                      {state?.status === 'rules-pending'
+                        ? t('treasurer.rulesPendingText')
+                        : state?.status === 'blocked'
+                          ? verdict?.status === 'unreachable'
+                            ? t('treasurer.blockedUnreachableText')
+                            : t('treasurer.blockedText')
+                          : t('treasurer.waitingText')}
+                    </p>
+                  )
+                )}
+
+                <div className="btn-row">
+                  <button
+                    type="button"
+                    className={`btn ${primaryAction === 'open-request' ? 'btn-primary' : 'btn-secondary'}`}
+                    disabled={!canOpenRequest}
+                    title={openRequestDisabledReason ?? t('treasurer.openRequestTitle')}
+                    onClick={handleOpenPaymentRequest}
+                  >
+                    {t('treasurer.openRequestButton')}
+                  </button>
+                </div>
+                {openRequestDisabledReason && (
+                  <p className="disabled-hint" data-testid="open-request-disabled-reason">
+                    {openRequestDisabledReason}
+                  </p>
+                )}
+              </div>
+            )}
+          </section>
+
+          {/* PANEL 3: RECIPIENT & AUDITOR */}
+          <section
+            id="panel-auditor"
+            role="tabpanel"
+            aria-labelledby="tab-auditor"
+            hidden={activeRole !== 'auditor'}
+            className={`role-panel auditor-panel ${activeRole !== 'auditor' ? 'role-panel-hidden' : ''}`}
+            data-testid="role-panel-auditor"
+          >
+            <div className="auditor-grid">
+              <div className="card section-verify" aria-labelledby="sec-verify">
+                <div className="section-head">
+                  <div>
+                    <span className="section-kicker">{t('verify.kicker')}</span>
+                    <h2 id="sec-verify">{t('verify.heading')}</h2>
+                    <p className="section-helper">{t('verify.helper')}</p>
+                  </div>
+                </div>
+
+                <label className="field">
+                  <span>{t('verify.label')}</span>
+                  <textarea
+                    className="textarea mono"
+                    rows={3}
+                    placeholder={walletMemoPlaceholder}
+                    value={walletMemoInput}
+                    onChange={(e) => setWalletMemoInput(e.target.value)}
+                  />
+                </label>
+
+                {walletMemoInput.length > 0 && (
+                  <div className="btn-row">
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => setWalletMemoInput('')}
+                    >
+                      {t('common.clear')}
+                    </button>
+                  </div>
+                )}
+
+                {walletMemoResult && (() => {
+                  const feedback = formatMemoCheckFeedback(walletMemoResult, verifyMemoTarget?.hash, dict);
+                  return (
+                    <div
+                      className={`callout ${
+                        walletMemoResult.status === 'matches'
+                          ? 'callout-success'
+                          : walletMemoResult.status === 'text-mismatch'
+                            ? 'callout-warn'
+                            : 'callout-danger'
+                      }`}
+                      data-testid="memo-verify-result"
+                    >
+                      <strong>
+                        {walletMemoResult.status === 'matches'
+                          ? approvedEntry
+                            ? t('verify.matchesApproved')
+                            : t('verify.matchesSelected')
+                          : feedback.title}
+                      </strong>
+                      <p>{feedback.guidance}</p>
+                      <div className="error-tech mono">{feedback.technical}</div>
+                    </div>
+                  );
+                })()}
+              </div>
+
+              <div className="auditor-side-stack">
+                <div className="card section-export">
+                  <div className="section-head">
+                    <div>
+                      <span className="section-kicker">{t('auditor.exportKicker')}</span>
+                      <h2>{t('auditor.exportHeading')}</h2>
+                    </div>
+                  </div>
+                  <p className="muted">{t('auditor.exportBody')}</p>
+                  <div className="btn-row">
+                    <button
+                      type="button"
+                      className={`btn ${primaryAction === 'export-bundle' ? 'btn-primary' : 'btn-secondary'}`}
+                      onClick={handleExportBundle}
+                    >
+                      {t('action.exportBundle')}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="card section-cli" data-testid="auditor-cli-card">
+                  <div className="section-head">
+                    <div>
+                      <span className="section-kicker">
+                        <TerminalIcon size={13} className="inline-kicker-icon" />
+                        {t('auditor.cliKicker')}
+                      </span>
+                      <h2>{t('auditor.cliHeading')}</h2>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => copyText(verifyCliCommand, 'cli-verify')}
+                    >
+                      {copiedKey === 'cli-verify' ? t('common.copied') : t('auditor.cliCopyButton')}
+                    </button>
+                  </div>
+                  <p className="muted">{t('auditor.cliBody')}</p>
+                  <pre className="cli-snippet mono">{verifyCliCommand}</pre>
+                  <p className="muted cli-legend">{t('auditor.cliExitLegend')}</p>
+                </div>
+              </div>
+            </div>
+          </section>
+      </main>
+
+      {/* ADVANCED AREA: REAL-MODE TOOLS, IMPORT, START NEW GRANT, KEYS & TECHNICAL DETAILS */}
+      <details
+        className="card advanced-area"
+        open={!isDemoMode}
+        data-testid="advanced-area"
+      >
+        <summary className="advanced-area-summary">
+          <div className="advanced-area-title-group">
+            <SlidersIcon size={17} className="advanced-area-icon" />
+            <div>
+              <strong className="advanced-area-title">{t('advanced.areaTitle')}</strong>
+              <span className="advanced-area-hint">{t('advanced.areaHint')}</span>
+            </div>
+          </div>
+          <span className={`pill ${isDemoMode ? 'pill-info' : 'pill-warn'}`}>
+            {isDemoMode ? t('advanced.areaPillDemo') : t('advanced.areaPillReal')}
+          </span>
+        </summary>
+
+        <div className="advanced-area-body">
+          {/* Grant & bundle tools */}
+          <div className="subblock advanced-subcard">
+            <div className="subblock-head">
+              <h3>{t('advanced.grantToolsHeading')}</h3>
+            </div>
+            <p className="muted">{t('advanced.grantToolsHelp')}</p>
+            <div className="bundle-actions">
+              {!confirmNewGrant ? (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  data-testid="start-new-grant-btn"
+                  disabled={!startGrantGate.ok}
+                  title={
+                    startGrantGate.ok
+                      ? t('header.startNewGrantTitle')
+                      : startGrantGate.reason
+                  }
+                  onClick={() => {
+                    setConfirmReset(false);
+                    setConfirmNewGrant(true);
+                  }}
+                >
+                  {t('action.startNewGrant')}
+                </button>
+              ) : (
+                <div
+                  className="inline-confirm inline-confirm-warn"
+                  role="group"
+                  aria-label={t('header.confirmNewGrantAria')}
+                  data-testid="confirm-new-grant"
+                >
+                  <span className="confirm-prompt">{t('header.confirmNewGrantPrompt')}</span>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={handleExportBundle}
+                  >
+                    {t('action.exportBundle')}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    data-testid="confirm-new-grant-proceed"
+                    disabled={!startGrantGate.ok}
+                    onClick={handleOpenNewGrantForm}
+                  >
+                    {t('common.continue')}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => setConfirmNewGrant(false)}
+                  >
+                    {t('common.cancel')}
+                  </button>
+                </div>
+              )}
+
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".json,application/json"
+                hidden
+                onChange={handleImportBundle}
+              />
+              <button
+                type="button"
+                className="btn btn-secondary"
+                title={t('header.importBundleTitle')}
+                onClick={() => fileInputRef.current?.click()}
+              >
+                {t('action.importBundle')}
+              </button>
+
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={handleExportBundle}
+              >
+                {t('action.exportBundle')}
+              </button>
+            </div>
+            {!startGrantGate.ok && (
+              <p className="disabled-hint" data-testid="start-grant-disabled-reason">
+                {startGrantGate.reason}
+              </p>
+            )}
+          </div>
+
+          {/* Committee keys & external signatures */}
           <div className="subblock advanced-actions-group">
+            <div className="subblock-head">
+              <h3>{t('advanced.keyToolsHeading')}</h3>
+            </div>
+            <p className="muted">{t('advanced.keyToolsHelp')}</p>
+
             {/* Sign with my key panel (in-memory only, never stored) */}
             <details className="action-disclosure" open={!isDemoMode}>
               <summary className="action-disclosure-summary">
@@ -4288,746 +5372,89 @@ export function App() {
                 </div>
               </form>
             </details>
-
-            {/* Declare recusal (fixes new rules) */}
-            <details className="action-disclosure">
-              <summary className="action-disclosure-summary">
-                <span>{t('advanced.declareRecusal')}</span>
-                <span className="muted">{t('advanced.recusalMilestone', { milestone: milestoneId })}</span>
-              </summary>
-              <form
-                className="panel-form"
-                onSubmit={handleDeclareRecusal}
-                data-testid="declare-recusal-form"
-              >
-                <p className="muted">
-                  {t('advanced.recusalHintBefore')}
-                  <strong>{t('action.editCopy')}</strong>
-                  {t('advanced.recusalHintAfter')}
-                </p>
-
-                <div className="recusal-row">
-                  <label className="field">
-                    <span>{t('advanced.memberSelect')}</span>
-                    <select
-                      className="input"
-                      data-testid="recusal-member-select"
-                      value={effectiveRecusalMemberId}
-                      disabled={!recusalGate.ok}
-                      onChange={(e) => {
-                        setRecusalMemberId(e.target.value);
-                        if (recusalError) setRecusalError(null);
-                      }}
-                    >
-                      {latestRules.members.map((m) => {
-                        const alreadyRecused = recusedSet.has(m.id);
-                        return (
-                          <option key={m.id} value={m.id} disabled={alreadyRecused}>
-                            {m.name} ({m.id})
-                            {alreadyRecused
-                              ? t('advanced.alreadyRecusedOption', { milestone: milestoneId })
-                              : ''}
-                          </option>
-                        );
-                      })}
-                    </select>
-                  </label>
-
-                  <label className="field recusal-milestone-field">
-                    <span>{t('advanced.currentMilestone')}</span>
-                    <input
-                      type="text"
-                      className="input mono"
-                      value={milestoneId}
-                      readOnly
-                      disabled
-                    />
-                  </label>
-                </div>
-
-                {!recusalGate.ok && <p className="disabled-hint">{recusalGate.reason}</p>}
-
-                {recusalError && (
-                  <div className="inline-error" role="alert" data-testid="recusal-error">
-                    {recusalError}
-                  </div>
-                )}
-
-                <div className="btn-row">
-                  <button
-                    type="submit"
-                    className="btn btn-secondary btn-sm"
-                    data-testid="declare-recusal-submit"
-                    disabled={!recusalGate.ok || !effectiveRecusalMemberId}
-                    title={recusalGate.ok ? undefined : recusalGate.reason}
-                  >
-                    {t('advanced.declareRecusalButton')}
-                  </button>
-                </div>
-              </form>
-            </details>
           </div>
-        </section>
 
-        {/* RIGHT COLUMN: SECTION 2 (TREASURER) + SECTION 3 (VERIFY MEMO) */}
-        <div className="right-stack">
-          {/* SECTION 2: TREASURER */}
-          <section className="card section-treasurer" aria-labelledby="sec-treasurer">
-            <div className="section-head">
-              <div>
-                <span className="section-kicker">{t('treasurer.kicker')}</span>
-                <h2 id="sec-treasurer">{t('treasurer.heading')}</h2>
-              </div>
-              <span className={`status-badge tone-${badge.tone}`}>{badge.label}</span>
-            </div>
-
-            {treasurerError && (
-              <div className="inline-error" role="alert">
-                {treasurerError}
-              </div>
-            )}
-
-            {/* R6-8: BLOCKED OPEN REQUEST WITHOUT CLAIM (NO PAYMENT LINK ENABLED) */}
-            {hasBlockedOpenRequest && state?.openRequest && (
-              <div
-                className="callout callout-danger"
-                role="alert"
-                data-testid="blocked-open-request-banner"
-              >
-                <strong>{t('treasurer.blockedOpenTitle')}</strong>
-                <p>{t('treasurer.blockedOpenText')}</p>
-                <div className="btn-row">
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={handleExportBundle}
-                  >
-                    {t('action.exportBundle')}
-                  </button>
-                </div>
-                <p className="muted">
-                  {t('treasurer.blockedOpenFooterBefore')}
-                  <strong>{t('action.resetDemo')}</strong>
-                  {t('treasurer.blockedOpenFooterAfter')}
-                </p>
-              </div>
-            )}
-
-            {/* CLOSED STATE */}
-            {state?.status === 'closed' && (
-              <div className="treasurer-block">
-                <div className="callout callout-closed" data-testid="closed-banner">
-                  <strong>{t('treasurer.closedTitle')}</strong>
-                  <p>{t('treasurer.closedText')}</p>
-                </div>
-                {state.claim && (
-                  <div className="claim-summary">
-                    <span className="meta-label">{t('treasurer.recordedPayment')}</span>
-                    <div className="claim-row">
-                      <span>
-                        {state.claim.demo
-                          ? t('treasurer.demoTxidRecorded')
-                          : t('treasurer.txidRecorded')}
-                      </span>
-                      {state.claim.demo && (
-                        <span className="pill pill-warn">{t('treasurer.demoTxidPill')}</span>
-                      )}
-                    </div>
-                    <details className="tech-details">
-                      <summary>{t('common.technicalDetails')}</summary>
-                      <div className="tech-details-body">
-                        <div className="meta-label">txid</div>
-                        <code className="mono break-all">{state.claim.txid}</code>
-                      </div>
-                    </details>
-                  </div>
-                )}
-                {activePaymentMemo && (
-                  <MemoDisplay
-                    memo={activePaymentMemo}
-                    copied={copiedKey === 'memo'}
-                    onCopy={() => copyText(activePaymentMemo, 'memo')}
-                    t={t}
-                  />
-                )}
-              </div>
-            )}
-
-            {/* SENT-CLAIMED STATE */}
-            {state?.status === 'sent-claimed' && (
-              <div className="treasurer-block">
-                <div className="callout callout-info">
-                  <strong>{t('treasurer.sentTitle')}</strong>
-                  <p>{t('treasurer.sentText')}</p>
-                </div>
-
-                {state.claim && (
-                  <div className="claim-summary">
-                    <span className="meta-label">{t('treasurer.claimedPayment')}</span>
-                    <div className="claim-row">
-                      <span>
-                        {state.claim.demo
-                          ? t('treasurer.demoTxidRecorded')
-                          : t('treasurer.txidRecorded')}
-                      </span>
-                      {state.claim.demo && (
-                        <span className="pill pill-warn">{t('treasurer.demoTxidPill')}</span>
-                      )}
-                    </div>
-                    <details className="tech-details">
-                      <summary>{t('common.technicalDetails')}</summary>
-                      <div className="tech-details-body">
-                        <div className="meta-label">txid</div>
-                        <code className="mono break-all">{state.claim.txid}</code>
-                      </div>
-                    </details>
-                  </div>
-                )}
-
-                {activePaymentMemo && (
-                  <MemoDisplay
-                    memo={activePaymentMemo}
-                    copied={copiedKey === 'memo'}
-                    onCopy={() => copyText(activePaymentMemo, 'memo')}
-                    t={t}
-                  />
-                )}
-
-                <div className="btn-row">
-                  <button
-                    type="button"
-                    className={`btn ${primaryAction === 'close-milestone' ? 'btn-primary' : 'btn-secondary'}`}
-                    disabled={!state.allowed.includes('close')}
-                    title={
-                      state.allowed.includes('close')
-                        ? t('treasurer.closeTitleOk')
-                        : t('treasurer.closeTitleDisabled')
-                    }
-                    onClick={handleCloseMilestone}
-                  >
-                    {t('treasurer.closeButton')}
-                  </button>
-                </div>
-                {!state.allowed.includes('close') && (
-                  <p className="disabled-hint">{t('treasurer.closeHint')}</p>
-                )}
-              </div>
-            )}
-
-            {/* REQUEST-OPEN STATE */}
-            {state?.status === 'request-open' && state.openRequest && (
-              <div className="treasurer-block">
-                {!openedInThisSession && (
-                  <div
-                    className="callout callout-warn"
-                    role="alert"
-                    data-testid="reconciliation-banner"
-                  >
-                    <strong>{t('treasurer.reconcileTitle')}</strong>
-                    <p>{t('treasurer.reconcileText')}</p>
-                  </div>
-                )}
-
-                {/* R7-5: read-only identity of the outstanding payment during reconciliation */}
-                {!openedInThisSession && openRequestEntry && (
-                  <div className="open-request-summary" data-testid="open-request-summary">
-                    <strong>{t('treasurer.openRequestSummaryTitle')}</strong>
-                    <div className="approved-details">
-                      <div>
-                        <span className="meta-label">{t('treasurer.amountMeta')}</span>
-                        <strong>{formatTaz(openRequestEntry.decision.amountZat)}</strong>{' '}
-                        <span className="muted">
-                          ({openRequestEntry.decision.amountZat} zat)
-                        </span>
-                      </div>
-                      <div>
-                        <span className="meta-label">{t('treasurer.recipientMeta')}</span>
-                        <code className="mono break-all">{openRequestEntry.decision.recipient}</code>
-                      </div>
-                      <div>
-                        <span className="meta-label">{t('treasurer.requestDecisionLabel')}</span>
-                        <code className="mono">{shortHash(openRequestEntry.hash)}</code>
-                      </div>
-                    </div>
-                    <details className="tech-details">
-                      <summary>{t('common.technicalDetails')}</summary>
-                      <div className="tech-details-body">
-                        <span className="meta-label">decisionHash</span>
-                        <code className="mono break-all">{openRequestEntry.hash}</code>
-                      </div>
-                    </details>
-                    {activeEntry && activeEntry.hash !== openRequestEntry.hash && (
-                      <div
-                        className="callout callout-warn"
-                        data-testid="open-request-mismatch-warn"
-                      >
-                        <strong>{t('treasurer.openRequestMismatchTitle')}</strong>
-                        <p>
-                          {t('treasurer.openRequestMismatchText', {
-                            hash: shortHash(openRequestEntry.hash),
-                          })}
-                        </p>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {canShowOpenRequestVisual && (
-                  <>
-                    <div className="request-visual">
-                      <QrCode value={state.openRequest.uri} label={t('qr.label')} />
-                      <div className="request-links">
-                        <div className="btn-row">
-                          <a
-                            href={state.openRequest.uri}
-                            className={`btn uri-cta ${primaryAction === 'open-wallet' ? 'btn-primary' : 'btn-secondary'}`}
-                            data-testid="zcash-link"
-                          >
-                            {t('treasurer.openWalletButton')}
-                          </a>
-                          <button
-                            type="button"
-                            className="btn btn-secondary btn-sm"
-                            onClick={() => copyText(state.openRequest!.uri, 'uri')}
-                          >
-                            {copiedKey === 'uri' ? t('common.copied') : t('treasurer.copyUriButton')}
-                          </button>
-                        </div>
-                        {openReconcile && (
-                          <div className="reconcile-summary-bar">
-                            <span
-                              className="pill pill-success"
-                              data-testid="reconcile-status"
-                            >
-                              {t('treasurer.allChecksPassed')}
-                            </span>
-                            <span className="muted">
-                              {t('treasurer.reconcilePassedNote')}
-                            </span>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-
-                    <details className="tech-details" data-testid="request-technical-details">
-                      <summary>{t('common.technicalDetails')}</summary>
-                      <div className="tech-details-body">
-                        <div className="meta-label">ZIP-321 URI</div>
-                        <div className="uri-box">
-                          <code className="mono break-all">{state.openRequest.uri}</code>
-                        </div>
-                        {openReconcile && (
-                          <div className="reconcile-box">
-                            <div className="reconcile-head">
-                              <strong>{t('treasurer.reconcileTechTitle')}</strong>
-                              <span className="pill pill-success">
-                                {t('treasurer.passedCount', {
-                                  count: reconcileChecks.filter((c) => c.ok).length,
-                                  total: reconcileChecks.length,
-                                })}
-                              </span>
-                            </div>
-                            <ul className="checklist">
-                              {reconcileChecks.map((item) => (
-                                <li
-                                  key={item.label}
-                                  className={item.ok ? 'check-ok' : 'check-fail'}
-                                >
-                                  <span className="check-icon" aria-hidden="true">
-                                    {item.ok ? '✓' : '✗'}
-                                  </span>
-                                  <span>{item.label}</span>
-                                </li>
-                              ))}
-                            </ul>
-                          </div>
-                        )}
-                      </div>
-                    </details>
-
-                    {activePaymentMemo && (
-                      <MemoDisplay
-                        memo={activePaymentMemo}
-                        copied={copiedKey === 'memo'}
-                        onCopy={() => copyText(activePaymentMemo, 'memo')}
-                        t={t}
-                      />
-                    )}
-                  </>
-                )}
-
-                {((openedInThisSession && !canShowOpenRequestVisual) ||
-                  (openReconcile && (!openReconcile.ok || openReconcile.problems.length > 0))) && (
-                  <>
-                    <div
-                      className="callout callout-danger"
-                      role="alert"
-                      data-testid="reconcile-failed-banner"
-                    >
-                      <strong>{t('treasurer.hiddenTitle')}</strong>
-                      <p>
-                        {openReconcile && openReconcile.problems.length > 0
-                          ? t('treasurer.hiddenProblems', {
-                              problems: openReconcile.problems.join(', '),
-                            })
-                          : t('treasurer.hiddenFallback')}
-                      </p>
-                    </div>
-                    {openReconcile && (
-                      <div className="reconcile-box">
-                        <div className="reconcile-head">
-                          <strong>{t('treasurer.reconcileTechTitle')}</strong>
-                          <span
-                            className="pill pill-danger"
-                            data-testid="reconcile-status"
-                          >
-                            {t('treasurer.mismatchDetected')}
-                          </span>
-                        </div>
-                        <ul className="checklist">
-                          {reconcileChecks.map((item) => (
-                            <li
-                              key={item.label}
-                              className={item.ok ? 'check-ok' : 'check-fail'}
-                            >
-                              <span className="check-icon" aria-hidden="true">
-                                {item.ok ? '✓' : '✗'}
-                              </span>
-                              <span>{item.label}</span>
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
-                  </>
-                )}
-
-                {/* Record txid or cancel */}
-                <div className="reconcile-forms">
-                  <form className="action-form" onSubmit={handleClaimPaid}>
-                    <h4>{t('treasurer.recordPayment')}</h4>
-                    <label className="field">
-                      <span>{t('treasurer.txidLabel')}</span>
-                      <input
-                        type="text"
-                        className="input mono"
-                        maxLength={128}
-                        placeholder={
-                          isDemoTxid
-                            ? t('treasurer.demoTxidPlaceholder')
-                            : t('treasurer.txidPlaceholder')
-                        }
-                        value={txidInput}
-                        onChange={(e) => {
-                          setTxidInput(e.target.value);
-                          if (txidError) setTxidError(null);
-                        }}
-                      />
-                    </label>
-                    <label className="checkbox-row">
-                      <input
-                        type="checkbox"
-                        checked={isDemoTxid}
-                        onChange={(e) => {
-                          setIsDemoTxid(e.target.checked);
-                          if (txidError) setTxidError(null);
-                        }}
-                      />
-                      <span>{t('treasurer.demoTxidCheckbox')}</span>
-                    </label>
-                    {txidError && (
-                      <div className="inline-error" role="alert" data-testid="txid-error">
-                        <div>{txidError.message}</div>
-                        <div className="error-tech mono">{txidError.technical}</div>
-                      </div>
-                    )}
-                    {(() => {
-                      const markSentDisabled =
-                        !state.allowed.includes('claim-paid') || txidInput.trim().length === 0;
-                      // R7-7: ticking "demo txid" alone is not enough — an identifier
-                      // must also be entered.
-                      const markSentReason = getMarkSentDisabledReason(
-                        {
-                          allowedClaimPaid: state.allowed.includes('claim-paid'),
-                          hasTxidInput: txidInput.trim().length > 0,
-                          isDemoTxid,
-                        },
-                        dict
-                      );
-                      return (
-                        <>
-                          <button
-                            type="submit"
-                            className={`btn btn-sm ${primaryAction === 'mark-sent' ? 'btn-primary' : 'btn-secondary'}`}
-                            disabled={markSentDisabled}
-                            title={markSentReason ?? undefined}
-                          >
-                            {t('treasurer.markSentButton')}
-                          </button>
-                          {markSentDisabled && markSentReason && (
-                            <p className="disabled-hint" data-testid="mark-sent-disabled-reason">
-                              {markSentReason}
-                            </p>
-                          )}
-                        </>
-                      );
-                    })()}
-                  </form>
-
-                  <form className="action-form" onSubmit={handleCancelRequest}>
-                    <h4>{t('treasurer.cancelOpenRequest')}</h4>
-                    <label className="field">
-                      <span>{t('treasurer.reasonLabel')}</span>
-                      <input
-                        type="text"
-                        className="input"
-                        maxLength={200}
-                        placeholder={t('treasurer.reasonPlaceholder')}
-                        value={cancelReason}
-                        onChange={(e) => setCancelReason(e.target.value)}
-                      />
-                    </label>
-                    {(() => {
-                      const cancelDisabled =
-                        !state.allowed.includes('cancel') || cancelReason.trim().length === 0;
-                      const cancelReasonHint = !state.allowed.includes('cancel')
-                        ? t('treasurer.cancelNoRequest')
-                        : cancelReason.trim().length === 0
-                          ? t('treasurer.cancelNeedReason')
-                          : undefined;
-                      return (
-                        <>
-                          <button
-                            type="submit"
-                            className="btn btn-secondary btn-sm"
-                            disabled={cancelDisabled}
-                            title={cancelReasonHint}
-                          >
-                            {t('treasurer.cancelButton')}
-                          </button>
-                          {cancelDisabled && cancelReasonHint && (
-                            <p className="disabled-hint">{cancelReasonHint}</p>
-                          )}
-                        </>
-                      );
-                    })()}
-                  </form>
-                </div>
-              </div>
-            )}
-
-            {/* RULES-PENDING / VOTING / BLOCKED / APPROVED (NO OPEN REQUEST YET) */}
-            {(!state ||
-              state.status === 'rules-pending' ||
-              state.status === 'voting' ||
-              state.status === 'approved' ||
-              state.status === 'blocked') && (
-              <div className="treasurer-block">
-                {state?.status === 'approved' && approvedEntry ? (
-                  <>
-                    <div className="callout callout-success" data-testid="approved-summary">
-                      <strong>{t('treasurer.approvedTitle')}</strong>
-                      <div className="approved-details">
-                        <div>
-                          <span className="meta-label">{t('treasurer.amountMeta')}</span>
-                          <strong>{formatTaz(approvedEntry.decision.amountZat)}</strong>{' '}
-                          <span className="muted">
-                            ({approvedEntry.decision.amountZat} zat)
-                          </span>
-                        </div>
-                        <div>
-                          <span className="meta-label">{t('treasurer.recipientMeta')}</span>
-                          <code className="mono break-all">{approvedEntry.decision.recipient}</code>
-                        </div>
-                      </div>
-                      <details className="tech-details">
-                        <summary>{t('common.technicalDetails')}</summary>
-                        <div className="tech-details-body">
-                          <span className="meta-label">{t('treasurer.approvedHashLabel')}</span>
-                          <code className="mono break-all">{approvedEntry.hash}</code>
-                        </div>
-                      </details>
-                    </div>
-                    {isSelectedDifferentFromApproved && activeEntry && (
-                      <div className="callout callout-warn" data-testid="selection-mismatch-warn">
-                        <strong>{t('treasurer.selectionMismatchTitle')}</strong>
-                        <p>{t('treasurer.selectionMismatchText')}</p>
-                      </div>
-                    )}
-                  </>
-                ) : (
-                  !hasBlockedOpenRequest && (
-                    <p className="muted">
-                      {state?.status === 'rules-pending'
-                        ? t('treasurer.rulesPendingText')
-                        : state?.status === 'blocked'
-                          ? verdict?.status === 'unreachable'
-                            ? t('treasurer.blockedUnreachableText')
-                            : t('treasurer.blockedText')
-                          : t('treasurer.waitingText')}
-                    </p>
-                  )
-                )}
-
-                <div className="btn-row">
-                  <button
-                    type="button"
-                    className={`btn ${primaryAction === 'open-request' ? 'btn-primary' : 'btn-secondary'}`}
-                    disabled={!canOpenRequest}
-                    title={openRequestDisabledReason ?? t('treasurer.openRequestTitle')}
-                    onClick={handleOpenPaymentRequest}
-                  >
-                    {t('treasurer.openRequestButton')}
-                  </button>
-                </div>
-                {openRequestDisabledReason && (
-                  <p className="disabled-hint" data-testid="open-request-disabled-reason">
-                    {openRequestDisabledReason}
-                  </p>
-                )}
-              </div>
-            )}
-          </section>
-
-          {/* SECTION 3: VERIFY MEMO */}
-          <section className="card section-verify" aria-labelledby="sec-verify">
-            <div className="section-head">
-              <div>
-                <span className="section-kicker">{t('verify.kicker')}</span>
-                <h2 id="sec-verify">{t('verify.heading')}</h2>
-              </div>
-            </div>
-
-            <label className="field">
-              <span>{t('verify.label')}</span>
-              <textarea
-                className="textarea mono"
-                rows={3}
-                placeholder={walletMemoPlaceholder}
-                value={walletMemoInput}
-                onChange={(e) => setWalletMemoInput(e.target.value)}
-              />
-            </label>
-
-            {walletMemoInput.length > 0 && (
-              <div className="btn-row">
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => setWalletMemoInput('')}
-                >
-                  {t('common.clear')}
-                </button>
-              </div>
-            )}
-
-            {walletMemoResult && (() => {
-              const feedback = formatMemoCheckFeedback(walletMemoResult, verifyMemoTarget?.hash, dict);
-              return (
-                <div
-                  className={`callout ${
-                    walletMemoResult.status === 'matches'
-                      ? 'callout-success'
-                      : walletMemoResult.status === 'text-mismatch'
-                        ? 'callout-warn'
-                        : 'callout-danger'
-                  }`}
-                  data-testid="memo-verify-result"
-                >
-                  <strong>
-                    {walletMemoResult.status === 'matches'
-                      ? approvedEntry
-                        ? t('verify.matchesApproved')
-                        : t('verify.matchesSelected')
-                      : feedback.title}
-                  </strong>
-                  <p>{feedback.guidance}</p>
-                  <div className="error-tech mono">{feedback.technical}</div>
-                </div>
-              );
-            })()}
-          </section>
-        </div>
-      </main>
-
-      {/* COMPACT TECHNICAL DETAILS DISCLOSURE (JOURNAL, HASHES, RAW BUNDLE JSON) + TRUST BOUNDARIES */}
-      <footer className="app-footer">
-        <details className="tech-details journal-details" data-testid="journal-technical-details">
-          <summary>
-            {t('footer.summary', {
-              count: data.journal.length,
-              word: t('common.entryWord', { count: data.journal.length }),
-            })}
-          </summary>
-          <div className="tech-details-body">
-            <dl className="kv-grid tech-kv">
-              <div className="kv-row">
-                <dt>rulesHash</dt>
-                <dd className="mono break-all">
-                  {currentRulesHash || '—'}{' '}
-                  {currentRulesHash && (
-                    <button
-                      type="button"
-                      className="btn-tiny"
-                      onClick={() => copyText(currentRulesHash, 'footer-rulesHash')}
-                    >
-                      {copiedKey === 'footer-rulesHash' ? t('common.copied') : t('common.copy')}
-                    </button>
-                  )}
-                </dd>
-              </div>
-              {journalVerify.head && (
+          {/* Technical details: hash-chained journal & raw bundle JSON (always collapsed by default) */}
+          <details className="tech-details journal-details" data-testid="journal-technical-details">
+            <summary>
+              {t('footer.summary', {
+                count: data.journal.length,
+                word: t('common.entryWord', { count: data.journal.length }),
+              })}
+            </summary>
+            <div className="tech-details-body">
+              <dl className="kv-grid tech-kv">
                 <div className="kv-row">
-                  <dt>{t('footer.journalHead')}</dt>
+                  <dt>rulesHash</dt>
                   <dd className="mono break-all">
-                    seq {journalVerify.head.seq} · {journalVerify.head.hash}
+                    {currentRulesHash || '—'}{' '}
+                    {currentRulesHash && (
+                      <button
+                        type="button"
+                        className="btn-tiny"
+                        onClick={() => copyText(currentRulesHash, 'footer-rulesHash')}
+                      >
+                        {copiedKey === 'footer-rulesHash' ? t('common.copied') : t('common.copy')}
+                      </button>
+                    )}
                   </dd>
                 </div>
+                {journalVerify.head && (
+                  <div className="kv-row">
+                    <dt>{t('footer.journalHead')}</dt>
+                    <dd className="mono break-all">
+                      seq {journalVerify.head.seq} · {journalVerify.head.hash}
+                    </dd>
+                  </div>
+                )}
+              </dl>
+
+              <table className="data-table journal-table">
+                <thead>
+                  <tr>
+                    <th>seq</th>
+                    <th>type</th>
+                    <th>details</th>
+                    <th>at</th>
+                    <th>entryHash</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.journal.map((entry, idx) => {
+                    let hash = '—';
+                    try {
+                      hash = shortHash(entryHash(entry));
+                    } catch {
+                      hash = 'invalid';
+                    }
+                    return (
+                      <tr key={idx}>
+                        <td className="mono">{entry.seq}</td>
+                        <td>
+                          <code className="mono">{entry.type}</code>
+                        </td>
+                        <td className="mono muted">{formatJournalEntryDetails(entry, t)}</td>
+                        <td className="mono muted">{entry.at}</td>
+                        <td className="mono">{hash}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+
+              {rawBundlePreview && (
+                <details className="tech-details">
+                  <summary>{t('footer.rawBundle')}</summary>
+                  <pre className="json-preview mono">{rawBundlePreview}</pre>
+                </details>
               )}
-            </dl>
+            </div>
+          </details>
+        </div>
+      </details>
 
-            <table className="data-table journal-table">
-              <thead>
-                <tr>
-                  <th>seq</th>
-                  <th>type</th>
-                  <th>details</th>
-                  <th>at</th>
-                  <th>entryHash</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.journal.map((entry, idx) => {
-                  let hash = '—';
-                  try {
-                    hash = shortHash(entryHash(entry));
-                  } catch {
-                    hash = 'invalid';
-                  }
-                  return (
-                    <tr key={idx}>
-                      <td className="mono">{entry.seq}</td>
-                      <td>
-                        <code className="mono">{entry.type}</code>
-                      </td>
-                      <td className="mono muted">{formatJournalEntryDetails(entry, t)}</td>
-                      <td className="mono muted">{entry.at}</td>
-                      <td className="mono">{hash}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-
-            {rawBundlePreview && (
-              <details className="tech-details">
-                <summary>{t('footer.rawBundle')}</summary>
-                <pre className="json-preview mono">{rawBundlePreview}</pre>
-              </details>
-            )}
-          </div>
-        </details>
-
+      {/* TRUST BOUNDARIES */}
+      <footer className="app-footer">
         <p className="trust-note">{t('footer.trustNote')}</p>
       </footer>
     </div>
