@@ -6,6 +6,17 @@ Guard builds a payment request only for a decision that a 2-of-3 grant committee
 
 > Question it answers: *who, and on what terms, authorized paying exactly this amount to exactly this recipient?*
 
+## Judge check in 30 seconds
+
+```sh
+corepack pnpm install
+node cli/zgg.ts verify fixtures/demo/bundle.valid.json \
+  --expect-rules a3c41a6747a21e1995f406c7d015df1bd5f3ce7efd7cbfecd7c10507e3de1ff4   # exit 0: quorum, request and memo check out
+node cli/zgg.ts verify fixtures/demo/bundle.tampered.json   # exit 1: the request pays a different recipient than the committee approved
+```
+
+The pinned hash is in this repo only for convenience; in real use the rules hash is published independently (grant page, forum) before voting. A passing bundle proves who authorized which request, not that funds arrived.
+
 ## How Zcash is used
 
 1. **Decision fingerprint in the shielded memo.** The ZIP-321 request built from the approved decision puts `ZGG2;…;d=<64-hex decision hash>` into the memo. The recipient, or an auditor with a viewing key, sees in the payment itself which decision authorized it. Shielded memos let this link travel with the payment without publishing it on-chain.
