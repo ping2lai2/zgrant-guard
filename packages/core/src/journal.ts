@@ -1,6 +1,6 @@
 // T3 (dsh): hash-chained journal, invariants and payout state (ARCHITECTURE.md §5).
 import { decisionHash, hashObject, isHex, ZERO_HASH } from './canon.ts';
-import { buildRequest } from './payment.ts';
+import { buildRequest, reconcile } from './payment.ts';
 import { evaluate } from './quorum.ts';
 import { validateDecision, validateRules } from './validate.ts';
 import type {
@@ -231,6 +231,9 @@ function replayStructure(journal: unknown): ReplayResult {
     switch (entry.type) {
       case 'rules-fixed':
         result.rules = entry.payload.rules;
+        // Approvals belong to the rules period they were cast in: a new
+        // rules-fixed entry resets the vote set (ARCHITECTURE.md §4.2).
+        result.approvals = [];
         break;
       case 'approval':
         result.approvals.push(entry.payload);
@@ -342,12 +345,24 @@ export function verifyJournal(journal: JournalEntry[], decisions: Decision[]): J
       }
     }
 
-    // Semantic pass: every request-opened must have a quorum approved decision and matching URI.
+    // Semantic pass: every approval in the whole journal must reference a decision present in the
+    // bundle (independent of the rules period it was cast in), and every request-opened must have
+    // a quorum approved decision and matching URI.
     const semanticErrors: string[] = [];
+    for (let i = 0; i < journal.length; i++) {
+      const entry = journal[i]!;
+      if (entry.type === 'approval' && !decisionByHash.has(entry.payload.decisionHash)) {
+        semanticErrors.push(
+          `entry ${i} (approval): references unknown decisionHash ${entry.payload.decisionHash}`
+        );
+      }
+    }
     const approvalsSoFar: Approval[] = [];
     for (let i = 0; i < journal.length; i++) {
       const entry = journal[i]!;
-      if (entry.type === 'approval') {
+      if (entry.type === 'rules-fixed') {
+        approvalsSoFar.length = 0;
+      } else if (entry.type === 'approval') {
         approvalsSoFar.push(entry.payload);
       } else if (entry.type === 'request-opened') {
         const payload = entry.payload;
@@ -359,13 +374,6 @@ export function verifyJournal(journal: JournalEntry[], decisions: Decision[]): J
             `entry ${i} (request-opened): quorum evaluation failed: ${errorMessage(error)}`
           );
           continue;
-        }
-        for (const vote of verdictAt.perVote) {
-          if (vote.status === 'unknown-decision') {
-            semanticErrors.push(
-              `entry ${i} (request-opened): approval #${vote.index} references unknown decisionHash ${vote.decisionHash}`
-            );
-          }
         }
         if (verdictAt.status !== 'approved') {
           semanticErrors.push(
@@ -394,6 +402,12 @@ export function verifyJournal(journal: JournalEntry[], decisions: Decision[]): J
               `entry ${i} (request-opened): cannot build request: ${errorMessage(error)}`
             );
           }
+          const reconciled = reconcile(payload.uri, decision);
+          if (!reconciled.ok) {
+            semanticErrors.push(
+              `entry ${i} (request-opened): uri fails reconciliation (${reconciled.problems.join(', ')})`
+            );
+          }
         }
       }
     }
@@ -407,14 +421,6 @@ export function verifyJournal(journal: JournalEntry[], decisions: Decision[]): J
     if (verdict.status === 'conflict' || verdict.status === 'unreachable') {
       semanticErrors.push(`quorum verdict is ${verdict.status}`);
     }
-    for (const vote of verdict.perVote) {
-      if (vote.status === 'unknown-decision') {
-        semanticErrors.push(
-          `approval #${vote.index} references unknown decisionHash ${vote.decisionHash}`
-        );
-      }
-    }
-
     const state = replay.state;
     const semanticBlocked =
       semanticErrors.length > 0 || verdict.status === 'conflict' || verdict.status === 'unreachable';

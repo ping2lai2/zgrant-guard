@@ -233,7 +233,7 @@ describe('verifyJournal — status, invariants and semantics', () => {
     expect(approved.state?.allowed).toEqual(['approve', 'open-request']);
   });
 
-  it('rules-fixed again before any request resets votes as rules-mismatch and stays pending', () => {
+  it('rules-fixed again before any request discards earlier approvals and stays pending', () => {
     const newRules: Rules = {
       ...rules,
       recusals: [...rules.recusals, { milestoneId: 'm2', memberId: 'dana' }],
@@ -246,10 +246,105 @@ describe('verifyJournal — status, invariants and semantics', () => {
     expect(res.errors).toEqual([]);
     expect(res.state?.verdict.status).toBe('pending');
     expect(res.state?.verdict.rulesHash).toBe(rulesHash(newRules));
-    expect(res.state?.verdict.perVote.map((v) => v.status)).toEqual(['rules-mismatch', 'rules-mismatch']);
+    // Approvals cast before the latest rules-fixed belong to an earlier rules period.
+    expect(res.state?.verdict.perVote).toEqual([]);
     expect(res.state?.verdict.tallies[0]?.counted).toBe(0);
     expect(res.state?.status).toBe('voting');
     expect(res.state?.allowed).toEqual(['approve']);
+  });
+
+  it('only approvals after the latest rules-fixed count: A-B-A stays pending, fresh votes restore quorum', () => {
+    const newRules: Rules = {
+      ...rules,
+      recusals: [...rules.recusals, { milestoneId: 'm2', memberId: 'dana' }],
+    };
+    expect(rulesHash(newRules)).not.toBe(rulesHash(rules));
+    let aba = approvedJournal();
+    aba = appendEntry(aba, 'rules-fixed', { rules: newRules }, AT);
+    aba = appendEntry(aba, 'rules-fixed', { rules }, AT);
+    const pending = verifyJournal(aba, [decision]);
+    expect(pending.ok).toBe(true);
+    expect(pending.errors).toEqual([]);
+    expect(pending.state?.verdict.status).toBe('pending');
+    expect(pending.state?.verdict.perVote).toEqual([]);
+    expect(pending.state?.verdict.tallies[0]?.counted).toBe(0);
+    expect(pending.state?.status).toBe('voting');
+    expect(pending.state?.allowed).toEqual(['approve']);
+
+    // The request-opened semantic check also ignores approvals from earlier rules periods.
+    const opened = appendEntry(
+      aba,
+      'request-opened',
+      { decisionHash: decisionHash(decision), uri: decisionUri() },
+      AT
+    );
+    const openedRes = verifyJournal(opened, [decision]);
+    expect(openedRes.ok).toBe(true);
+    expect(openedRes.state?.status).toBe('blocked');
+    expect(openedRes.state?.allowed).toEqual([]);
+    expect(openedRes.errors.join('\n')).toContain('quorum is not approved');
+
+    let fresh = appendEntry(aba, 'approval', approve('boris'), AT);
+    fresh = appendEntry(fresh, 'approval', approve('dana'), AT);
+    const restored = verifyJournal(fresh, [decision]);
+    expect(restored.ok).toBe(true);
+    expect(restored.errors).toEqual([]);
+    expect(restored.state?.verdict.status).toBe('approved');
+    expect(restored.state?.status).toBe('approved');
+    expect(restored.state?.verdict.approvedHash).toBe(decisionHash(decision));
+  });
+
+  it('rejects approvals before any rules-fixed entry as structurally invalid', () => {
+    const firstApproval = {
+      seq: 0,
+      prevHash: ZERO_HASH,
+      type: 'approval',
+      payload: approve('boris'),
+      at: AT,
+    } as unknown as JournalEntry;
+    const res = verifyJournal([firstApproval], [decision]);
+    expect(res.ok).toBe(false);
+    expect(res.state).toBeUndefined();
+    expect(res.errors.join('\n')).toContain('first entry must be rules-fixed');
+  });
+
+  it('R4-1: earlier-period approvals for a decision missing from the bundle still block', () => {
+    const second: Decision = { ...decision, amountZat: '1000001' };
+    let journal = startJournal();
+    journal = appendEntry(journal, 'approval', approve('boris', decision), AT);
+    journal = appendEntry(journal, 'approval', approve('dana', decision), AT);
+    journal = appendEntry(journal, 'approval', approve('boris', second), AT);
+    journal = appendEntry(journal, 'approval', approve('dana', second), AT);
+    // New rules period: earlier votes (including the ones for second) do not count for quorum.
+    journal = appendEntry(journal, 'rules-fixed', { rules }, AT);
+    journal = appendEntry(journal, 'approval', approve('boris', decision), AT);
+    journal = appendEntry(journal, 'approval', approve('dana', decision), AT);
+
+    const noRequest = verifyJournal(journal, [decision]);
+    expect(noRequest.ok).toBe(true);
+    expect(noRequest.errors.join('\n')).toContain('unknown decisionHash');
+    expect(noRequest.state?.verdict.status).toBe('approved');
+    expect(noRequest.state?.status).toBe('blocked');
+    expect(noRequest.state?.allowed).toEqual([]);
+
+    const withRequest = appendEntry(
+      journal,
+      'request-opened',
+      { decisionHash: decisionHash(decision), uri: decisionUri() },
+      AT
+    );
+    const requestRes = verifyJournal(withRequest, [decision]);
+    expect(requestRes.ok).toBe(true);
+    expect(requestRes.errors.join('\n')).toContain('unknown decisionHash');
+    expect(requestRes.state?.verdict.status).toBe('approved');
+    expect(requestRes.state?.status).toBe('blocked');
+    expect(requestRes.state?.allowed).toEqual([]);
+
+    // Supplying both decision versions resolves the earlier-period approval references.
+    const complete = verifyJournal(journal, [decision, second]);
+    expect(complete.ok).toBe(true);
+    expect(complete.errors).toEqual([]);
+    expect(complete.state?.status).toBe('approved');
   });
 
   it('cancelled then re-open re-checks quorum and uri', () => {

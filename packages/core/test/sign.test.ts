@@ -70,6 +70,17 @@ describe('verifyApproval', () => {
     expect(verifyApproval(signDecision(hash, 'dana', sk('dana')), rules)).toBe(true);
   });
 
+  it('rejects rules with small-order or non-canonical member pubkeys', () => {
+    const good = signDecision(hash, 'boris', sk('boris'));
+    for (const pubkey of ['01' + '00'.repeat(31), 'ec' + 'ff'.repeat(30) + '7f', 'ed' + 'ff'.repeat(30) + '7f']) {
+      const badRules = {
+        ...rules,
+        members: rules.members.map((m) => (m.id === 'boris' ? { ...m, pubkey } : m)),
+      } as Rules;
+      expect(verifyApproval(good, badRules), pubkey).toBe(false);
+    }
+  });
+
   it('rejects a tampered signature or wrong decision hash', () => {
     const good = signDecision(hash, 'boris', sk('boris'));
     const tamperedSig: Approval = { ...good, sig: (good.sig[0] === '0' ? '1' : '0') + good.sig.slice(1) };

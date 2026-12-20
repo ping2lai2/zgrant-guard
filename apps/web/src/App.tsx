@@ -8,7 +8,6 @@ import {
   decisionHash,
   diffDecisions,
   entryHash,
-  exportBundle,
   fingerprintOf,
   formatPaymentMemo,
   hexToBytes,
@@ -19,6 +18,7 @@ import {
   signDecision,
   validateDecision,
   validateRules,
+  verifyApproval,
   verifyBundle,
   verifyJournal,
 } from './core.ts';
@@ -36,14 +36,33 @@ import type {
 import { DEMO_DECISION, DEMO_KEYS, DEMO_RULES, DEMO_TAMPERED_DECISION } from './demo-fixtures.ts';
 import { QrCode } from './QrCode.tsx';
 import {
+  EMPTY_CORRUPT_DATA,
   EMPTY_SNAPSHOT_TOKEN,
   STORAGE_KEY,
+  buildCopyDecision,
+  buildRawBackupFile,
+  buildVerifiedExportBundle,
+  canDisplayOpenRequest,
+  canSignSelectedDecision,
+  checkImportPolicy,
+  checkMemberDemoKeyMatch,
+  checkOpenRequestReconcile,
+  checkRenderedSnapshotFresh,
+  commitSnapshotMutation,
+  computeJournalHead,
+  countApprovalsByRulesPeriod,
   createInitialDemoData,
-  isStrictExtension,
+  decodeUtf8Strict,
   readStorageSnapshot,
   saveStoredData,
+  verifyHeadMatchesJournal,
 } from './storage.ts';
-import type { StorageSnapshot, StoredData } from './storage.ts';
+import type {
+  SnapshotIdentity,
+  StorageFailureKind,
+  StorageSnapshot,
+  StoredData,
+} from './storage.ts';
 
 const UTF8_ENCODER = new TextEncoder();
 
@@ -151,47 +170,89 @@ interface Notice {
   text: string;
 }
 
-interface InitialBoot {
+interface SnapshotViewState {
   data: StoredData;
   storageError: string | null;
+  storageFailureKind: StorageFailureKind | null;
   snapshotToken: string;
+  snapshotRaw: string | null;
 }
 
-function bootState(): InitialBoot {
+function bootState(): SnapshotViewState {
   const snap = readStorageSnapshot();
   if (!snap.load.ok) {
     return {
-      data: { journal: [], decisions: [] },
+      data: EMPTY_CORRUPT_DATA,
       storageError: snap.load.error,
+      storageFailureKind: snap.load.kind,
       snapshotToken: snap.token,
+      snapshotRaw: snap.raw,
     };
   }
   if (snap.load.fresh) {
     // Persist initial demo state so storage key zgg:v1 is initialized cleanly.
-    const saved = saveStoredData(snap.load.data);
+    const saved = saveStoredData(snap.load.data, null);
+    if (saved.ok) {
+      return {
+        data: snap.load.data,
+        storageError: null,
+        storageFailureKind: null,
+        snapshotToken: saved.token,
+        snapshotRaw: saved.raw,
+      };
+    }
+    if (saved.conflict) {
+      const other = saved.snapshot;
+      if (!other.load.ok) {
+        return {
+          data: EMPTY_CORRUPT_DATA,
+          storageError: other.load.error,
+          storageFailureKind: other.load.kind,
+          snapshotToken: other.token,
+          snapshotRaw: other.raw,
+        };
+      }
+      return {
+        data: other.load.data,
+        storageError: null,
+        storageFailureKind: null,
+        snapshotToken: other.token,
+        snapshotRaw: other.raw,
+      };
+    }
     return {
       data: snap.load.data,
       storageError: null,
-      snapshotToken: saved.ok ? saved.token : EMPTY_SNAPSHOT_TOKEN,
+      storageFailureKind: null,
+      snapshotToken: EMPTY_SNAPSHOT_TOKEN,
+      snapshotRaw: null,
     };
   }
   return {
     data: snap.load.data,
     storageError: null,
+    storageFailureKind: null,
     snapshotToken: snap.token,
+    snapshotRaw: snap.raw,
   };
 }
 
 export function App() {
-  const [boot] = useState<InitialBoot>(bootState);
-  const [data, setData] = useState<StoredData>(boot.data);
-  const [storageError, setStorageError] = useState<string | null>(boot.storageError);
+  // Bind journal data and expected storage token/raw atomically to one rendered snapshot (R4-3).
+  const [viewState, setViewState] = useState<SnapshotViewState>(bootState);
+  const { data, storageError, storageFailureKind, snapshotToken, snapshotRaw } = viewState;
+  const renderedSnapshot: SnapshotIdentity = { token: snapshotToken, raw: snapshotRaw };
+
   const [selectedHash, setSelectedHash] = useState<Hex>(() =>
-    safeFirstDecisionHash(boot.data.decisions)
+    safeFirstDecisionHash(viewState.data.decisions)
   );
 
-  // Snapshot token of localStorage that current UI state was built from.
-  const snapshotTokenRef = useRef<string>(boot.snapshotToken);
+  // Tracks the latest known snapshot (including pending reloads) so stale render handlers are rejected
+  // without ever supplying a newer expectedRaw to an older render's journal data (R4-3).
+  const latestKnownSnapshotRef = useRef<SnapshotIdentity>({
+    token: snapshotToken,
+    raw: snapshotRaw,
+  });
 
   // Session-only flag: NOT stored in localStorage. Resets to false on page reload or bundle import.
   const [openedInThisSession, setOpenedInThisSession] = useState(false);
@@ -232,7 +293,7 @@ export function App() {
 
   const applyLoadedSnapshot = useCallback(
     (snap: StorageSnapshot, reloadNotice?: string) => {
-      snapshotTokenRef.current = snap.token;
+      latestKnownSnapshotRef.current = { token: snap.token, raw: snap.raw };
       setOpenedInThisSession(false);
       setEditingCopy(false);
       setEditErrors([]);
@@ -240,13 +301,23 @@ export function App() {
       clearTreasurerDrafts();
 
       if (!snap.load.ok) {
-        setStorageError(snap.load.error);
-        setData({ journal: [], decisions: [] });
+        setViewState({
+          data: EMPTY_CORRUPT_DATA,
+          storageError: snap.load.error,
+          storageFailureKind: snap.load.kind,
+          snapshotToken: snap.token,
+          snapshotRaw: snap.raw,
+        });
         setSelectedHash('');
       } else {
         const nextData = snap.load.data;
-        setStorageError(null);
-        setData(nextData);
+        setViewState({
+          data: nextData,
+          storageError: null,
+          storageFailureKind: null,
+          snapshotToken: snap.token,
+          snapshotRaw: snap.raw,
+        });
         setSelectedHash((prev) => {
           if (prev) {
             const exists = nextData.decisions.some((d) => {
@@ -270,26 +341,26 @@ export function App() {
     [clearTreasurerDrafts]
   );
 
-  // Synchronously verify localStorage has not changed since UI state was loaded.
-  const ensureFreshBeforeMutation = useCallback(
-    (expectedToken?: string): StorageSnapshot | null => {
-      const expected = expectedToken ?? snapshotTokenRef.current;
-      const current = readStorageSnapshot();
-      if (current.token !== expected || current.token !== snapshotTokenRef.current) {
-        applyLoadedSnapshot(current, 'State changed in another tab — reloaded');
-        return null;
-      }
-      return current;
-    },
-    [applyLoadedSnapshot]
-  );
+  // Verify that this render's bound snapshot is still current against both any pending reload
+  // and live localStorage (R4-3).
+  function ensureFreshBeforeMutation(): StorageSnapshot | null {
+    const check = checkRenderedSnapshotFresh(renderedSnapshot, latestKnownSnapshotRef.current);
+    if (!check.ok) {
+      applyLoadedSnapshot(check.snapshot, 'State changed in another tab — reloaded');
+      return null;
+    }
+    return check.snapshot;
+  }
 
   // Cross-tab synchronization via window 'storage' event.
   useEffect(() => {
     function handleStorageEvent(e: StorageEvent) {
       if (e.key !== null && e.key !== STORAGE_KEY) return;
       const current = readStorageSnapshot();
-      if (current.token !== snapshotTokenRef.current) {
+      if (
+        current.raw !== latestKnownSnapshotRef.current.raw ||
+        current.token !== latestKnownSnapshotRef.current.token
+      ) {
         applyLoadedSnapshot(current, 'State changed in another tab — reloaded');
       }
     }
@@ -297,13 +368,31 @@ export function App() {
     return () => window.removeEventListener('storage', handleStorageEvent);
   }, [applyLoadedSnapshot]);
 
-  // Always derive verification & payout state strictly from the journal.
+  // Always derive verification & payout state strictly from the journal and verify stored head.
   const journalVerify: JournalVerifyResult = useMemo(() => {
     if (storageError) {
       return { ok: false, errors: [storageError] };
     }
-    return verifyJournal(data.journal, data.decisions);
-  }, [data.journal, data.decisions, storageError]);
+    const headCheck = verifyHeadMatchesJournal(data.journal, data.head);
+    if (!headCheck.ok) {
+      return { ok: false, errors: [headCheck.error] };
+    }
+    const res = verifyJournal(data.journal, data.decisions);
+    if (!res.ok) return res;
+    if (
+      !res.head ||
+      res.head.seq !== headCheck.head.seq ||
+      res.head.hash !== headCheck.head.hash
+    ) {
+      return {
+        ok: false,
+        errors: [
+          `Stored journal head mismatch: stored head seq ${headCheck.head.seq} (${shortHash(headCheck.head.hash)}) does not match verified last entry seq ${res.head?.seq ?? 'none'} (${res.head ? shortHash(res.head.hash) : 'none'}).`,
+        ],
+      };
+    }
+    return res;
+  }, [data.journal, data.decisions, data.head, storageError]);
 
   const isCorrupt = !journalVerify.ok;
   const hasSemanticErrors = journalVerify.ok && journalVerify.errors.length > 0;
@@ -445,13 +534,24 @@ export function App() {
     return checkWalletMemo(walletMemoInput, verifyMemoTarget.decision);
   }, [isCorrupt, walletMemoInput, verifyMemoTarget]);
 
-  const canApprove =
-    journalVerify.ok &&
-    Boolean(state?.allowed.includes('approve')) &&
-    Boolean(activeEntry);
+  const signGate = useMemo(
+    () =>
+      canSignSelectedDecision({
+        journalOk: journalVerify.ok,
+        allowed: state?.allowed,
+        decision: activeEntry?.decision,
+        currentRulesHash,
+      }),
+    [journalVerify.ok, state?.allowed, activeEntry?.decision, currentRulesHash]
+  );
+  const canApprove = signGate.ok;
+  const activeRulesMismatch = Boolean(
+    activeEntry && currentRulesHash && activeEntry.decision.rulesHash !== currentRulesHash
+  );
   const canEditCopy =
     journalVerify.ok &&
     Boolean(originalEntry) &&
+    Boolean(currentRulesHash) &&
     state?.status !== 'closed' &&
     state?.status !== 'request-open' &&
     state?.status !== 'sent-claimed';
@@ -461,6 +561,13 @@ export function App() {
     verdict?.status === 'approved' &&
     Boolean(state?.allowed.includes('open-request')) &&
     Boolean(approvedEntry);
+  const canShowOpenRequestVisual = canDisplayOpenRequest({
+    openedInThisSession,
+    status: state?.status,
+    openRequest: state?.openRequest,
+    openRequestDecision: openRequestEntry?.decision,
+    openReconcile,
+  });
 
   // Close pending edit form whenever editing becomes disallowed.
   useEffect(() => {
@@ -482,6 +589,18 @@ export function App() {
     return UTF8_ENCODER.encode(sample).length;
   }, [editingCopy, canEditCopy, originalEntry, draftMemo]);
 
+  const approvalPeriodCounts = useMemo(() => {
+    if (isCorrupt) {
+      return {
+        latestRulesSeq: -1,
+        currentPeriodApprovals: 0,
+        earlierPeriodApprovals: 0,
+        totalApprovals: 0,
+      };
+    }
+    return countApprovalsByRulesPeriod(data.journal);
+  }, [isCorrupt, data.journal]);
+
   const badge = payoutBadgeInfo(journalVerify.ok, state?.status, openedInThisSession);
 
   function copyText(text: string, key: string) {
@@ -495,32 +614,71 @@ export function App() {
     }
   }
 
-  function persistNext(nextData: StoredData): boolean {
-    const res = saveStoredData(nextData);
+  // Single persist path for every mutation (including import & reset):
+  // binds journal data and expected raw to this render's snapshot (R4-3) and
+  // re-checks freshness immediately before localStorage.setItem (R3-5).
+  function persistMutation(
+    nextData: StoredData,
+    options?: { suppressNotice?: boolean }
+  ): { ok: true } | { ok: false; conflict: true } | { ok: false; conflict: false; error: string } {
+    const res = commitSnapshotMutation({
+      rendered: renderedSnapshot,
+      latestKnown: latestKnownSnapshotRef.current,
+      nextData,
+    });
     if (!res.ok) {
-      setNotice({ tone: 'error', text: res.error });
-      return false;
+      if (res.conflict) {
+        applyLoadedSnapshot(res.snapshot, 'State changed in another tab — reloaded');
+        return { ok: false, conflict: true };
+      }
+      if (!options?.suppressNotice) {
+        setNotice({ tone: 'error', text: res.error });
+      }
+      return { ok: false, conflict: false, error: res.error };
     }
-    snapshotTokenRef.current = res.token;
-    setStorageError(null);
-    setData(nextData);
-    return true;
+
+    latestKnownSnapshotRef.current = { token: res.token, raw: res.raw };
+    setViewState({
+      data: nextData,
+      storageError: null,
+      storageFailureKind: null,
+      snapshotToken: res.token,
+      snapshotRaw: res.raw,
+    });
+    return { ok: true };
   }
 
   // --- Committee actions ---
   function handleSign(memberId: string) {
     setNotice(null);
     setTreasurerError(null);
-    if (!canApprove || !activeEntry) return;
+    if (!signGate.ok || !activeEntry) {
+      if (activeRulesMismatch) {
+        setNotice({ tone: 'error', text: signGate.ok ? '' : signGate.reason });
+      }
+      return;
+    }
     if (!ensureFreshBeforeMutation()) return;
 
+    const member = latestRules.members.find((m) => m.id === memberId);
     const keyFixture = DEMO_KEYS[memberId];
-    if (!keyFixture) {
-      setNotice({ tone: 'error', text: `No DEMO key loaded for member "${memberId}".` });
+    const keyCheck = checkMemberDemoKeyMatch(member, keyFixture);
+    if (!keyCheck.ok || !keyFixture) {
+      setNotice({
+        tone: 'error',
+        text: keyCheck.ok ? `No DEMO key loaded for member "${memberId}".` : keyCheck.reason,
+      });
       return;
     }
     try {
       const approval = signDecision(activeEntry.hash, memberId, hexToBytes(keyFixture.secretKey));
+      if (!verifyApproval(approval, latestRules)) {
+        setNotice({
+          tone: 'error',
+          text: `Refused to sign: generated signature did not verify against registered key for "${memberId}".`,
+        });
+        return;
+      }
       const nextJournal = appendEntry(
         data.journal,
         'approval',
@@ -532,7 +690,8 @@ export function App() {
         setNotice({ tone: 'error', text: `Approval rejected: ${check.errors.join('; ')}` });
         return;
       }
-      persistNext({ journal: nextJournal, decisions: data.decisions });
+      const head = computeJournalHead(nextJournal);
+      persistMutation({ journal: nextJournal, decisions: data.decisions, head });
     } catch (err) {
       setNotice({
         tone: 'error',
@@ -552,15 +711,15 @@ export function App() {
 
   function handleSaveCopy(e: FormEvent) {
     e.preventDefault();
-    if (!canEditCopy || !originalEntry) return;
+    if (!canEditCopy || !originalEntry || !currentRulesHash) return;
     if (!ensureFreshBeforeMutation()) return;
 
-    const candidate: Decision = {
-      ...originalEntry.decision,
+    // Bind new copies to the current rulesHash (R3-7).
+    const candidate: Decision = buildCopyDecision(originalEntry.decision, currentRulesHash, {
       recipient: draftRecipient.trim(),
       amountZat: draftAmountZat.trim(),
       memo: draftMemo,
-    };
+    });
     const checked = validateDecision(candidate, latestRules);
     if (!checked.ok) {
       setEditErrors(checked.errors);
@@ -575,7 +734,12 @@ export function App() {
       return;
     }
     const nextDecisions = [...data.decisions, checked.value];
-    if (persistNext({ journal: data.journal, decisions: nextDecisions })) {
+    const saved = persistMutation({
+      journal: data.journal,
+      decisions: nextDecisions,
+      head: data.head,
+    });
+    if (saved.ok) {
       setSelectedHash(nextHash);
       setEditingCopy(false);
       setEditErrors([]);
@@ -591,6 +755,13 @@ export function App() {
 
     try {
       const uri = buildRequest(approvedEntry.decision);
+      // Require independent ZIP-321 reconciliation to pass with zero issues BEFORE writing (R3-6).
+      const recCheck = checkOpenRequestReconcile(uri, approvedEntry.decision);
+      if (!recCheck.ok) {
+        setTreasurerError(recCheck.error);
+        return;
+      }
+
       const nextJournal = appendEntry(
         data.journal,
         'request-opened',
@@ -608,14 +779,18 @@ export function App() {
         );
         return;
       }
-      // Persist FIRST — only show link/QR after localStorage write succeeds (ARCHITECTURE.md §5).
-      const saved = saveStoredData({ journal: nextJournal, decisions: data.decisions });
+      const head = computeJournalHead(nextJournal);
+      // Persist FIRST via single persist path — only show link/QR after write succeeds (ARCHITECTURE.md §5).
+      const saved = persistMutation(
+        { journal: nextJournal, decisions: data.decisions, head },
+        { suppressNotice: true }
+      );
       if (!saved.ok) {
-        setTreasurerError(`Storage write failed — payment request NOT shown. ${saved.error}`);
+        if (!saved.conflict) {
+          setTreasurerError(`Storage write failed — payment request NOT shown. ${saved.error}`);
+        }
         return;
       }
-      snapshotTokenRef.current = saved.token;
-      setData({ journal: nextJournal, decisions: data.decisions });
       setEditingCopy(false);
       setEditErrors([]);
       clearTreasurerDrafts();
@@ -650,7 +825,9 @@ export function App() {
         setTreasurerError(`Cannot record payment: ${check.errors.join('; ')}`);
         return;
       }
-      if (persistNext({ journal: nextJournal, decisions: data.decisions })) {
+      const head = computeJournalHead(nextJournal);
+      const saved = persistMutation({ journal: nextJournal, decisions: data.decisions, head });
+      if (saved.ok) {
         clearTreasurerDrafts();
         setOpenedInThisSession(false);
       }
@@ -684,7 +861,9 @@ export function App() {
         setTreasurerError(`Cannot cancel request: ${check.errors.join('; ')}`);
         return;
       }
-      if (persistNext({ journal: nextJournal, decisions: data.decisions })) {
+      const head = computeJournalHead(nextJournal);
+      const saved = persistMutation({ journal: nextJournal, decisions: data.decisions, head });
+      if (saved.ok) {
         clearTreasurerDrafts();
         setOpenedInThisSession(false);
       }
@@ -712,7 +891,9 @@ export function App() {
         setTreasurerError(`Cannot close milestone: ${check.errors.join('; ')}`);
         return;
       }
-      if (persistNext({ journal: nextJournal, decisions: data.decisions })) {
+      const head = computeJournalHead(nextJournal);
+      const saved = persistMutation({ journal: nextJournal, decisions: data.decisions, head });
+      if (saved.ok) {
         setEditingCopy(false);
         setEditErrors([]);
         clearTreasurerDrafts();
@@ -729,8 +910,14 @@ export function App() {
   function handleExportBundle() {
     setNotice(null);
     if (!journalVerify.ok) return;
+    if (!ensureFreshBeforeMutation()) return;
     try {
-      const bundle = exportBundle(data.journal, data.decisions);
+      const built = buildVerifiedExportBundle(data);
+      if (!built.ok) {
+        setNotice({ tone: 'error', text: built.error });
+        return;
+      }
+      const bundle = built.bundle;
       const json = JSON.stringify(bundle, null, 2) + '\n';
       const blob = new Blob([json], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
@@ -759,12 +946,9 @@ export function App() {
     e.target.value = '';
     if (!file) return;
 
-    // Capture the snapshot token BEFORE async file read.
-    const expectedToken = snapshotTokenRef.current;
-
-    let text: string;
+    let buffer: ArrayBuffer;
     try {
-      text = await file.text();
+      buffer = await file.arrayBuffer();
     } catch (err) {
       setNotice({
         tone: 'error',
@@ -773,8 +957,19 @@ export function App() {
       return;
     }
 
-    // Re-check localStorage synchronously AFTER awaiting file.text().
-    const freshSnap = ensureFreshBeforeMutation(expectedToken);
+    // Strict UTF-8 decoding with fatal=true (R3-8).
+    const decoded = decodeUtf8Strict(buffer);
+    if (!decoded.ok) {
+      setNotice({
+        tone: 'error',
+        text: `Import rejected (${file.name}): ${decoded.error}`,
+      });
+      return;
+    }
+    const text = decoded.text;
+
+    // Re-check rendered snapshot freshness synchronously AFTER awaiting file read (R4-3).
+    const freshSnap = ensureFreshBeforeMutation();
     if (!freshSnap) return;
 
     try {
@@ -788,6 +983,14 @@ export function App() {
       }
 
       const parsed = parseStrictJson(text) as Bundle;
+      const importHeadCheck = verifyHeadMatchesJournal(parsed.journal, parsed.head);
+      if (!importHeadCheck.ok) {
+        setNotice({
+          tone: 'error',
+          text: `Import rejected: ${importHeadCheck.error}`,
+        });
+        return;
+      }
       const importCheck = verifyJournal(parsed.journal, parsed.decisions);
       if (!importCheck.ok) {
         setNotice({
@@ -797,7 +1000,7 @@ export function App() {
         return;
       }
 
-      // Enforce local-journal import policy against freshly read storage.
+      // Enforce local-journal import policy against freshly read storage (R3-3).
       if (!freshSnap.load.ok) {
         setNotice({
           tone: 'error',
@@ -815,53 +1018,21 @@ export function App() {
         return;
       }
 
-      const localStatus = localVerify.state.status;
-      const everRequestedLocally = localData.journal.some(
-        (entry) => entry && entry.type === 'request-opened'
-      );
-      const canReplace =
-        (localStatus === 'voting' || localStatus === 'approved' || localStatus === 'blocked') &&
-        !everRequestedLocally;
       const importedData: StoredData = {
         journal: parsed.journal,
         decisions: parsed.decisions,
+        head: importHeadCheck.head,
       };
-      const extendsLocal = isStrictExtension(localData, importedData);
-
-      if (!canReplace && !extendsLocal) {
-        if (localStatus === 'closed') {
-          setNotice({
-            tone: 'error',
-            text: 'Import refused: local milestone is closed and cannot be overwritten.',
-          });
-        } else if (localStatus === 'sent-claimed') {
-          setNotice({
-            tone: 'error',
-            text: 'Import refused: local status is sent-claimed; only a strict extension of the local journal is allowed.',
-          });
-        } else if (localStatus === 'request-open') {
-          setNotice({
-            tone: 'error',
-            text: 'Import refused: local status is request-open (needs reconciliation); only a strict extension of the local journal is allowed.',
-          });
-        } else {
-          setNotice({
-            tone: 'error',
-            text: 'Import refused: a payment request was already opened locally; only a strict extension of the local journal is allowed.',
-          });
-        }
+      const policy = checkImportPolicy(localData, localVerify.state.status, importedData);
+      if (!policy.ok) {
+        setNotice({ tone: 'error', text: policy.reason });
         return;
       }
 
-      const saved = saveStoredData(importedData);
-      if (!saved.ok) {
-        setNotice({ tone: 'error', text: saved.error });
-        return;
-      }
+      // Persist through the single compare-and-set path (re-checks freshness right before write, R3-5/R4-3).
+      const saved = persistMutation(importedData);
+      if (!saved.ok) return;
 
-      snapshotTokenRef.current = saved.token;
-      setStorageError(null);
-      setData(importedData);
       setOpenedInThisSession(false);
       setEditingCopy(false);
       setEditErrors([]);
@@ -890,16 +1061,15 @@ export function App() {
   function handleConfirmReset() {
     if (!ensureFreshBeforeMutation()) return;
     const fresh = createInitialDemoData();
-    // Replace atomically and update UI ONLY after storage write succeeds.
-    const saved = saveStoredData(fresh);
+    // Replace via single persist path and update UI ONLY after storage write succeeds.
+    const saved = persistMutation(fresh, { suppressNotice: true });
     if (!saved.ok) {
       setConfirmReset(false);
-      setNotice({ tone: 'error', text: `Reset failed: ${saved.error}` });
+      if (!saved.conflict) {
+        setNotice({ tone: 'error', text: `Reset failed: ${saved.error}` });
+      }
       return;
     }
-    snapshotTokenRef.current = saved.token;
-    setStorageError(null);
-    setData(fresh);
     setSelectedHash(safeFirstDecisionHash(fresh.decisions));
     setOpenedInThisSession(false);
     setConfirmReset(false);
@@ -931,8 +1101,39 @@ export function App() {
     ];
   }, [openReconcile]);
 
-  // SAFE RECOVERY VIEW for structurally corrupt storage/journal (never dereferences bad entries)
+  function handleDownloadRawBackup() {
+    setNotice(null);
+    const backup = buildRawBackupFile(snapshotRaw, storageFailureKind);
+    if (!backup) {
+      setNotice({ tone: 'error', text: 'No raw localStorage payload is available to back up.' });
+      return;
+    }
+    try {
+      const blob = new Blob([backup.content], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = backup.filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      setNotice({
+        tone: 'info',
+        text: `Backup download requested (${backup.filename}). Check that the file was saved before resetting; stored data was not modified and no journal head was manufactured.`,
+      });
+    } catch (err) {
+      setNotice({
+        tone: 'error',
+        text: `Raw backup download failed: ${err instanceof Error ? err.message : String(err)}`,
+      });
+    }
+  }
+
+  // SAFE RECOVERY VIEW for structurally corrupt or legacy (no-head) storage/journal
   if (isCorrupt) {
+    const isLegacyStorage = storageFailureKind === 'legacy-no-head';
+    const rawBackupAvailable = snapshotRaw !== null;
     return (
       <div className="app-shell">
         <header className="top-header">
@@ -951,8 +1152,11 @@ export function App() {
 
           <div className="header-right">
             <div className="status-cluster">
-              <span className="status-badge tone-danger" data-testid="header-status">
-                Corrupt journal
+              <span
+                className={`status-badge ${isLegacyStorage ? 'tone-warn' : 'tone-danger'}`}
+                data-testid="header-status"
+              >
+                {isLegacyStorage ? 'Legacy storage (no head)' : 'Corrupt journal'}
               </span>
             </div>
 
@@ -996,7 +1200,9 @@ export function App() {
 
         <div className="banner banner-danger" role="alert">
           <strong>
-            Journal integrity failure (verifyJournal ok=false) — all actions disabled
+            {isLegacyStorage
+              ? 'Legacy pre-upgrade storage (missing saved journal head) — all actions disabled'
+              : 'Journal integrity failure (verifyJournal ok=false) — all actions disabled'}
           </strong>
           <ul className="error-list">
             {journalVerify.errors.map((err, i) => (
@@ -1015,16 +1221,66 @@ export function App() {
         )}
 
         <main className="card recovery-card">
-          <h2>Safe Recovery Mode</h2>
-          <p>
-            The stored journal in <code className="mono">{STORAGE_KEY}</code> failed structural
-            verification and cannot be trusted. All committee signing, decision editing, payment
-            request, and export actions are disabled.
-          </p>
-          <p className="muted">
-            Use <strong>Reset demo</strong> in the header above to replace the corrupted local
-            storage with a fresh demo journal.
-          </p>
+          {isLegacyStorage ? (
+            <>
+              <h2>Legacy Storage Recovery (Pre-Upgrade Data)</h2>
+              <p>
+                The record in <code className="mono">{STORAGE_KEY}</code> was saved before persisted
+                journal head verification (<code className="mono">head &#123; seq, hash &#125;</code>
+                ) was added. Because tail truncation cannot be detected without a stored head,
+                ZGrant Guard will not silently manufacture a trusted head, and all committee
+                signing, decision editing, payment request, and bundle export actions remain
+                blocked.
+              </p>
+              {rawBackupAvailable && (
+                <div className="btn-row">
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    data-testid="download-raw-backup"
+                    onClick={handleDownloadRawBackup}
+                  >
+                    Download raw backup
+                  </button>
+                </div>
+              )}
+              <p className="muted">
+                <strong>Recovery steps:</strong> (1) Click <strong>Download raw backup</strong>{' '}
+                above and check that the saved <code className="mono">{STORAGE_KEY}</code> backup
+                file is on disk before resetting. (2) After checking the saved file, click{' '}
+                <strong>Reset demo</strong> in the header to clear legacy storage and initialize
+                head-protected storage. (3) To restore prior verified history, import a previously
+                exported, trusted <code className="mono">bundle.json</code> (verified with{' '}
+                <code className="mono">zgg verify --expect-rules</code>).
+              </p>
+            </>
+          ) : (
+            <>
+              <h2>Safe Recovery Mode</h2>
+              <p>
+                The stored journal in <code className="mono">{STORAGE_KEY}</code> failed structural
+                verification and cannot be trusted. All committee signing, decision editing, payment
+                request, and export actions are disabled.
+              </p>
+              {rawBackupAvailable && (
+                <div className="btn-row">
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    data-testid="download-raw-backup"
+                    onClick={handleDownloadRawBackup}
+                  >
+                    Download raw backup
+                  </button>
+                </div>
+              )}
+              <p className="muted">
+                If you request a raw backup, check that the file was saved before using{' '}
+                <strong>Reset demo</strong> in the header above to replace the corrupted local
+                storage with a fresh demo journal.
+              </p>
+            </>
+          )}
         </main>
       </div>
     );
@@ -1178,12 +1434,35 @@ export function App() {
                 DEMO keys — public test fixtures only
               </span>
             </div>
+            {activeRulesMismatch && activeEntry && (
+              <div
+                className="callout callout-warn"
+                role="alert"
+                data-testid="rules-mismatch-warning"
+              >
+                <strong>Signing disabled — decision rulesHash does not match current rules</strong>
+                <p>
+                  This decision is bound to{' '}
+                  <code className="mono">{shortHash(activeEntry.decision.rulesHash)}</code>, while
+                  current journal rules are{' '}
+                  <code className="mono">{shortHash(currentRulesHash)}</code>. Use{' '}
+                  <strong>Edit a copy</strong> below to create a copy bound to the current rules.
+                </p>
+              </div>
+            )}
             <div className="members-grid">
               {latestRules.members.map((member) => {
                 const isRecused = recusedSet.has(member.id);
                 const shortName = memberShortName(member.name);
-                const hasKey = Boolean(DEMO_KEYS[member.id]);
+                const demoFixture = DEMO_KEYS[member.id];
+                const keyCheck = checkMemberDemoKeyMatch(member, demoFixture);
+                const isKeyMismatch = Boolean(demoFixture && !keyCheck.ok);
                 const hasEquivocated = Boolean(verdict?.equivocators.includes(member.id));
+                const signTitle = !keyCheck.ok
+                  ? keyCheck.reason
+                  : !signGate.ok
+                    ? signGate.reason
+                    : undefined;
                 return (
                   <div
                     key={member.id}
@@ -1195,6 +1474,15 @@ export function App() {
                         {isRecused && (
                           <span className="pill pill-warn">Recused on {milestoneId}</span>
                         )}
+                        {isKeyMismatch && (
+                          <span
+                            className="pill pill-warn"
+                            data-testid={`key-mismatch-${member.id}`}
+                            title={keyCheck.ok ? undefined : keyCheck.reason}
+                          >
+                            DEMO key mismatch
+                          </span>
+                        )}
                         {hasEquivocated && (
                           <span className="pill pill-danger">Equivocation</span>
                         )}
@@ -1202,11 +1490,15 @@ export function App() {
                       <div className="member-key mono" title={member.pubkey}>
                         pk: {shortHash(member.pubkey)}
                       </div>
+                      {isKeyMismatch && !keyCheck.ok && (
+                        <div className="muted">{keyCheck.reason}</div>
+                      )}
                     </div>
                     <button
                       type="button"
                       className="btn btn-primary btn-sm"
-                      disabled={!canApprove || !hasKey}
+                      disabled={!canApprove || !keyCheck.ok}
+                      title={signTitle}
                       onClick={() => handleSign(member.id)}
                     >
                       Sign as {shortName}
@@ -1254,6 +1546,9 @@ export function App() {
                 const count = tally?.counted ?? 0;
                 const isSelected = activeEntry?.hash === entry.hash;
                 const isApproved = verdict?.approvedHash === entry.hash;
+                const isStaleRules = Boolean(
+                  currentRulesHash && entry.decision.rulesHash !== currentRulesHash
+                );
                 const label = entry.index === 0 ? 'Original' : `Modified copy #${entry.index}`;
                 return (
                   <button
@@ -1273,6 +1568,7 @@ export function App() {
                       {count} of {latestRules.threshold}
                     </span>
                     {isApproved && <span className="pill pill-success">Approved</span>}
+                    {isStaleRules && <span className="pill pill-warn">Stale rules</span>}
                   </button>
                 );
               })}
@@ -1291,6 +1587,14 @@ export function App() {
                     Fill alternate testnet UA
                   </button>
                 </div>
+                {originalEntry &&
+                  currentRulesHash &&
+                  originalEntry.decision.rulesHash !== currentRulesHash && (
+                    <p className="muted">
+                      New copy will be bound to current rulesHash{' '}
+                      <code className="mono">{shortHash(currentRulesHash)}</code>.
+                    </p>
+                  )}
 
                 <label className="field">
                   <span>Recipient (testnet Orchard UA)</span>
@@ -1425,12 +1729,22 @@ export function App() {
           {/* Votes table */}
           <div className="subblock">
             <div className="subblock-head">
-              <h3>Recorded votes</h3>
+              <h3>Recorded votes (current rules period)</h3>
               <span className="muted">
                 Eligible on {milestoneId}: {verdict?.eligibleMembers.length ?? 0} of{' '}
                 {latestRules.members.length}
               </span>
             </div>
+            {approvalPeriodCounts.earlierPeriodApprovals > 0 && (
+              <p className="muted" data-testid="earlier-period-votes">
+                Earlier rules period(s):{' '}
+                <strong>
+                  {approvalPeriodCounts.earlierPeriodApprovals} archived{' '}
+                  {approvalPeriodCounts.earlierPeriodApprovals === 1 ? 'vote' : 'votes'}
+                </strong>{' '}
+                in journal (not counted under current rules).
+              </p>
+            )}
             <table className="data-table">
               <thead>
                 <tr>
@@ -1444,7 +1758,9 @@ export function App() {
                 {!verdict || verdict.perVote.length === 0 ? (
                   <tr>
                     <td colSpan={4} className="empty-cell">
-                      No approvals recorded yet. Sign with the DEMO committee keys above.
+                      {approvalPeriodCounts.earlierPeriodApprovals > 0
+                        ? `No approvals recorded in the current rules period yet (${approvalPeriodCounts.earlierPeriodApprovals} earlier-period ${approvalPeriodCounts.earlierPeriodApprovals === 1 ? 'vote is' : 'votes are'} archived in the journal and not counted).`
+                        : 'No approvals recorded in the current rules period yet. Sign with the DEMO committee keys above.'}
                     </td>
                   </tr>
                 ) : (
@@ -1593,7 +1909,7 @@ export function App() {
                   </div>
                 )}
 
-                {openedInThisSession && (
+                {canShowOpenRequestVisual && (
                   <>
                     <div className="request-visual">
                       <QrCode value={state.openRequest.uri} />
@@ -1625,10 +1941,10 @@ export function App() {
                         <div className="reconcile-head">
                           <strong>ZIP-321 independent reconciliation</strong>
                           <span
-                            className={`pill ${openReconcile.ok ? 'pill-success' : 'pill-danger'}`}
+                            className="pill pill-success"
                             data-testid="reconcile-status"
                           >
-                            {openReconcile.ok ? 'All checks passed' : 'Mismatch detected'}
+                            All checks passed
                           </span>
                         </div>
                         <ul className="checklist">
@@ -1653,6 +1969,52 @@ export function App() {
                         copied={copiedKey === 'memo'}
                         onCopy={() => copyText(activePaymentMemo, 'memo')}
                       />
+                    )}
+                  </>
+                )}
+
+                {((openedInThisSession && !canShowOpenRequestVisual) ||
+                  (openReconcile && (!openReconcile.ok || openReconcile.problems.length > 0))) && (
+                  <>
+                    <div
+                      className="callout callout-danger"
+                      role="alert"
+                      data-testid="reconcile-failed-banner"
+                    >
+                      <strong>
+                        Payment link and QR hidden — ZIP-321 reconciliation failed
+                      </strong>
+                      <p>
+                        {openReconcile && openReconcile.problems.length > 0
+                          ? `Detected problems: ${openReconcile.problems.join(', ')}.`
+                          : 'The open payment request could not be reconciled against the approved decision.'}
+                      </p>
+                    </div>
+                    {openReconcile && (
+                      <div className="reconcile-box">
+                        <div className="reconcile-head">
+                          <strong>ZIP-321 independent reconciliation</strong>
+                          <span
+                            className="pill pill-danger"
+                            data-testid="reconcile-status"
+                          >
+                            Mismatch detected
+                          </span>
+                        </div>
+                        <ul className="checklist">
+                          {reconcileChecks.map((item) => (
+                            <li
+                              key={item.label}
+                              className={item.ok ? 'check-ok' : 'check-fail'}
+                            >
+                              <span className="check-icon" aria-hidden="true">
+                                {item.ok ? '✓' : '✗'}
+                              </span>
+                              <span>{item.label}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
                     )}
                   </>
                 )}
