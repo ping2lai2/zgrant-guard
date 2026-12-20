@@ -239,8 +239,10 @@ describe('Redesign UI: hero, role tabs, Advanced area, and copy', () => {
     const html = renderApp(initial);
     const techStart = html.indexOf('data-testid="decision-technical-details"');
     expect(techStart).toBeGreaterThan(-1);
+    const techEnd = html.indexOf('</pre>', techStart);
+    expect(techEnd).toBeGreaterThan(techStart);
     const beforeTech = html.slice(0, techStart);
-    const insideTech = html.slice(techStart, html.indexOf('</details>', techStart));
+    const insideTech = html.slice(techStart, techEnd);
     expect(beforeTech).toContain('0.01 TAZ');
     expect(beforeTech).not.toContain('1000000 zat');
     expect(insideTech).toContain('<dt>amountZat</dt>');

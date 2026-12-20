@@ -224,18 +224,18 @@ describe('i18n dictionaries: typed keys, completeness, interpolation, plurals', 
     const initial = createInitialDemoData();
 
     const enHtml = renderAppWithStorage(seedStoredData(initial, 'en'));
-    expect(enHtml).toContain('>Reset demo</button>');
+    expect(enHtml).toMatch(/<button[^>]*>(?:<span[^>]*>)*Reset demo(?:<\/span>)*<\/button>/);
     expect(enHtml).toContain('>Voting</span>');
     expect(enHtml).toContain('Next step:');
 
     const ruHtml = renderAppWithStorage(seedStoredData(initial, 'ru'));
-    expect(ruHtml).toContain('>Сбросить демо</button>');
+    expect(ruHtml).toMatch(/<button[^>]*>(?:<span[^>]*>)*Сбросить демо(?:<\/span>)*<\/button>/);
     expect(ruHtml).toContain('>Голосование</span>');
     expect(ruHtml).toContain('Следующий шаг:');
-    expect(ruHtml).not.toContain('>Reset demo</button>');
+    expect(ruHtml).not.toMatch(/<button[^>]*>(?:<span[^>]*>)*Reset demo(?:<\/span>)*<\/button>/);
 
     const kkHtml = renderAppWithStorage(seedStoredData(initial, 'kk'));
-    expect(kkHtml).toContain('>Демоны қалпына келтіру</button>');
+    expect(kkHtml).toMatch(/<button[^>]*>(?:<span[^>]*>)*Демоны қалпына келтіру(?:<\/span>)*<\/button>/);
     expect(kkHtml).toContain('>Дауыс беру</span>');
     expect(kkHtml).toContain('Келесі қадам:');
 

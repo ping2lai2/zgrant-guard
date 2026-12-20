@@ -694,14 +694,11 @@ describe('Codex R7 web regression fixes', () => {
     const css = readFileSync(fileURLToPath(new URL('./styles.css', import.meta.url)), 'utf8');
     // R7-8 marker comment guards the intent; the inset offset keeps the ring visible.
     expect(css).toContain('R7-8');
-    const overrideStart = css.indexOf('/* R7-8');
-    const override = css.slice(overrideStart, css.indexOf('}', overrideStart) + 1);
-    expect(override).toContain('outline-offset: -3px');
-    expect(override).toContain('.action-disclosure > summary:focus-visible');
-    // The shared rule provides the ring color/thickness; the override only insets it.
-    const shared = css.slice(0, overrideStart);
-    expect(shared).toContain('outline: 2px solid var(--primary)');
-    expect(shared).toContain('.action-disclosure > summary:focus-visible');
+    const ruleStart = css.indexOf('/* R7-8');
+    const rule = css.slice(ruleStart, css.indexOf('}', ruleStart) + 1);
+    expect(rule).toContain('.mantine-Accordion-control:focus-visible');
+    expect(rule).toContain('outline: 2px solid #f4b728');
+    expect(rule).toContain('outline-offset: -3px');
   });
 
   it('R7-9: counted-vote detection comes only from the core verdict at 0, 1 and threshold endorsements', () => {
