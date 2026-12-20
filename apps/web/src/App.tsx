@@ -3344,6 +3344,7 @@ export function App() {
                   total: latestRules.members.length,
                 })}
               </h2>
+              <p className="section-helper">{t('committee.helper')}</p>
               <p className="plain-summary" data-testid="committee-plain-summary">
                 {committeePlainSummary}
               </p>
@@ -3637,6 +3638,9 @@ export function App() {
               <p className="disabled-hint" data-testid="edit-copy-disabled-reason">
                 {editCopyDisabledReason}
               </p>
+            )}
+            {!needsFirstDecision && (
+              <p className="muted">{t('committee.decisionHelper')}</p>
             )}
 
             {needsFirstDecision && (
@@ -4250,6 +4254,7 @@ export function App() {
             <div>
               <span className="section-kicker">{t('treasurer.kicker')}</span>
               <h2 id="sec-treasurer">{t('treasurer.heading')}</h2>
+              <p className="section-helper">{t('treasurer.helper')}</p>
             </div>
             <span className={`status-badge tone-${badge.tone}`}>
               <StatusToneIcon tone={badge.tone} />
@@ -4780,6 +4785,7 @@ export function App() {
                   <div>
                     <span className="section-kicker">{t('verify.kicker')}</span>
                     <h2 id="sec-verify">{t('verify.heading')}</h2>
+                    <p className="section-helper">{t('verify.helper')}</p>
                   </div>
                 </div>
 
