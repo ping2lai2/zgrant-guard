@@ -1,6 +1,7 @@
 import {
   appendEntry,
   canonicalJson,
+  decisionHash,
   entryHash,
   exportBundle,
   hexToBytes,
@@ -64,7 +65,16 @@ export type SaveResult =
   | { ok: false; conflict: true; snapshot: StorageSnapshot }
   | { ok: false; conflict: false; error: string };
 
-export type ImportPolicyResult = { ok: true } | { ok: false; reason: string };
+export type ImportPolicyErrorCode = 'closed' | 'not-extension' | 'requires-confirmation';
+
+export type ImportPolicyResult =
+  | { ok: true }
+  | {
+      ok: false;
+      code: ImportPolicyErrorCode;
+      requiresConfirmation?: boolean;
+      reason: string;
+    };
 
 export interface DemoKeyCandidate {
   memberId: string;
@@ -455,11 +465,88 @@ export function isStrictExtension(local: StoredData, imported: StoredData): bool
 }
 
 /**
- * Local-journal import policy (R3-3):
- * Once the local journal has any approval or payment request (or is closed),
- * an import is accepted only if the imported journal strictly extends the local
- * journal (same prefix entries and hashes) and the local milestone is not closed.
- * Explicit "Reset demo" is the only way to discard local history.
+ * True iff the journal currently has an outstanding `request-opened` entry that has
+ * neither been cancelled nor followed by `paid-claimed` or `closed` (R6-8).
+ * Works even when core sets status to `blocked` (e.g. legacy v1 request-opened under v2).
+ */
+export function hasUnclaimedOpenRequest(journal: JournalEntry[]): boolean {
+  let requestOpen = false;
+  let paidClaimed = false;
+  for (const entry of journal) {
+    if (!entry) continue;
+    switch (entry.type) {
+      case 'request-opened':
+        requestOpen = true;
+        paidClaimed = false;
+        break;
+      case 'cancelled':
+        requestOpen = false;
+        paidClaimed = false;
+        break;
+      case 'paid-claimed':
+        paidClaimed = true;
+        break;
+      case 'closed':
+        requestOpen = false;
+        break;
+      default:
+        break;
+    }
+  }
+  return requestOpen && !paidClaimed;
+}
+
+/**
+ * True iff `localData` is the untouched pre-endorsed demo state created by
+ * `createInitialDemoData()` (1 DEMO_RULES rules-fixed + 3 DEMO rules-signatures
+ * stamped at the same initial timestamp + only DEMO_DECISION, R6-9).
+ */
+export function isUntouchedPreEndorsedDemo(localData: StoredData): boolean {
+  try {
+    if (localData.journal.length !== 1 + DEMO_RULES.members.length) return false;
+    if (localData.decisions.length !== 1) return false;
+    const first = localData.journal[0];
+    if (!first || first.type !== 'rules-fixed') return false;
+    const demoRulesHash = rulesHash(DEMO_RULES);
+    if (rulesHash(first.payload.rules) !== demoRulesHash) return false;
+    if (decisionHash(localData.decisions[0]!) !== decisionHash(DEMO_DECISION)) return false;
+
+    const initAt = first.at;
+    const expectedIds = DEMO_RULES.members.map((m) => m.id);
+    for (let i = 0; i < expectedIds.length; i++) {
+      const entry = localData.journal[i + 1];
+      if (!entry || entry.type !== 'rules-signature') return false;
+      if (entry.at !== initAt) return false;
+      if (entry.payload.memberId !== expectedIds[i]) return false;
+      if (entry.payload.rulesHash !== demoRulesHash) return false;
+      if (!verifyRulesSignature(entry.payload, DEMO_RULES)) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * True iff the local journal contains user-recorded rules-signature endorsements
+ * (excluding the untouched pre-endorsed Reset demo state, R6-9).
+ */
+export function hasUserRecordedEndorsements(localData: StoredData): boolean {
+  const hasAnyEndorsement = localData.journal.some(
+    (entry) => entry && entry.type === 'rules-signature'
+  );
+  if (!hasAnyEndorsement) return false;
+  return !isUntouchedPreEndorsedDemo(localData);
+}
+
+/**
+ * Local-journal import policy (R3-3, R6-9):
+ * - Closed local milestone: always refused.
+ * - Once the local journal has any approval or payment request: only a strict extension
+ *   (same prefix entries and hashes) is accepted; Reset demo is required to discard history.
+ * - If the local journal has user-recorded rules endorsements (excluding untouched Reset demo)
+ *   and the import is not a strict extension: returns `requiresConfirmation: true` so the UI
+ *   offers Export bundle.json and requires explicit confirmation before replacing.
  */
 export function checkImportPolicy(
   localData: StoredData,
@@ -469,6 +556,7 @@ export function checkImportPolicy(
   if (localStatus === 'closed') {
     return {
       ok: false,
+      code: 'closed',
       reason:
         'Import refused: local milestone is closed and cannot be overwritten. Use Reset demo to discard local history.',
     };
@@ -481,13 +569,22 @@ export function checkImportPolicy(
     (entry) => entry && entry.type === 'request-opened'
   );
 
-  const canReplace =
-    localStatus !== 'sent-claimed' &&
-    localStatus !== 'request-open' &&
-    !everRequestedLocally &&
-    !hasApprovalLocally;
+  const hasProtectedVotingOrPayout =
+    localStatus === 'sent-claimed' ||
+    localStatus === 'request-open' ||
+    everRequestedLocally ||
+    hasApprovalLocally;
 
-  if (canReplace) {
+  if (!hasProtectedVotingOrPayout) {
+    if (hasUserRecordedEndorsements(localData) && !isStrictExtension(localData, importedData)) {
+      return {
+        ok: false,
+        code: 'requires-confirmation',
+        requiresConfirmation: true,
+        reason:
+          'Import would discard local rules endorsements that are not in this file. Export bundle.json first or confirm replacement.',
+      };
+    }
     return { ok: true };
   }
 
@@ -498,6 +595,7 @@ export function checkImportPolicy(
   if (localStatus === 'sent-claimed') {
     return {
       ok: false,
+      code: 'not-extension',
       reason:
         'Import refused: local status is sent-claimed; only an extension of the local journal is allowed. Use Reset demo to discard local history.',
     };
@@ -505,6 +603,7 @@ export function checkImportPolicy(
   if (localStatus === 'request-open') {
     return {
       ok: false,
+      code: 'not-extension',
       reason:
         'Import refused: local status is request-open (needs reconciliation); only an extension of the local journal is allowed. Use Reset demo to discard local history.',
     };
@@ -512,12 +611,14 @@ export function checkImportPolicy(
   if (everRequestedLocally) {
     return {
       ok: false,
+      code: 'not-extension',
       reason:
         'Import refused: a payment request was already opened locally; only an extension of the local journal is allowed. Use Reset demo to discard local history.',
     };
   }
   return {
     ok: false,
+    code: 'not-extension',
     reason:
       'Import refused: local journal already has recorded approvals; only an extension of the local journal (same prefix and hashes) is allowed. Use Reset demo to discard local history.',
   };
