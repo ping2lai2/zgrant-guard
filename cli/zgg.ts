@@ -33,6 +33,7 @@ const USAGE = `Usage:
   zgg add-approval <bundle.json> <approval.json|rules-signature.json> [...] --out <new-bundle.json>
   zgg sign <decision.json> --key <key.json>
   zgg sign-rules <rules.json> --key <key.json>
+  zgg rules-hash <rules.json>
   zgg keygen <memberId>
   zgg demo-keys`;
 
@@ -773,6 +774,28 @@ function cmdSignRules(args: string[]): number {
   return 0;
 }
 
+/** Prints only the 64-hex rulesHash of a validated rules file (for init's decision.rulesHash). */
+function cmdRulesHash(args: string[]): number {
+  if (args.length !== 1) return usageError('rules-hash requires exactly one rules file');
+  const rulesPath = args[0]!;
+  const rulesText = readTextFile(rulesPath);
+  if (rulesText === undefined) return 2;
+  let rulesValue: unknown;
+  try {
+    rulesValue = parseStrictJson(rulesText);
+  } catch (error) {
+    process.stderr.write(`zgg rules-hash: invalid rules JSON: ${escapeControl(errorMessage(error))}\n`);
+    return 2;
+  }
+  const checked = validateRules(rulesValue);
+  if (!checked.ok) {
+    process.stderr.write(`zgg rules-hash: invalid rules: ${escapeControl(checked.errors.join('; '))}\n`);
+    return 2;
+  }
+  process.stdout.write(`${rulesHash(checked.value)}\n`);
+  return 0;
+}
+
 function cmdKeygen(args: string[]): number {
   if (args.length !== 1) return usageError('keygen requires exactly one memberId');
   const memberId = args[0]!;
@@ -825,6 +848,8 @@ function run(argv: string[]): number {
       return cmdSign(rest);
     case 'sign-rules':
       return cmdSignRules(rest);
+    case 'rules-hash':
+      return cmdRulesHash(rest);
     case 'keygen':
       return cmdKeygen(rest);
     case 'demo-keys':

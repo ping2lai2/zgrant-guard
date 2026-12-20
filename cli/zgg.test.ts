@@ -1151,3 +1151,38 @@ describe('zgg CLI — init and add-approval (multi-machine real mode)', () => {
     expect(res.stdout).toContain('rules endorsed: 3 of 3 members (2 required)');
   });
 });
+
+describe('zgg CLI — rules-hash', () => {
+  it('prints only the 64-hex rulesHash of a valid rules file and exits 0', () => {
+    const rulesPath = fileURLToPath(new URL('../fixtures/demo/rules.json', import.meta.url));
+    const res = runCli(['rules-hash', rulesPath]);
+    expect(res.status).toBe(0);
+    expect(res.stdout).toBe('a3c41a6747a21e1995f406c7d015df1bd5f3ce7efd7cbfecd7c10507e3de1ff4\n');
+    expect(res.stdout.trim()).toBe(rulesHash(rules));
+    expect(res.stderr).toBe('');
+  });
+
+  it('exits 2 on invalid, malformed or unreadable rules and on wrong usage', () => {
+    const badRulesPath = tempFile('ruleshash.bad-rules.json', JSON.stringify({ ...rules, threshold: 9 }));
+    const badRules = runCli(['rules-hash', badRulesPath]);
+    expect(badRules.status).toBe(2);
+    expect(badRules.stderr).toContain('invalid rules');
+    expect(badRules.stdout).toBe('');
+
+    const malformedPath = tempFile('ruleshash.malformed.json', '{not valid json');
+    const malformed = runCli(['rules-hash', malformedPath]);
+    expect(malformed.status).toBe(2);
+    expect(malformed.stderr).toContain('invalid rules JSON');
+    expect(malformed.stdout).toBe('');
+
+    const missing = runCli(['rules-hash', join(dir, 'ruleshash.missing.json')]);
+    expect(missing.status).toBe(2);
+    expect(missing.stderr).toContain('cannot read');
+    expect(missing.stdout).toBe('');
+
+    const noArgs = runCli(['rules-hash']);
+    expect(noArgs.status).toBe(2);
+    expect(noArgs.stderr).toContain('Usage:');
+    expect(noArgs.stdout).toBe('');
+  });
+});
