@@ -71,6 +71,33 @@ describe('validate', () => {
     expect(validateRules({ ...rules, members: [{ ...rules.members[0], pubkey: 'ab'.repeat(31) }, ...rules.members.slice(1)] }).ok).toBe(false);
     expect(validateRules({ ...rules, extra: 1 }).ok).toBe(false);
   });
+  it('rejects small-order and non-canonical ed25519 public keys', () => {
+    const smallOrderKeys = [
+      '01' + '00'.repeat(31), // identity point
+      'ec' + 'ff'.repeat(30) + '7f', // order-2 point
+      '00'.repeat(31) + '80', // order-4 point
+    ];
+    for (const pubkey of smallOrderKeys) {
+      const res = validateRules({
+        ...rules,
+        members: [{ ...rules.members[0], pubkey }, ...rules.members.slice(1)],
+      });
+      expect(res.ok, pubkey).toBe(false);
+      if (!res.ok) expect(res.errors.join('\n')).toContain('invalid ed25519 public key');
+    }
+    // y = p is non-canonical (ZIP215 would reduce it to the identity point).
+    const nonCanonical = 'ed' + 'ff'.repeat(30) + '7f';
+    const nonCanonicalRes = validateRules({
+      ...rules,
+      members: [{ ...rules.members[0], pubkey: nonCanonical }, ...rules.members.slice(1)],
+    });
+    expect(nonCanonicalRes.ok).toBe(false);
+    if (!nonCanonicalRes.ok) {
+      expect(nonCanonicalRes.errors.join('\n')).toContain('invalid ed25519 public key');
+    }
+    // Normal demo keys remain valid.
+    expect(validateRules(rules)).toEqual({ ok: true, value: rules });
+  });
   it('requires a testnet unified address with an Orchard receiver', () => {
     expect(isOrchardTestnetUA(decision.recipient)).toBe(true);
     expect(validateDecision({ ...decision, recipient: SAPLING_TEST }).ok).toBe(false);

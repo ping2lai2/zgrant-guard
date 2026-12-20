@@ -1,7 +1,7 @@
 // Schema and limit checks shared by quorum (T1), payment (T2), journal/bundle (T3) and web (T4).
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { classifyAddress, getUnifiedReceivers } from '@zgg/zip321';
-import { hexToBytes, isHex } from './canon.ts';
+import { bytesToHexLower, hexToBytes, isHex } from './canon.ts';
 import type { Decision, Hex, Rules, ValidationResult } from './types.ts';
 
 export const ID_RE = /^[a-z0-9-]{1,32}$/;
@@ -38,7 +38,11 @@ export function formatPaymentMemo(grantId: string, milestoneId: string, fingerpr
 export function isValidPublicKey(hex: unknown): hex is Hex {
   if (!isHex(hex, 32)) return false;
   try {
-    return ed25519.utils.isValidPublicKey(hexToBytes(hex));
+    // Strict (non-ZIP215) decoding: rejects non-canonical encodings; then
+    // re-encode to be explicit and reject small-order points (identity, order 2/4/8).
+    const point = ed25519.Point.fromHex(hex, false);
+    if (point.isSmallOrder()) return false;
+    return bytesToHexLower(point.toBytes()) === hex;
   } catch {
     return false;
   }

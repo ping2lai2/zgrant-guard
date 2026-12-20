@@ -46,6 +46,12 @@ function tempFile(name: string, content: string): string {
   return path;
 }
 
+function tempBytes(name: string, bytes: number[]): string {
+  const path = join(dir, name);
+  writeFileSync(path, Buffer.from(bytes));
+  return path;
+}
+
 function runCli(args: string[]) {
   return spawnSync(process.execPath, [CLI, ...args], { cwd: ROOT, encoding: 'utf8' });
 }
@@ -187,6 +193,70 @@ describe('zgg CLI — verify', () => {
     expect(dupWeird.stdout).toContain('corrupt');
     expectNoRawControls(dupWeird.stdout);
     expect(dupWeird.stdout).toContain('\\u001b');
+  });
+
+  it('A-B-A rules sequence exits 1 pending until fresh votes are appended', () => {
+    const newRules: Rules = {
+      ...rules,
+      recusals: [...rules.recusals, { milestoneId: 'm2', memberId: 'dana' }],
+    };
+    let aba = approvalOnlyJournal();
+    aba = appendEntry(aba, 'rules-fixed', { rules: newRules }, AT);
+    aba = appendEntry(aba, 'rules-fixed', { rules }, AT);
+    const abaPath = tempFile('aba.bundle.json', JSON.stringify(exportBundle(aba, [decision])));
+    const abaRes = runCli(['verify', abaPath]);
+    expect(abaRes.status).toBe(1);
+    expect(abaRes.stdout).toContain('failed');
+    expect(abaRes.stdout).toContain('quorum verdict is pending');
+
+    let fresh = appendEntry(aba, 'approval', approval('boris'), AT);
+    fresh = appendEntry(fresh, 'approval', approval('dana'), AT);
+    const freshPath = tempFile('aba-fresh.bundle.json', JSON.stringify(exportBundle(fresh, [decision])));
+    const freshRes = runCli(['verify', freshPath]);
+    expect(freshRes.status).toBe(0);
+    expect(freshRes.stdout).toContain('approval-only');
+  });
+
+  it('prints only corruption reasons for code 2 without derived state or rulesHash claims', () => {
+    const brokenPath = fileURLToPath(
+      new URL('../fixtures/demo/bundle.broken.json', import.meta.url)
+    );
+    const broken = runCli(['verify', brokenPath]);
+    expect(broken.status).toBe(2);
+    expect(broken.stdout).toContain('result: corrupt');
+    expect(broken.stdout).toContain('reasons:');
+    expect(broken.stdout).toContain('head');
+    expect(broken.stdout).not.toContain('rulesHash:');
+    expect(broken.stdout).not.toContain('verdict:');
+    expect(broken.stdout).not.toContain('state:');
+    expect(broken.stdout).not.toContain('pinned:');
+    expect(broken.stdout).not.toContain('approved');
+    expect(broken.stdout).not.toContain('internal consistency only');
+  });
+
+  it('rejects malformed UTF-8 in bundle, decision and key files with exit 2', () => {
+    const badBundle = tempBytes('bad-utf8.bundle.json', [0x7b, 0x22, 0xff, 0x22, 0x7d]);
+    const bundleRes = runCli(['verify', badBundle]);
+    expect(bundleRes.status).toBe(2);
+    expect(bundleRes.stdout).toBe('');
+    expect(bundleRes.stderr).toContain('not valid UTF-8');
+    expect(bundleRes.stderr).not.toMatch(/\n\s+at /);
+
+    const decisionPath = tempFile('decision.json', fixtureText('decision.json'));
+    const keyPath = tempFile('boris.key.json', fixtureText('boris.DEMO.key.json'));
+    const badDecision = tempBytes('bad-utf8-decision.json', [0x7b, 0xff, 0x7d]);
+    const decisionRes = runCli(['sign', badDecision, '--key', keyPath]);
+    expect(decisionRes.status).toBe(2);
+    expect(decisionRes.stdout).toBe('');
+    expect(decisionRes.stderr).toContain('not valid UTF-8');
+    expect(decisionRes.stderr).not.toMatch(/\n\s+at /);
+
+    const badKey = tempBytes('bad-utf8-key.json', [0x7b, 0xff, 0x7d]);
+    const keyRes = runCli(['sign', decisionPath, '--key', badKey]);
+    expect(keyRes.status).toBe(2);
+    expect(keyRes.stdout).toBe('');
+    expect(keyRes.stderr).toContain('not valid UTF-8');
+    expect(keyRes.stderr).not.toMatch(/\n\s+at /);
   });
 });
 

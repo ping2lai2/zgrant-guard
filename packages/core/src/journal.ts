@@ -1,6 +1,6 @@
 // T3 (dsh): hash-chained journal, invariants and payout state (ARCHITECTURE.md §5).
 import { decisionHash, hashObject, isHex, ZERO_HASH } from './canon.ts';
-import { buildRequest } from './payment.ts';
+import { buildRequest, reconcile } from './payment.ts';
 import { evaluate } from './quorum.ts';
 import { validateDecision, validateRules } from './validate.ts';
 import type {
@@ -231,6 +231,9 @@ function replayStructure(journal: unknown): ReplayResult {
     switch (entry.type) {
       case 'rules-fixed':
         result.rules = entry.payload.rules;
+        // Approvals belong to the rules period they were cast in: a new
+        // rules-fixed entry resets the vote set (ARCHITECTURE.md §4.2).
+        result.approvals = [];
         break;
       case 'approval':
         result.approvals.push(entry.payload);
@@ -347,7 +350,9 @@ export function verifyJournal(journal: JournalEntry[], decisions: Decision[]): J
     const approvalsSoFar: Approval[] = [];
     for (let i = 0; i < journal.length; i++) {
       const entry = journal[i]!;
-      if (entry.type === 'approval') {
+      if (entry.type === 'rules-fixed') {
+        approvalsSoFar.length = 0;
+      } else if (entry.type === 'approval') {
         approvalsSoFar.push(entry.payload);
       } else if (entry.type === 'request-opened') {
         const payload = entry.payload;
@@ -392,6 +397,12 @@ export function verifyJournal(journal: JournalEntry[], decisions: Decision[]): J
           } catch (error) {
             semanticErrors.push(
               `entry ${i} (request-opened): cannot build request: ${errorMessage(error)}`
+            );
+          }
+          const reconciled = reconcile(payload.uri, decision);
+          if (!reconciled.ok) {
+            semanticErrors.push(
+              `entry ${i} (request-opened): uri fails reconciliation (${reconciled.problems.join(', ')})`
             );
           }
         }

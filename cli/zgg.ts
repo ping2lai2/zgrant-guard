@@ -47,12 +47,19 @@ function usageError(message?: string): number {
 }
 
 function readTextFile(path: string): string | undefined {
+  let bytes: Uint8Array;
   try {
-    return readFileSync(path, 'utf8');
+    bytes = readFileSync(path);
   } catch (error) {
     process.stderr.write(
       `zgg: cannot read ${escapeControl(path)}: ${escapeControl(errorMessage(error))}\n`
     );
+    return undefined;
+  }
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    process.stderr.write(`zgg: cannot read ${escapeControl(path)}: file is not valid UTF-8\n`);
     return undefined;
   }
 }
@@ -110,9 +117,20 @@ function cmdVerify(args: string[]): number {
   if (text === undefined) return 2;
 
   const result = verifyBundle(text, expectRules !== undefined ? { expectRules } : undefined);
-  const bundleState = stateOfBundleText(text);
   const lines: string[] = [];
   lines.push(`result: ${result.kind}`);
+  if (result.code === 2) {
+    // Corrupt input: never print derived verdict/state or untrusted rulesHash claims.
+    if (result.reasons.length > 0) {
+      lines.push('reasons:');
+      for (const reason of result.reasons) lines.push(`  - ${escapeControl(reason)}`);
+    } else {
+      lines.push('reasons: none');
+    }
+    process.stdout.write(`${lines.join('\n')}\n`);
+    return result.code;
+  }
+  const bundleState = stateOfBundleText(text);
   lines.push(`rulesHash: ${result.rulesHash ?? '(unreadable)'}`);
   lines.push(`verdict: ${bundleState.verdict}`);
   lines.push(`state: ${bundleState.status}`);
@@ -228,7 +246,8 @@ function cmdDemoKeys(args: string[]): number {
     .sort();
   const lines: string[] = ['DEMO KEYS — public test fixtures only; never use for real funds or decisions'];
   for (const file of files) {
-    const text = readFileSync(join(dir, file), 'utf8');
+    const text = readTextFile(join(dir, file));
+    if (text === undefined) return 2;
     const value = parseStrictJson(text);
     if (!isPlainObject(value)) continue;
     const memberId = typeof value.memberId === 'string' ? value.memberId : file;
