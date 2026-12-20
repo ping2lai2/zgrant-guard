@@ -23,7 +23,7 @@
 
 ---
 
-## Этап 1 — W0: ссылка открывается в кошельке (15 мин)
+## ~~Этап 1 — W0: ссылка открывается в кошельке~~ — ПРОЙДЕН 20.12 (Zingo PC 3.1.1 (210), memo ZGG2 целиком, 115/511 байт)
 
 1. `git checkout jury-integration && corepack pnpm install && corepack pnpm --filter @zgg/web dev --port 5174` → http://127.0.0.1:5174, язык **EN**.
 2. **Reset demo** → **Confirm reset** (видно «3 of 3 members endorsed · 2 required») → **Sign as Boris**, **Sign as Dana** → **Open payment request** → **Copy URI**.

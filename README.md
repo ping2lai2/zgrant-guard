@@ -42,7 +42,7 @@ node cli/zgg.ts verify fixtures/demo/bundle.valid.json   # exit 0 (call node dir
 1. Sign as **Aliya** and **Boris**. Aliya is recused on milestone `m1`, so the result is **"1 of 2 — payout stopped"**.
 2. Sign as **Dana** → **Quorum reached**.
 3. **Edit a copy** and change the recipient. The copy has **0 votes**, and the diff shows `recipient`. Go back to the original.
-4. **Open payment request**: a `zcash:` link and QR appear, and the ZIP-321 reconciliation shows all checks green. Open the link in a testnet wallet (target: Zingo PC 3.1.1-210, *Pay URI*, Ctrl+Shift+P): amount 0.01 TAZ and memo `ZGG2;g=demo-grant;m=m1;d=…`. *Status: the wallet step is a manual check (see the manual test plan); it is not covered by automated tests.*
+4. **Open payment request**: a `zcash:` link and QR appear, and the ZIP-321 reconciliation shows all checks green. Open the link in a testnet wallet (target: Zingo PC 3.1.1-210, *Pay URI*, Ctrl+Shift+P): amount 0.01 TAZ and memo `ZGG2;g=demo-grant;m=m1;d=…`. *Manually verified on 20 Dec 2026 in **Zingo PC 3.1.1 (210)**, testnet (lightwalletd `testnet.zec.rocks`): Pay URI imported the shielded recipient, 0.01 TAZ and the full memo `ZGG2;g=demo-grant;m=m1;d=1222c878…69fd96f955` + text (115 of 511 bytes) unchanged. Not covered by automated tests.*
 5. Reload the page → **"Needs reconciliation"**: enter a txid or cancel with a reason. A second request is impossible.
 6. Enter a txid (tick **demo txid** if no real payment was made) → **Close milestone**. Reload → closed.
 7. Paste the memo from the wallet into **Verify memo** → "Memo matches the approved decision".
