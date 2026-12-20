@@ -218,6 +218,7 @@ export const en = {
 
   // decision details
   'decision.amount': 'Amount',
+  'decision.testnetNote': 'testnet',
   'decision.zatNote': '({amount} zat · testnet)',
   'decision.recipient': 'Recipient',
   'decision.memo': 'Memo',
@@ -253,7 +254,7 @@ export const en = {
   'editCopy.bindNote': 'The new copy will automatically bind to the current committee rules.',
   'editCopy.sourceLabel': 'Source: {label}',
   'editCopy.recipientLabel': 'Recipient (testnet Orchard UA)',
-  'editCopy.amountLabel': 'Amount (zat) — {formatted}',
+  'editCopy.amountLabel': 'Amount (TAZ)',
   'editCopy.submit': 'Add modified copy',
 
   // advanced actions
@@ -667,11 +668,11 @@ export const en = {
   'verdict.conflict': 'Conflict of decisions — payout stopped',
   'verdict.unreachable': 'Quorum unreachable — threshold is never lowered',
   'verdict.stopped': '{count} of {threshold} — payout stopped',
-  'firstDecision.unreachable': 'Created first decision {hash} ({amount} zat). Quorum is unreachable on this milestone ({eligible} eligible for threshold {threshold}) — signing is blocked.',
-  'firstDecision.blocked': 'Created first decision {hash} ({amount} zat). Payout is currently blocked — no signing actions are allowed.',
-  'firstDecision.endorse': 'Created first decision {hash} ({amount} zat). Committee members must endorse the rules before approvals count.',
-  'firstDecision.sign': 'Created first decision {hash} ({amount} zat). Committee members can now sign.',
-  'firstDecision.status': 'Created first decision {hash} ({amount} zat). Current status: {status}.',
+  'firstDecision.unreachable': 'Created first decision {hash} ({amount}). Quorum is unreachable on this milestone ({eligible} eligible for threshold {threshold}) — signing is blocked.',
+  'firstDecision.blocked': 'Created first decision {hash} ({amount}). Payout is currently blocked — no signing actions are allowed.',
+  'firstDecision.endorse': 'Created first decision {hash} ({amount}). Committee members must endorse the rules before approvals count.',
+  'firstDecision.sign': 'Created first decision {hash} ({amount}). Committee members can now sign.',
+  'firstDecision.status': 'Created first decision {hash} ({amount}). Current status: {status}.',
 
   // QR aria label
   'qr.label': 'ZIP-321 payment request QR code',

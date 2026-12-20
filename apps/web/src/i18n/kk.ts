@@ -220,6 +220,7 @@ export const kk: Dictionary = {
 
   // decision details
   'decision.amount': 'Сома',
+  'decision.testnetNote': 'тестнет',
   'decision.zatNote': '({amount} zat · тестнет)',
   'decision.recipient': 'Алушы',
   'decision.memo': 'Мемо',
@@ -255,7 +256,7 @@ export const kk: Dictionary = {
   'editCopy.bindNote': 'Жаңа көшірме ағымдағы комиссия ережелеріне автоматты түрде байланады.',
   'editCopy.sourceLabel': 'Қайнар көз: {label}',
   'editCopy.recipientLabel': 'Алушы (тестнет Orchard UA)',
-  'editCopy.amountLabel': 'Сома (zat) — {formatted}',
+  'editCopy.amountLabel': 'Сома (TAZ)',
   'editCopy.submit': 'Өзгертілген көшірмені қосу',
 
   // advanced actions
@@ -669,11 +670,11 @@ export const kk: Dictionary = {
   'verdict.conflict': 'Шешімдер қақтығысы — төлем тоқтатылды',
   'verdict.unreachable': 'Кворумға қол жетпейді — шек ешқашан төмендетілмейді',
   'verdict.stopped': '{count} / {threshold} — төлем тоқтатылды',
-  'firstDecision.unreachable': 'Бірінші шешім жасалды: {hash} ({amount} zat). Бұл кезеңде кворумға қол жетпейді ({threshold} шегі үшін {eligible} құқығы бар) — қол қою бұғатталған.',
-  'firstDecision.blocked': 'Бірінші шешім жасалды: {hash} ({amount} zat). Төлем қазір бұғатталған — қол қою әрекеттеріне рұқсат жоқ.',
-  'firstDecision.endorse': 'Бірінші шешім жасалды: {hash} ({amount} zat). Дауыстар есептелуі үшін комиссия мүшелері ережелерді мақұлдауы керек.',
-  'firstDecision.sign': 'Бірінші шешім жасалды: {hash} ({amount} zat). Комиссия мүшелері енді қол қоя алады.',
-  'firstDecision.status': 'Бірінші шешім жасалды: {hash} ({amount} zat). Ағымдағы мәртебе: {status}.',
+  'firstDecision.unreachable': 'Бірінші шешім жасалды: {hash} ({amount}). Бұл кезеңде кворумға қол жетпейді ({threshold} шегі үшін {eligible} құқығы бар) — қол қою бұғатталған.',
+  'firstDecision.blocked': 'Бірінші шешім жасалды: {hash} ({amount}). Төлем қазір бұғатталған — қол қою әрекеттеріне рұқсат жоқ.',
+  'firstDecision.endorse': 'Бірінші шешім жасалды: {hash} ({amount}). Дауыстар есептелуі үшін комиссия мүшелері ережелерді мақұлдауы керек.',
+  'firstDecision.sign': 'Бірінші шешім жасалды: {hash} ({amount}). Комиссия мүшелері енді қол қоя алады.',
+  'firstDecision.status': 'Бірінші шешім жасалды: {hash} ({amount}). Ағымдағы мәртебе: {status}.',
 
   // QR aria label
   'qr.label': 'ZIP-321 төлем сұрауының QR коды',

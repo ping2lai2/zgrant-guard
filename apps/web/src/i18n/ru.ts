@@ -221,6 +221,7 @@ export const ru: Dictionary = {
 
   // decision details
   'decision.amount': 'Сумма',
+  'decision.testnetNote': 'тестнет',
   'decision.zatNote': '({amount} zat · тестнет)',
   'decision.recipient': 'Получатель',
   'decision.memo': 'Мемо',
@@ -256,7 +257,7 @@ export const ru: Dictionary = {
   'editCopy.bindNote': 'Новая копия будет автоматически привязана к текущим правилам комитета.',
   'editCopy.sourceLabel': 'Источник: {label}',
   'editCopy.recipientLabel': 'Получатель (тестнет Orchard UA)',
-  'editCopy.amountLabel': 'Сумма (zat) — {formatted}',
+  'editCopy.amountLabel': 'Сумма (TAZ)',
   'editCopy.submit': 'Добавить изменённую копию',
 
   // advanced actions
@@ -670,11 +671,11 @@ export const ru: Dictionary = {
   'verdict.conflict': 'Конфликт решений — выплата остановлена',
   'verdict.unreachable': 'Кворум недостижим — порог никогда не снижается',
   'verdict.stopped': '{count} из {threshold} — выплата остановлена',
-  'firstDecision.unreachable': 'Создано первое решение {hash} ({amount} zat). На этом этапе кворум недостижим ({eligible} с правом голоса при пороге {threshold}) — подписание заблокировано.',
-  'firstDecision.blocked': 'Создано первое решение {hash} ({amount} zat). Выплата заблокирована — подписание недоступно.',
-  'firstDecision.endorse': 'Создано первое решение {hash} ({amount} zat). Участники комитета должны утвердить правила, прежде чем голоса начнут учитываться.',
-  'firstDecision.sign': 'Создано первое решение {hash} ({amount} zat). Участники комитета могут подписывать.',
-  'firstDecision.status': 'Создано первое решение {hash} ({amount} zat). Текущий статус: {status}.',
+  'firstDecision.unreachable': 'Создано первое решение {hash} ({amount}). На этом этапе кворум недостижим ({eligible} с правом голоса при пороге {threshold}) — подписание заблокировано.',
+  'firstDecision.blocked': 'Создано первое решение {hash} ({amount}). Выплата заблокирована — подписание недоступно.',
+  'firstDecision.endorse': 'Создано первое решение {hash} ({amount}). Участники комитета должны утвердить правила, прежде чем голоса начнут учитываться.',
+  'firstDecision.sign': 'Создано первое решение {hash} ({amount}). Участники комитета могут подписывать.',
+  'firstDecision.status': 'Создано первое решение {hash} ({amount}). Текущий статус: {status}.',
 
   // QR aria label
   'qr.label': 'QR-код ZIP-321-запроса платежа',

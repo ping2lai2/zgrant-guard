@@ -91,10 +91,12 @@ import {
   createNewGrantData,
   estimatePaymentMemoBytes,
   formatFirstDecisionNotice,
+  formatTaz,
   hasAnyDemoPubkey,
   inspectOwnKey,
   isDemoModeRules,
   tazToZat,
+  zatToTaz,
 } from './grant-flow.ts';
 import type { NewGrantMemberInput, NewGrantRecusalInput } from './grant-flow.ts';
 import {
@@ -160,17 +162,6 @@ import type { RoleTab } from './ui-prefs.ts';
 function shortHash(hex: string): string {
   if (hex.length <= 18) return hex;
   return `${hex.slice(0, 10)}…${hex.slice(-8)}`;
-}
-
-function formatTaz(amountZat: string): string {
-  try {
-    const zat = BigInt(amountZat);
-    const whole = zat / 100_000_000n;
-    const frac = (zat % 100_000_000n).toString().padStart(8, '0').replace(/0+$/, '');
-    return frac.length > 0 ? `${whole.toString()}.${frac} TAZ` : `${whole.toString()} TAZ`;
-  } catch {
-    return `${amountZat} zat`;
-  }
 }
 
 function memberShortName(name: string): string {
@@ -531,7 +522,7 @@ export function App() {
   // Committee "Edit a copy" form state
   const [editingCopy, setEditingCopy] = useState(false);
   const [draftRecipient, setDraftRecipient] = useState('');
-  const [draftAmountZat, setDraftAmountZat] = useState('');
+  const [draftAmountTaz, setDraftAmountTaz] = useState('');
   const [draftMemo, setDraftMemo] = useState('');
   const [editErrors, setEditErrors] = useState<ReadableError[]>([]);
 
@@ -603,7 +594,7 @@ export function App() {
       setPendingImport(null);
       setEditingCopy(false);
       setDraftRecipient('');
-      setDraftAmountZat('');
+      setDraftAmountTaz('');
       setDraftMemo('');
       setEditErrors([]);
       // R6-12: Clear previous signature feedback, drafts, and in-memory key on cross-tab reload
@@ -1265,7 +1256,12 @@ export function App() {
     }
   }, [startGrantGate.ok, confirmNewGrant, creatingGrant]);
 
-  // Live memo byte length & non-blocking PII warning for Edit a copy form
+  // Live amount validation, memo byte length & non-blocking PII warning for Edit a copy form
+  const draftAmountTazPreview = useMemo(() => {
+    if (!editingCopy || !canEditCopy || draftAmountTaz.trim().length === 0) return null;
+    return tazToZat(draftAmountTaz);
+  }, [editingCopy, canEditCopy, draftAmountTaz]);
+
   const draftMemoBytes = useMemo(() => {
     if (!editingCopy || !canEditCopy || !editCopySource) return 0;
     return estimatePaymentMemoBytes(
@@ -1784,7 +1780,7 @@ export function App() {
     // Pre-existing fix: seed from the SELECTED entry, not always the original.
     if (!canEditCopy || !editCopySource) return;
     setDraftRecipient(editCopySource.decision.recipient);
-    setDraftAmountZat(editCopySource.decision.amountZat);
+    setDraftAmountTaz(zatToTaz(editCopySource.decision.amountZat));
     setDraftMemo(editCopySource.decision.memo);
     setEditErrors([]);
     setEditingCopy(true);
@@ -1795,10 +1791,16 @@ export function App() {
     if (!canEditCopy || !editCopySource || !currentRulesHash) return;
     if (!ensureFreshBeforeMutation()) return;
 
+    const convertedAmount = tazToZat(draftAmountTaz);
+    if (!convertedAmount.ok) {
+      setEditErrors([formatTazError(convertedAmount.error, dict)]);
+      return;
+    }
+
     // Bind new copies to the current rulesHash (R3-7).
     const candidate: Decision = buildCopyDecision(editCopySource.decision, currentRulesHash, {
       recipient: draftRecipient.trim(),
-      amountZat: draftAmountZat.trim(),
+      amountZat: convertedAmount.amountZat,
       memo: draftMemo,
     });
     const checked = validateDecision(candidate, latestRules);
@@ -3679,12 +3681,7 @@ export function App() {
                   </label>
 
                   <label className="field">
-                    <span>
-                      {t('newDecision.amountLabel')}
-                      {newDecisionTazPreview && newDecisionTazPreview.ok && (
-                        <>{t('newDecision.amountZat', { amount: newDecisionTazPreview.amountZat })}</>
-                      )}
-                    </span>
+                    <span>{t('newDecision.amountLabel')}</span>
                     <input
                       type="text"
                       className="input mono"
@@ -3847,14 +3844,20 @@ export function App() {
 
                 <div className="field-row">
                   <label className="field">
-                    <span>{t('editCopy.amountLabel', { formatted: formatTaz(draftAmountZat) })}</span>
+                    <span>{t('editCopy.amountLabel')}</span>
                     <input
                       type="text"
                       className="input mono"
-                      value={draftAmountZat}
-                      onChange={(e) => setDraftAmountZat(e.target.value)}
+                      placeholder={t('newDecision.amountPlaceholder')}
+                      value={draftAmountTaz}
+                      onChange={(e) => setDraftAmountTaz(e.target.value)}
                       required
                     />
+                    {draftAmountTazPreview && !draftAmountTazPreview.ok && (
+                      <span className="field-error">
+                        {formatTazError(draftAmountTazPreview.error, dict).message}
+                      </span>
+                    )}
                   </label>
 
                   <label className="field">
@@ -3918,9 +3921,7 @@ export function App() {
                     <dt>{t('decision.amount')}</dt>
                     <dd>
                       <strong>{formatTaz(activeEntry.decision.amountZat)}</strong>{' '}
-                      <span className="muted">
-                        {t('decision.zatNote', { amount: activeEntry.decision.amountZat })}
-                      </span>
+                      <span className="muted">({t('decision.testnetNote')})</span>
                     </dd>
                   </div>
                   <div className="kv-row">
@@ -3948,6 +3949,10 @@ export function App() {
                   <summary>{t('common.technicalDetails')}</summary>
                   <div className="tech-details-body">
                     <dl className="kv-grid tech-kv">
+                      <div className="kv-row">
+                        <dt>amountZat</dt>
+                        <dd className="mono">{activeEntry.decision.amountZat} zat</dd>
+                      </div>
                       <div className="kv-row">
                         <dt>decisionHash</dt>
                         <dd className="mono break-all">
@@ -4036,15 +4041,21 @@ export function App() {
                     </tr>
                   </thead>
                   <tbody>
-                    {activeDiffs.map((diff) => (
-                      <tr key={diff.field}>
-                        <td>
-                          <code className="mono field-badge">{diff.field}</code>
-                        </td>
-                        <td className="mono break-all diff-before">{diff.before}</td>
-                        <td className="mono break-all diff-after">{diff.after}</td>
-                      </tr>
-                    ))}
+                    {activeDiffs.map((diff) => {
+                      const beforeVal =
+                        diff.field === 'amountZat' ? formatTaz(diff.before) : diff.before;
+                      const afterVal =
+                        diff.field === 'amountZat' ? formatTaz(diff.after) : diff.after;
+                      return (
+                        <tr key={diff.field}>
+                          <td>
+                            <code className="mono field-badge">{diff.field}</code>
+                          </td>
+                          <td className="mono break-all diff-before">{beforeVal}</td>
+                          <td className="mono break-all diff-after">{afterVal}</td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -4416,10 +4427,7 @@ export function App() {
                     <div className="approved-details">
                       <div>
                         <span className="meta-label">{t('treasurer.amountMeta')}</span>
-                        <strong>{formatTaz(openRequestEntry.decision.amountZat)}</strong>{' '}
-                        <span className="muted">
-                          ({openRequestEntry.decision.amountZat} zat)
-                        </span>
+                        <strong>{formatTaz(openRequestEntry.decision.amountZat)}</strong>
                       </div>
                       <div>
                         <span className="meta-label">{t('treasurer.recipientMeta')}</span>
@@ -4433,6 +4441,10 @@ export function App() {
                     <details className="tech-details">
                       <summary>{t('common.technicalDetails')}</summary>
                       <div className="tech-details-body">
+                        <div>
+                          <span className="meta-label">amountZat </span>
+                          <code className="mono">{openRequestEntry.decision.amountZat} zat</code>
+                        </div>
                         <span className="meta-label">decisionHash</span>
                         <code className="mono break-all">{openRequestEntry.hash}</code>
                       </div>
@@ -4711,10 +4723,7 @@ export function App() {
                       <div className="approved-details">
                         <div>
                           <span className="meta-label">{t('treasurer.amountMeta')}</span>
-                          <strong>{formatTaz(approvedEntry.decision.amountZat)}</strong>{' '}
-                          <span className="muted">
-                            ({approvedEntry.decision.amountZat} zat)
-                          </span>
+                          <strong>{formatTaz(approvedEntry.decision.amountZat)}</strong>
                         </div>
                         <div>
                           <span className="meta-label">{t('treasurer.recipientMeta')}</span>
@@ -4724,6 +4733,10 @@ export function App() {
                       <details className="tech-details">
                         <summary>{t('common.technicalDetails')}</summary>
                         <div className="tech-details-body">
+                          <div>
+                            <span className="meta-label">amountZat </span>
+                            <code className="mono">{approvedEntry.decision.amountZat} zat</code>
+                          </div>
                           <span className="meta-label">{t('treasurer.approvedHashLabel')}</span>
                           <code className="mono break-all">{approvedEntry.hash}</code>
                         </div>

@@ -12,6 +12,7 @@ import {
   readIntroCollapsed,
   saveIntroCollapsed,
 } from './ui-prefs.ts';
+import { formatTaz, tazToZat, zatToTaz } from './grant-flow.ts';
 import { App } from './App.tsx';
 
 function createMemoryStorage(): Storage {
@@ -199,5 +200,35 @@ describe('Redesign UI: hero, role tabs, Advanced area, and copy', () => {
       head: computeJournalHead(jClosed),
     });
     expect(closedHtml).toContain('data-testid="role-next-auditor"');
+  });
+
+  it('Item 5: converts TAZ <-> amountZat with exact string arithmetic and keeps zatoshi inside Technical details', () => {
+    expect(tazToZat('0.01')).toEqual({ ok: true, amountZat: '1000000' });
+    expect(tazToZat('0.00000001')).toEqual({ ok: true, amountZat: '1' });
+    expect(tazToZat('1')).toEqual({ ok: true, amountZat: '100000000' });
+    expect(tazToZat('12.34567890')).toEqual({ ok: true, amountZat: '1234567890' });
+    expect(tazToZat('0.000000001').ok).toBe(false);
+    expect(tazToZat('0').ok).toBe(false);
+    expect(tazToZat('0.00000000').ok).toBe(false);
+    expect(tazToZat('-0.01').ok).toBe(false);
+    expect(tazToZat('21000000.00000001').ok).toBe(false);
+
+    expect(zatToTaz('1000000')).toBe('0.01');
+    expect(zatToTaz('1')).toBe('0.00000001');
+    expect(zatToTaz('100000000')).toBe('1');
+    expect(formatTaz('1000000')).toBe('0.01 TAZ');
+    expect(formatTaz('1')).toBe('0.00000001 TAZ');
+
+    // Primary decision display shows '0.01 TAZ' and puts 'amountZat' inside collapsed Technical details
+    const initial = createInitialDemoData();
+    const html = renderApp(initial);
+    const techStart = html.indexOf('data-testid="decision-technical-details"');
+    expect(techStart).toBeGreaterThan(-1);
+    const beforeTech = html.slice(0, techStart);
+    const insideTech = html.slice(techStart, html.indexOf('</details>', techStart));
+    expect(beforeTech).toContain('0.01 TAZ');
+    expect(beforeTech).not.toContain('1000000 zat');
+    expect(insideTech).toContain('<dt>amountZat</dt>');
+    expect(insideTech).toContain('1000000 zat');
   });
 });

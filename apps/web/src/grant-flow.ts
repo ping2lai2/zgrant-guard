@@ -257,6 +257,28 @@ export function tazToZat(raw: string): TazToZatResult {
 }
 
 /**
+ * Exact canonical zatoshi integer string -> decimal TAZ string (pure string + BigInt, no floats).
+ * Examples: '1000000' -> '0.01', '1' -> '0.00000001', '100000000' -> '1'.
+ */
+export function zatToTaz(amountZat: string): string {
+  const trimmed = amountZat.trim();
+  if (!/^\d+$/.test(trimmed)) return '';
+  const zat = BigInt(trimmed);
+  const whole = zat / ZAT_PER_TAZ;
+  const frac = (zat % ZAT_PER_TAZ).toString().padStart(8, '0').replace(/0+$/, '');
+  return frac.length > 0 ? `${whole.toString()}.${frac}` : whole.toString();
+}
+
+/**
+ * Format canonical zatoshi string for primary UI display in TAZ (e.g. '0.01 TAZ').
+ * Uses pure string + BigInt arithmetic (never floating point).
+ */
+export function formatTaz(amountZat: string): string {
+  const decimal = zatToTaz(amountZat);
+  return decimal.length > 0 ? `${decimal} TAZ` : `${amountZat} zat`;
+}
+
+/**
  * Compute payment memo UTF-8 byte length using core's formatPaymentMemo + fingerprintOf
  * so it automatically stays accurate across contract v1 and v2 without hard-coding prefixes.
  */
@@ -568,6 +590,7 @@ export function formatFirstDecisionNotice(
   dict: Dictionary = en
 ): { tone: 'success' | 'warn' | 'info'; text: string } {
   const dShort = shortHex(params.decisionHash);
+  const amountLabel = formatTaz(params.amountZat);
   const st = params.verify.state;
   const allowed = st?.allowed ?? [];
   if (!params.verify.ok || !st || st.status === 'blocked' || allowed.length === 0) {
@@ -577,7 +600,7 @@ export function formatFirstDecisionNotice(
         tone: 'warn',
         text: translate(dict, 'firstDecision.unreachable', {
           hash: dShort,
-          amount: params.amountZat,
+          amount: amountLabel,
           eligible,
           threshold: st.verdict.threshold,
         }),
@@ -587,7 +610,7 @@ export function formatFirstDecisionNotice(
       tone: 'warn',
       text: translate(dict, 'firstDecision.blocked', {
         hash: dShort,
-        amount: params.amountZat,
+        amount: amountLabel,
       }),
     };
   }
@@ -596,7 +619,7 @@ export function formatFirstDecisionNotice(
       tone: 'success',
       text: translate(dict, 'firstDecision.endorse', {
         hash: dShort,
-        amount: params.amountZat,
+        amount: amountLabel,
       }),
     };
   }
@@ -605,7 +628,7 @@ export function formatFirstDecisionNotice(
       tone: 'success',
       text: translate(dict, 'firstDecision.sign', {
         hash: dShort,
-        amount: params.amountZat,
+        amount: amountLabel,
       }),
     };
   }
@@ -613,7 +636,7 @@ export function formatFirstDecisionNotice(
     tone: 'info',
     text: translate(dict, 'firstDecision.status', {
       hash: dShort,
-      amount: params.amountZat,
+      amount: amountLabel,
       status: st.status,
     }),
   };
