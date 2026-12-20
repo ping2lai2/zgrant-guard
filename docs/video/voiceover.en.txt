@@ -1,0 +1,29 @@
+[S1 title — 0:00]
+A grant committee approves a payout. A treasurer sends it. Months later, someone asks: who authorized paying exactly this amount, to exactly this recipient? Usually the only answer is a chat screenshot. ZGrant Guard makes the payment carry the answer — privately, on Zcash.
+
+[S2 how — 0:15]
+Three roles. The committee approves with signatures. The treasurer pays a checked payment request. The recipient and any auditor verify. Authority comes from signatures, not logins.
+
+[S3 create — 0:30]
+The coordinator creates a grant: three members, a threshold of two, and Aliya declares a conflict of interest on this milestone. Each member gets a personal invite link.
+
+[S4 keys — 0:45]
+Boris opens his invite and creates his own key, right in the browser. Only the public key leaves his device. Nobody, not even the coordinator, can vote for him.
+
+[S5 vote — 1:00]
+Each member sees only their own job. Boris and Dana approve the exact amount, recipient and memo. Aliya signs too — her vote is recorded, but not counted. Quorum reached.
+
+[S6 tamper — 1:20]
+If anyone changes the recipient, it becomes a new version with zero votes. Old signatures never transfer.
+
+[S7 pay — 1:30]
+The treasurer sees who approved and gets a ZIP-321 link. The wallet opens it with the amount and a shielded memo that carries the full hash of the approved decision. Send. Reload, and Guard asks for reconciliation instead of a second payment.
+
+[S8 recipient — 1:55]
+On the recipient's side, the memo in the wallet matches the approved decision. That proves which decision authorized the payment — the wallet shows that the funds arrived.
+
+[S9 audit — 2:10]
+Anyone can re-check the whole grant offline: every signature, the conflict-of-interest rule and the hash-chained journal. Exit zero. Change one character of the recipient — exit one.
+
+[S10 outro — 2:30]
+This ran on Zcash testnet with a real shielded payment. ZGrant Guard: a Zcash payment that carries its own authorization.

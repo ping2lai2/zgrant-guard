@@ -1,0 +1,21 @@
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:1920px;height:1080px;background:#0b0b0d;color:#ededed;font-family:-apple-system,"SF Pro Display","Inter",Helvetica,Arial,sans-serif;overflow:hidden}
+.s{width:1920px;height:1080px;padding:120px 140px;display:flex;flex-direction:column;justify-content:center;position:relative}
+.kick{color:#F4B728;font-weight:600;letter-spacing:.18em;text-transform:uppercase;font-size:26px;margin-bottom:36px;display:flex;align-items:center;gap:18px}
+h1{font-size:104px;line-height:1.04;font-weight:700;letter-spacing:-.02em}
+h2{font-size:72px;line-height:1.1;font-weight:700;letter-spacing:-.015em;margin-bottom:56px}
+p.lead{font-size:38px;color:#a1a1aa;margin-top:40px;max-width:1450px;line-height:1.35}
+.y{color:#F4B728}
+.foot{position:absolute;left:140px;right:140px;bottom:80px;display:flex;justify-content:space-between;color:#71717a;font-size:24px;border-top:1px solid #27272a;padding-top:28px}
+.row{display:flex;gap:36px;align-items:stretch}
+.card{flex:1;border:1px solid #27272a;border-radius:20px;padding:44px 40px;background:#131316}
+.card .n{color:#F4B728;font-weight:700;font-size:28px;margin-bottom:18px}
+.card .t{font-size:42px;font-weight:700;margin-bottom:16px}
+.card .d{font-size:28px;color:#a1a1aa;line-height:1.4}
+.arrow{align-self:center;color:#52525b;font-size:56px}
+.shield{width:64px;height:64px}
+ul{list-style:none}
+li{font-size:38px;line-height:1.35;margin:22px 0;display:flex;gap:26px;color:#d4d4d8}
+li b{color:#ededed}
+.mono{font-family:"SF Mono",Menlo,monospace;font-size:30px;color:#a1a1aa}
+.ok{color:#4ade80}.bad{color:#f87171}
