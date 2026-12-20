@@ -1,26 +1,34 @@
-// ZGrant Guard CLI (T3): verify bundles, sign decisions, key generation and demo keys.
-// Runs directly on Node 22.18+ type stripping; no build step.
+// ZGrant Guard CLI (T3): verify bundles, init grants, collect approvals, sign decisions,
+// key generation and demo keys. Runs directly on Node 22.18+ type stripping; no build step.
 import { getRandomValues } from 'node:crypto';
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ed25519 } from '@noble/curves/ed25519.js';
 import {
+  appendEntry,
   bytesToHexLower,
   decisionHash,
+  evaluate,
+  exportBundle,
   hexToBytes,
   ID_RE,
   isHex,
   parseStrictJson,
+  rulesHash,
   signDecision,
   validateDecision,
+  validateRules,
+  verifyApproval,
   verifyBundle,
   verifyJournal,
 } from '@zgg/core';
-import type { Decision, JournalEntry } from '@zgg/core';
+import type { Approval, Decision, JournalEntry, Rules } from '@zgg/core';
 
 const USAGE = `Usage:
   zgg verify <bundle.json> [--expect-rules <64hex>]
+  zgg init --rules <rules.json> --decision <decision.json> [--decision <more.json> ...] --out <bundle.json>
+  zgg add-approval <bundle.json> <approval.json> [<approval.json> ...] --out <new-bundle.json>
   zgg sign <decision.json> --key <key.json>
   zgg keygen <memberId>
   zgg demo-keys`;
@@ -38,6 +46,319 @@ function escapeControl(value: string): string {
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** Same strict shape checks as the journal's approval payload validation. */
+function approvalShapeError(value: unknown): string | null {
+  if (!isPlainObject(value)) return 'approval must be a JSON object';
+  const keys = Object.keys(value);
+  const required = ['memberId', 'decisionHash', 'sig'];
+  if (keys.length !== required.length || !required.every((key) => key in value)) {
+    return 'approval must have exactly memberId, decisionHash and sig';
+  }
+  const { memberId, decisionHash: hash, sig } = value as Record<string, unknown>;
+  if (typeof memberId !== 'string') return 'approval.memberId must be a string';
+  if (!isHex(hash, 32)) return 'approval.decisionHash must be 64 lowercase hex';
+  if (!isHex(sig, 64)) return 'approval.sig must be 128 lowercase hex';
+  return null;
+}
+
+/** Parses the value-file options --rules/--decision/--out in any order. */
+interface InitOptions {
+  rulesPath?: string;
+  decisionPaths: string[];
+  outPath?: string;
+}
+
+function parseInitArgs(args: string[]): InitOptions | number {
+  const options: InitOptions = { decisionPaths: [] };
+  const valueOptions: ReadonlyArray<'--rules' | '--decision' | '--out'> = [
+    '--rules',
+    '--decision',
+    '--out',
+  ];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    const eq = arg.indexOf('=');
+    const name = eq >= 0 ? arg.slice(0, eq) : arg;
+    if (valueOptions.includes(name as (typeof valueOptions)[number])) {
+      const value = eq >= 0 ? arg.slice(eq + 1) : args[i + 1];
+      if (eq < 0) i++;
+      if (value === undefined || value.length === 0) {
+        return usageError(`${name} requires a file path`);
+      }
+      if (name === '--rules') {
+        if (options.rulesPath !== undefined) return usageError('--rules specified twice');
+        options.rulesPath = value;
+      } else if (name === '--decision') {
+        options.decisionPaths.push(value);
+      } else {
+        if (options.outPath !== undefined) return usageError('--out specified twice');
+        options.outPath = value;
+      }
+    } else if (arg.startsWith('-')) {
+      return usageError(`unknown option ${arg}`);
+    } else {
+      return usageError(`unexpected argument ${arg}`);
+    }
+  }
+  if (options.rulesPath === undefined) return usageError('init requires --rules <rules.json>');
+  if (options.decisionPaths.length === 0) {
+    return usageError('init requires at least one --decision <decision.json>');
+  }
+  if (options.outPath === undefined) return usageError('init requires --out <bundle.json>');
+  return options;
+}
+
+function cmdInit(args: string[]): number {
+  const options = parseInitArgs(args);
+  if (typeof options === 'number') return options;
+
+  const rulesText = readTextFile(options.rulesPath!);
+  if (rulesText === undefined) return 2;
+  let rulesValue: unknown;
+  try {
+    rulesValue = parseStrictJson(rulesText);
+  } catch (error) {
+    process.stderr.write(`zgg init: invalid rules JSON: ${escapeControl(errorMessage(error))}\n`);
+    return 2;
+  }
+  const rulesCheck = validateRules(rulesValue);
+  if (!rulesCheck.ok) {
+    process.stderr.write(`zgg init: invalid rules: ${escapeControl(rulesCheck.errors.join('; '))}\n`);
+    return 2;
+  }
+  const rules = rulesCheck.value;
+  const hash = rulesHash(rules);
+
+  const decisions: Decision[] = [];
+  const milestones = new Set<string>();
+  for (const decisionPath of options.decisionPaths) {
+    const decisionText = readTextFile(decisionPath);
+    if (decisionText === undefined) return 2;
+    let decisionValue: unknown;
+    try {
+      decisionValue = parseStrictJson(decisionText);
+    } catch (error) {
+      process.stderr.write(
+        `zgg init: invalid decision JSON in ${escapeControl(decisionPath)}: ${escapeControl(errorMessage(error))}\n`
+      );
+      return 2;
+    }
+    const check = validateDecision(decisionValue);
+    if (!check.ok) {
+      process.stderr.write(
+        `zgg init: invalid decision in ${escapeControl(decisionPath)}: ${escapeControl(check.errors.join('; '))}\n`
+      );
+      return 2;
+    }
+    if (check.value.rulesHash !== hash) {
+      process.stderr.write(
+        `zgg init: decision in ${escapeControl(decisionPath)} has rulesHash ${check.value.rulesHash} but the rules hash is ${hash}\n`
+      );
+      return 2;
+    }
+    decisions.push(check.value);
+    milestones.add(check.value.milestoneId);
+  }
+  if (milestones.size > 1) {
+    process.stderr.write('zgg init: all decisions must share the same milestoneId\n');
+    return 2;
+  }
+
+  if (existsSync(options.outPath!)) {
+    process.stderr.write(`zgg init: refusing to overwrite existing file ${escapeControl(options.outPath!)}\n`);
+    return 2;
+  }
+  const journal = appendEntry([], 'rules-fixed', { rules }, new Date().toISOString());
+  const bundle = exportBundle(journal, decisions);
+  try {
+    writeFileSync(options.outPath!, `${JSON.stringify(bundle, null, 2)}\n`, 'utf8');
+  } catch (error) {
+    process.stderr.write(
+      `zgg init: cannot write ${escapeControl(options.outPath!)}: ${escapeControl(errorMessage(error))}\n`
+    );
+    return 2;
+  }
+  process.stdout.write(
+    `zgg init: wrote ${escapeControl(options.outPath!)} with rulesHash ${hash} and ${decisions.length} decision(s)\n`
+  );
+  return 0;
+}
+
+function cmdAddApproval(args: string[]): number {
+  let bundlePath: string | undefined;
+  let outPath: string | undefined;
+  const approvalPaths: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === '--out' || arg.startsWith('--out=')) {
+      if (outPath !== undefined) return usageError('--out specified twice');
+      const value = arg === '--out' ? args[i + 1] : arg.slice('--out='.length);
+      if (arg === '--out') i++;
+      if (value === undefined || value.length === 0) return usageError('--out requires a file path');
+      outPath = value;
+    } else if (arg.startsWith('-')) {
+      return usageError(`unknown option ${arg}`);
+    } else if (bundlePath === undefined) {
+      bundlePath = arg;
+    } else {
+      approvalPaths.push(arg);
+    }
+  }
+  if (bundlePath === undefined) return usageError('add-approval requires a bundle file');
+  if (approvalPaths.length === 0) {
+    return usageError('add-approval requires at least one approval file');
+  }
+  if (outPath === undefined) return usageError('add-approval requires --out <new-bundle.json>');
+  if (outPath === bundlePath) {
+    return usageError('add-approval --out must be different from the input bundle');
+  }
+  if (existsSync(outPath)) {
+    process.stderr.write(`zgg add-approval: refusing to overwrite existing file ${escapeControl(outPath)}\n`);
+    return 2;
+  }
+
+  const bundleText = readTextFile(bundlePath);
+  if (bundleText === undefined) return 2;
+
+  const checkedBundle = verifyBundle(bundleText);
+  if (checkedBundle.code === 2) {
+    process.stderr.write('zgg add-approval: bundle is corrupt:\n');
+    for (const reason of checkedBundle.reasons) {
+      process.stderr.write(`  - ${escapeControl(reason)}\n`);
+    }
+    return 2;
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = parseStrictJson(bundleText);
+  } catch (error) {
+    process.stderr.write(
+      `zgg add-approval: invalid bundle JSON: ${escapeControl(errorMessage(error))}\n`
+    );
+    return 2;
+  }
+  if (!isPlainObject(parsed) || !Array.isArray(parsed.decisions) || !Array.isArray(parsed.journal)) {
+    process.stderr.write('zgg add-approval: bundle must have decisions and journal arrays\n');
+    return 2;
+  }
+  const decisions = parsed.decisions as Decision[];
+  const journal = parsed.journal as JournalEntry[];
+
+  // Current rules are the latest rules-fixed entry (the bundle verified, so rules are valid).
+  let rules: Rules | undefined;
+  for (const entry of journal) {
+    if (entry.type === 'rules-fixed') {
+      const check = validateRules(entry.payload.rules);
+      if (check.ok) rules = check.value;
+    }
+  }
+  if (rules === undefined) {
+    process.stderr.write('zgg add-approval: bundle has no rules-fixed entry\n');
+    return 2;
+  }
+
+  const decisionByHash = new Map<string, Decision>();
+  for (const decision of decisions) {
+    decisionByHash.set(decisionHash(decision), decision);
+  }
+
+  // Payloads already recorded, used to refuse exact duplicates (including a
+  // file repeated on the same command line).
+  const recorded = journal
+    .filter((entry) => entry.type === 'approval')
+    .map((entry) => entry.payload as Approval);
+
+  const approvals: Approval[] = [];
+  for (const approvalPath of approvalPaths) {
+    const approvalText = readTextFile(approvalPath);
+    if (approvalText === undefined) return 2;
+    let approvalValue: unknown;
+    try {
+      approvalValue = parseStrictJson(approvalText);
+    } catch (error) {
+      process.stderr.write(
+        `zgg add-approval: invalid approval JSON in ${escapeControl(approvalPath)}: ${escapeControl(errorMessage(error))}\n`
+      );
+      return 2;
+    }
+    const shapeError = approvalShapeError(approvalValue);
+    if (shapeError !== null) {
+      process.stderr.write(
+        `zgg add-approval: invalid approval in ${escapeControl(approvalPath)}: ${escapeControl(shapeError)}\n`
+      );
+      return 1;
+    }
+    const approval = approvalValue as Approval;
+    if (!decisionByHash.has(approval.decisionHash)) {
+      process.stderr.write(
+        `zgg add-approval: approval in ${escapeControl(approvalPath)} references unknown decisionHash ${approval.decisionHash}\n`
+      );
+      return 1;
+    }
+    if (!verifyApproval(approval, rules)) {
+      process.stderr.write(
+        `zgg add-approval: signature in ${escapeControl(approvalPath)} does not verify for member ${escapeControl(approval.memberId)} under the current rules\n`
+      );
+      return 1;
+    }
+    const duplicate = recorded.some(
+      (existing) =>
+        existing.memberId === approval.memberId &&
+        existing.decisionHash === approval.decisionHash &&
+        existing.sig === approval.sig
+    );
+    if (duplicate) {
+      process.stderr.write(
+        `zgg add-approval: approval in ${escapeControl(approvalPath)} is an exact duplicate of an already recorded approval\n`
+      );
+      return 1;
+    }
+    approvals.push(approval);
+    recorded.push(approval);
+  }
+
+  const at = new Date().toISOString();
+  let newJournal = journal;
+  try {
+    for (const approval of approvals) {
+      newJournal = appendEntry(newJournal, 'approval', approval, at);
+    }
+  } catch (error) {
+    // Illegal transition: the journal already has an open request or is closed.
+    process.stderr.write(`zgg add-approval: ${escapeControl(errorMessage(error))}\n`);
+    return 1;
+  }
+  const bundle = exportBundle(newJournal, decisions);
+  try {
+    writeFileSync(outPath, `${JSON.stringify(bundle, null, 2)}\n`, 'utf8');
+  } catch (error) {
+    process.stderr.write(
+      `zgg add-approval: cannot write ${escapeControl(outPath)}: ${escapeControl(errorMessage(error))}\n`
+    );
+    return 2;
+  }
+
+  // Summary: counted votes per decision, evaluated exactly as verify does
+  // (only approvals cast after the latest rules-fixed count).
+  const counted: Approval[] = [];
+  for (const entry of newJournal) {
+    if (entry.type === 'rules-fixed') counted.length = 0;
+    else if (entry.type === 'approval') counted.push(entry.payload);
+  }
+  const verdict = evaluate(rules, decisions, counted);
+  const lines: string[] = [
+    `zgg add-approval: appended ${approvals.length} approval(s); wrote ${escapeControl(outPath)}`,
+    'votes:',
+  ];
+  for (const tally of verdict.tallies) {
+    lines.push(`  - ${tally.decisionHash}: ${tally.counted}/${verdict.threshold} counted`);
+  }
+  lines.push(`verdict: ${verdict.status}`);
+  process.stdout.write(`${lines.join('\n')}\n`);
+  return 0;
 }
 
 function usageError(message?: string): number {
@@ -264,6 +585,10 @@ function run(argv: string[]): number {
   switch (command) {
     case 'verify':
       return cmdVerify(rest);
+    case 'init':
+      return cmdInit(rest);
+    case 'add-approval':
+      return cmdAddApproval(rest);
     case 'sign':
       return cmdSign(rest);
     case 'keygen':

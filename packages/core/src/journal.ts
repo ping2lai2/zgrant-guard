@@ -27,6 +27,39 @@ const ENTRY_TYPES: readonly JournalEntryType[] = [
   'closed',
 ];
 
+// Journal timestamps are UTC ISO-8601 with optional milliseconds (exactly what
+// Date.prototype.toISOString produces). The captured fields are also checked
+// against a real calendar date, so e.g. 2026-02-30 is rejected.
+const AT_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?Z$/;
+const AT_ERROR = 'at must be an ISO-8601 UTC timestamp (YYYY-MM-DDTHH:MM:SS[.mmm]Z) with a valid date';
+// Zcash txid: 32 bytes, lowercase hex.
+const TXID_RE = /^[0-9a-f]{64}$/;
+
+function isValidAtTimestamp(value: string): boolean {
+  const match = AT_RE.exec(value);
+  if (!match) return false;
+  const [year, month, day, hour, minute, second] = [
+    Number(match[1]),
+    Number(match[2]),
+    Number(match[3]),
+    Number(match[4]),
+    Number(match[5]),
+    Number(match[6]),
+  ];
+  // setUTCFullYear avoids the 1900-offset quirk of Date.UTC for years below 100.
+  const date = new Date(0);
+  date.setUTCFullYear(year, month - 1, day);
+  date.setUTCHours(hour, minute, second, 0);
+  return (
+    date.getUTCFullYear() === year &&
+    date.getUTCMonth() === month - 1 &&
+    date.getUTCDate() === day &&
+    date.getUTCHours() === hour &&
+    date.getUTCMinutes() === minute &&
+    date.getUTCSeconds() === second
+  );
+}
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return (
     typeof value === 'object' &&
@@ -83,10 +116,17 @@ function validateEntryPayload(type: JournalEntryType, payload: unknown): string 
       if (!hasExactKeys(payload, ['txid', 'demo'])) {
         return 'paid-claimed payload must have only txid and demo';
       }
-      if (typeof payload.txid !== 'string' || payload.txid.length === 0 || payload.txid.length > 128) {
-        return 'paid-claimed.txid must be a non-empty string of at most 128 characters';
-      }
+      if (typeof payload.txid !== 'string') return 'paid-claimed.txid must be a string';
       if (typeof payload.demo !== 'boolean') return 'paid-claimed.demo must be a boolean';
+      if (payload.demo === true) {
+        if (payload.txid.length === 0 || payload.txid.length > 128) {
+          return 'paid-claimed.txid must be a non-empty string of at most 128 characters';
+        }
+        return null;
+      }
+      if (!TXID_RE.test(payload.txid)) {
+        return 'paid-claimed.txid must be a 64-character lowercase hex Zcash txid when demo is false';
+      }
       return null;
     }
     case 'cancelled': {
@@ -115,7 +155,7 @@ function validateEntryShape(entry: unknown): string | null {
   if (typeof entry.type !== 'string' || !ENTRY_TYPES.includes(entry.type as JournalEntryType)) {
     return 'unknown entry type';
   }
-  if (typeof entry.at !== 'string' || entry.at.length === 0) return 'at must be a non-empty string';
+  if (typeof entry.at !== 'string' || !isValidAtTimestamp(entry.at)) return AT_ERROR;
   const payloadError = validateEntryPayload(entry.type as JournalEntryType, entry.payload);
   if (payloadError) return payloadError;
   return null;
@@ -269,7 +309,7 @@ export function appendEntry<K extends JournalEntryType>(
   at: string
 ): JournalEntry[] {
   if (!Array.isArray(journal)) throw new TypeError('journal must be an array');
-  if (typeof at !== 'string' || at.length === 0) throw new TypeError('at must be a non-empty string');
+  if (typeof at !== 'string' || !isValidAtTimestamp(at)) throw new TypeError(AT_ERROR);
   if (typeof type !== 'string' || !ENTRY_TYPES.includes(type as JournalEntryType)) {
     throw new TypeError(`unknown journal entry type: ${String(type)}`);
   }
