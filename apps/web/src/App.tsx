@@ -1119,8 +1119,8 @@ export function App() {
       a.remove();
       URL.revokeObjectURL(url);
       setNotice({
-        tone: 'success',
-        text: `Downloaded raw localStorage backup (${backup.filename}) without modifying stored data or manufacturing a journal head.`,
+        tone: 'info',
+        text: `Backup download requested (${backup.filename}). Check that the file was saved before resetting; stored data was not modified and no journal head was manufactured.`,
       });
     } catch (err) {
       setNotice({
@@ -1246,11 +1246,12 @@ export function App() {
               )}
               <p className="muted">
                 <strong>Recovery steps:</strong> (1) Click <strong>Download raw backup</strong>{' '}
-                above to preserve the unverified raw <code className="mono">{STORAGE_KEY}</code>{' '}
-                JSON before resetting. (2) Click <strong>Reset demo</strong> in the header to clear
-                legacy storage and initialize head-protected storage. (3) To restore prior verified
-                history, import a previously exported, trusted <code className="mono">bundle.json</code>{' '}
-                (verified with <code className="mono">zgg verify --expect-rules</code>).
+                above and check that the saved <code className="mono">{STORAGE_KEY}</code> backup
+                file is on disk before resetting. (2) After checking the saved file, click{' '}
+                <strong>Reset demo</strong> in the header to clear legacy storage and initialize
+                head-protected storage. (3) To restore prior verified history, import a previously
+                exported, trusted <code className="mono">bundle.json</code> (verified with{' '}
+                <code className="mono">zgg verify --expect-rules</code>).
               </p>
             </>
           ) : (
@@ -1274,7 +1275,8 @@ export function App() {
                 </div>
               )}
               <p className="muted">
-                Use <strong>Reset demo</strong> in the header above to replace the corrupted local
+                If you request a raw backup, check that the file was saved before using{' '}
+                <strong>Reset demo</strong> in the header above to replace the corrupted local
                 storage with a fresh demo journal.
               </p>
             </>
