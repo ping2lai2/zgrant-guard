@@ -1,0 +1,149 @@
+{
+  "v": 1,
+  "decisions": [
+    {
+      "v": 1,
+      "grantId": "demo-grant",
+      "milestoneId": "m1",
+      "rulesHash": "a3c41a6747a21e1995f406c7d015df1bd5f3ce7efd7cbfecd7c10507e3de1ff4",
+      "network": "test",
+      "recipient": "utest1pmslle44wr0egglc2ec6dxglu6k3qmca2xkrmpcfr8hl5kqpkt9mwxy5lu00qut7xke3sudxtckm5l0x7f2yk3403peep4hppykhh5jn",
+      "amountZat": "1000000",
+      "memo": "Milestone 1 payout (DEMO)"
+    },
+    {
+      "v": 1,
+      "grantId": "demo-grant",
+      "milestoneId": "m1",
+      "rulesHash": "a3c41a6747a21e1995f406c7d015df1bd5f3ce7efd7cbfecd7c10507e3de1ff4",
+      "network": "test",
+      "recipient": "utest13l6js8f0kg2hhr84jhvc03kwtf4t3ul58l53w6e2msprje2zf0g92v9l685m8rdzpwjcftkvfufn6kw97fs9hxxetd487kvmmqpk344n",
+      "amountZat": "1000000",
+      "memo": "Milestone 1 payout (DEMO)"
+    }
+  ],
+  "journal": [
+    {
+      "seq": 0,
+      "prevHash": "0000000000000000000000000000000000000000000000000000000000000000",
+      "type": "rules-fixed",
+      "payload": {
+        "rules": {
+          "version": 1,
+          "grantId": "demo-grant",
+          "members": [
+            {
+              "id": "aliya",
+              "name": "Aliya (DEMO)",
+              "pubkey": "3d4f143135979955c9f11ee875e7afec40de2b7e78e3a4dc886493b586a27f88"
+            },
+            {
+              "id": "boris",
+              "name": "Boris (DEMO)",
+              "pubkey": "4143d07b2e9597e269b394df84c9360f86345374fa2fbb174fb812e87ea51208"
+            },
+            {
+              "id": "dana",
+              "name": "Dana (DEMO)",
+              "pubkey": "020b9339100f04d5415509753d1ae1305b0a38ce57993bbbecff34bee0df4a3f"
+            }
+          ],
+          "threshold": 2,
+          "recusals": [
+            {
+              "milestoneId": "m1",
+              "memberId": "aliya"
+            }
+          ]
+        }
+      },
+      "at": "2026-12-20T14:41:26.915Z"
+    },
+    {
+      "seq": 1,
+      "prevHash": "f4170d590c4a3582cb6f95f75872d8f8d12cfca5b445bd586c8cb0e891231d64",
+      "type": "rules-signature",
+      "payload": {
+        "memberId": "aliya",
+        "rulesHash": "a3c41a6747a21e1995f406c7d015df1bd5f3ce7efd7cbfecd7c10507e3de1ff4",
+        "sig": "1eeec8e97d21b8290eeb8cf60b53b60cce9aa2ef1960b27ad8d4ad571c97b333a21624cc0b880bf211a80fe966347931d3600443e4a932d1290286b487bde50d"
+      },
+      "at": "2026-12-20T14:41:26.915Z"
+    },
+    {
+      "seq": 2,
+      "prevHash": "0a728e6a57ff0fa152364ca53ff17e4543cae33b4ec432d0425a4dd0b8ceecc7",
+      "type": "rules-signature",
+      "payload": {
+        "memberId": "boris",
+        "rulesHash": "a3c41a6747a21e1995f406c7d015df1bd5f3ce7efd7cbfecd7c10507e3de1ff4",
+        "sig": "3b88b64374ad05d3981f68273313d06d4c0a8ef6c50416ccec2a8aff7ca1c372339ce9f295035db276799e0367b3dfb7d4802022bccb9a37503678fdf9ed2905"
+      },
+      "at": "2026-12-20T14:41:26.915Z"
+    },
+    {
+      "seq": 3,
+      "prevHash": "dd501822a8fcfdb0b36d2d087f8990384c67a01d5f70f029dc293b8e85d99453",
+      "type": "rules-signature",
+      "payload": {
+        "memberId": "dana",
+        "rulesHash": "a3c41a6747a21e1995f406c7d015df1bd5f3ce7efd7cbfecd7c10507e3de1ff4",
+        "sig": "5a0c14ab8dc08a28952095b8bbd50edbde032d33a9e090d8449e87bc13e85d5bfc78212bd825aab82687e572941da8380d3bb93f5615567c11978da796313e08"
+      },
+      "at": "2026-12-20T14:41:26.915Z"
+    },
+    {
+      "seq": 4,
+      "prevHash": "cc5b591e4ea6cef9d2b7a650ff3e8e8b1b05a710d1175e91d45fa570d0f6842d",
+      "type": "approval",
+      "payload": {
+        "memberId": "boris",
+        "decisionHash": "992763cee300d26520596886b4364a09a35e057832779db0d03b19b0f82a8cf9",
+        "sig": "35441bfb98e24c9aba11092b32c12bc3f7b1a1b65bf1737e9fb1d11ce838091985b9e44ad26fafcc5e17c39c178b8b67c500ad966eb689223f3ec57e3cea0a0f"
+      },
+      "at": "2026-12-20T14:42:14.618Z"
+    },
+    {
+      "seq": 5,
+      "prevHash": "a5b42784626e3e0bcaff06c54065f5975412d6ab1760e90f93b53a2efa701aa2",
+      "type": "approval",
+      "payload": {
+        "memberId": "dana",
+        "decisionHash": "992763cee300d26520596886b4364a09a35e057832779db0d03b19b0f82a8cf9",
+        "sig": "b0a884468ec91b228c0ad9304013e981d9c280f3770e1861bf9aa46962a2e65fc61598143bb077e4b5a0026358bffed44a6b0c1da5badb439a66c647e3300c0e"
+      },
+      "at": "2026-12-20T14:42:15.629Z"
+    },
+    {
+      "seq": 6,
+      "prevHash": "625a3f798b7545803aedddd569d98058541896a1528e0e768c6b62ee21b1ee87",
+      "type": "request-opened",
+      "payload": {
+        "decisionHash": "992763cee300d26520596886b4364a09a35e057832779db0d03b19b0f82a8cf9",
+        "uri": "zcash:utest13l6js8f0kg2hhr84jhvc03kwtf4t3ul58l53w6e2msprje2zf0g92v9l685m8rdzpwjcftkvfufn6kw97fs9hxxetd487kvmmqpk344n?amount=0.01&memo=WkdHMjtnPWRlbW8tZ3JhbnQ7bT1tMTtkPTk5Mjc2M2NlZTMwMGQyNjUyMDU5Njg4NmI0MzY0YTA5YTM1ZTA1NzgzMjc3OWRiMGQwM2IxOWIwZjgyYThjZjkKTWlsZXN0b25lIDEgcGF5b3V0IChERU1PKQ"
+      },
+      "at": "2026-12-20T14:43:09.332Z"
+    },
+    {
+      "seq": 7,
+      "prevHash": "783fc2f8b9571b53adfec61a976f522d736f2e607ad7ac23f57fe757b0db03a3",
+      "type": "paid-claimed",
+      "payload": {
+        "txid": "031569672252bcbd2080f35b437e7a93d6e62353fb786466347c3e66dfbac4ec",
+        "demo": false
+      },
+      "at": "2026-12-20T14:50:29.665Z"
+    },
+    {
+      "seq": 8,
+      "prevHash": "cb2d11ad1692da14653529208256151c4af07793445f33d4a757fe65636fed9c",
+      "type": "closed",
+      "payload": {},
+      "at": "2026-12-20T14:51:21.504Z"
+    }
+  ],
+  "head": {
+    "seq": 8,
+    "hash": "c9caac19ddbf3dd743c7bed47c3259831b8221b66e5be4f00f6bade860219ad8"
+  }
+}

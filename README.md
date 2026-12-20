@@ -17,6 +17,22 @@ node cli/zgg.ts verify fixtures/demo/bundle.tampered.json   # exit 1: the reques
 
 The pinned hash is in this repo only for convenience; in real use the rules hash is published independently (grant page, forum) before voting. A passing bundle proves who authorized which request, not that funds arrived.
 
+## Live testnet evidence
+
+A real shielded payment made from a Guard payment request on 20 Dec 2026 (Zingo PC 3.1.1 (210), testnet, lightwalletd `testnet.zec.rocks`, sent over the Nym mixnet):
+
+- Decision: the demo grant with the recipient replaced by our own second testnet wallet (a new version, approved by Boris and Dana; Aliya recused), 0.01 TAZ, decision hash `992763ce…f82a8cf9`.
+- txid `031569672252bcbd2080f35b437e7a93d6e62353fb786466347c3e66dfbac4ec`.
+- The memo copied from the **recipient's** wallet was pasted into *Check Wallet Memo Fingerprint*: "Memo matches the approved decision".
+- Bundle: [`fixtures/testnet/bundle.testnet.json`](fixtures/testnet/bundle.testnet.json) (`demo:false`, state `closed`):
+
+```sh
+node cli/zgg.ts verify fixtures/testnet/bundle.testnet.json \
+  --expect-rules a3c41a6747a21e1995f406c7d015df1bd5f3ce7efd7cbfecd7c10507e3de1ff4   # exit 0
+```
+
+The txid in the journal is the treasurer's statement; look it up in any testnet explorer or lightwalletd to confirm it was mined.
+
 ## How Zcash is used
 
 1. **Decision fingerprint in the shielded memo.** The ZIP-321 request built from the approved decision puts `ZGG2;…;d=<64-hex decision hash>` into the memo. The recipient, or an auditor with a viewing key, sees in the payment itself which decision authorized it. Shielded memos let this link travel with the payment without publishing it on-chain.
