@@ -327,6 +327,57 @@ code,
   display: block;
 }
 
+/* Pointer cursor on all enabled interactive controls; not-allowed on disabled.
+ * Text inputs (input[type=text/password/number], textarea) keep the text cursor. */
+button:not(:disabled),
+a[href]:not([data-disabled='true']),
+[role='button']:not(:disabled):not([aria-disabled='true']),
+[role='tab']:not(:disabled):not([aria-disabled='true']),
+label[for],
+summary,
+select:not(:disabled),
+input[type='checkbox']:not(:disabled),
+input[type='radio']:not(:disabled),
+.mantine-Accordion-control:not(:disabled),
+.mantine-Select-input:not(:disabled),
+.mantine-Select-option:not([data-disabled='true']),
+.mantine-Combobox-option:not([data-disabled='true']),
+.mantine-Menu-item:not([data-disabled='true']),
+.mantine-NativeSelect-input:not(:disabled),
+.mantine-Checkbox-input:not(:disabled),
+.mantine-Checkbox-label,
+.mantine-Radio-radio:not(:disabled),
+.mantine-Radio-label,
+.mantine-Switch-input:not(:disabled),
+.mantine-Switch-track,
+.mantine-Switch-label,
+.mantine-SegmentedControl-label,
+.zgg-step-btn:not(:disabled) {
+  cursor: pointer;
+}
+
+button:disabled,
+a[data-disabled='true'],
+[role='button']:disabled,
+[role='button'][aria-disabled='true'],
+[role='tab']:disabled,
+[role='tab'][aria-disabled='true'],
+select:disabled,
+input:disabled,
+textarea:disabled,
+.mantine-Accordion-control:disabled,
+.mantine-Select-input:disabled,
+.mantine-Select-option[data-disabled='true'],
+.mantine-Combobox-option[data-disabled='true'],
+.mantine-Menu-item[data-disabled='true'],
+.mantine-NativeSelect-input:disabled,
+.mantine-Checkbox-input:disabled,
+.mantine-Radio-radio:disabled,
+.mantine-Switch-input:disabled,
+.zgg-step-btn:disabled {
+  cursor: not-allowed;
+}
+
 /* R7-8: Accordion controls live inside overflow-clipped containers, so keep focus ring inset */
 .mantine-Accordion-control:focus-visible {
   outline: 2px solid #f4b728;
