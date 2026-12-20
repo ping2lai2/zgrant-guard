@@ -6,6 +6,8 @@ Guard builds a payment request only for a decision that a 2-of-3 grant committee
 
 > Question it answers: *who, and on what terms, authorized paying exactly this amount to exactly this recipient?*
 
+![ZGrant Guard: committee, treasurer and recipient/auditor roles](apps/web/screenshots/hero.png)
+
 ## Judge check in 30 seconds
 
 ```sh
