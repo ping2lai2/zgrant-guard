@@ -358,14 +358,14 @@ export function RoleChecklistCard({
   return (
     <Card
       component="section"
-      padding="md"
+      padding="sm"
       aria-labelledby="sec-role-checklist"
       data-testid="role-checklist-card"
     >
-      <Stack gap="sm">
+      <Stack gap="xs">
         <Group justify="space-between" align="center" wrap="wrap" gap="xs">
           <Group gap="xs" wrap="wrap">
-            <Badge color="zcash" variant="light" size="md">
+            <Badge color="zcash" variant="light" size="sm">
               {t(entryRoleTitleKey(role))}
             </Badge>
             <Title order={2} size="h5" id="sec-role-checklist">
@@ -422,18 +422,20 @@ export function RoleChecklistCard({
                 {t('action.resetDemo')}
               </Button>
             )}
-            <Button
-              type="button"
-              size="xs"
-              variant="subtle"
-              onClick={onSwitchRole}
-            >
-              {t('header.switchRole')}
-            </Button>
+            {role === 'demo' && (
+              <Button
+                type="button"
+                size="xs"
+                variant="subtle"
+                onClick={onSwitchRole}
+              >
+                {t('header.switchRole')}
+              </Button>
+            )}
           </Group>
         </Group>
 
-        <Stack gap={6} component="ol" m={0} p={0} style={{ listStyle: 'none' }}>
+        <Stack gap={4} component="ol" m={0} p={0} style={{ listStyle: 'none' }}>
           {steps.map((step, idx) => {
             const color =
               step.state === 'done' ? 'teal' : step.state === 'next' ? 'zcash' : 'gray';
@@ -449,7 +451,7 @@ export function RoleChecklistCard({
                 component="li"
                 withBorder
                 px="sm"
-                py={6}
+                py={4}
                 radius="sm"
                 data-testid={`checklist-step-${step.id}`}
                 data-state={step.state}
