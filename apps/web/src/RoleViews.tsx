@@ -349,7 +349,7 @@ export interface CoordinatorViewProps {
   tallyCountForActive: number;
   firstDecisionFormNode: ReactNode;
   onStartNewGrant: () => void;
-  onImportBundle: () => void;
+  onImportBundle?: () => void;
   onExportBundle: () => void;
   onSelectVersion: (hash: Hex) => void;
   t: TranslateFn;
@@ -425,15 +425,17 @@ export function CoordinatorView({
               {t('action.startNewGrant')}
             </Button>
           )}
-          <Button
-            type="button"
-            size="sm"
-            variant="default"
-            data-testid="coordinator-import-bundle-btn"
-            onClick={onImportBundle}
-          >
-            {t('roleView.coordinator.importSigned')}
-          </Button>
+          {onImportBundle && (
+            <Button
+              type="button"
+              size="sm"
+              variant="default"
+              data-testid="coordinator-import-bundle-btn"
+              onClick={onImportBundle}
+            >
+              {t('roleView.coordinator.importSigned')}
+            </Button>
+          )}
           <Button
             type="button"
             size="sm"
@@ -644,7 +646,7 @@ export interface MemberViewProps {
   activeEntry: CoordinatorDecisionEntry | null;
   decisionEntries: CoordinatorDecisionEntry[];
   committeeKeyPanelNode: ReactNode;
-  onOpenGrantFile: () => void;
+  onOpenGrantFile?: () => void;
   onExportBundle: () => void;
   onSelectVersion: (hash: Hex) => void;
   t: TranslateFn;
@@ -702,15 +704,17 @@ export function MemberView({
             </Text>
           </Stack>
           <Group gap="xs" wrap="wrap">
-            <Button
-              type="button"
-              size="xs"
-              variant="default"
-              data-testid="member-open-grant-btn"
-              onClick={onOpenGrantFile}
-            >
-              {t('roleView.member.openGrantFile')}
-            </Button>
+            {onOpenGrantFile && (
+              <Button
+                type="button"
+                size="xs"
+                variant="default"
+                data-testid="member-open-grant-btn"
+                onClick={onOpenGrantFile}
+              >
+                {t('roleView.member.openGrantFile')}
+              </Button>
+            )}
             <Button
               type="button"
               size="xs"
@@ -865,7 +869,7 @@ export interface TreasurerApprovalSummaryProps {
   countedApproverIds: string[];
   recusedMemberIds: string[];
   targetDecision: Decision | null;
-  onOpenGrantFile: () => void;
+  onOpenGrantFile?: () => void;
   onExportBundle: () => void;
   t: TranslateFn;
 }
@@ -931,15 +935,17 @@ export function TreasurerApprovalSummary({
             </Badge>
           </Group>
           <Group gap="xs" wrap="wrap">
-            <Button
-              type="button"
-              size="xs"
-              variant="default"
-              data-testid="treasurer-open-grant-btn"
-              onClick={onOpenGrantFile}
-            >
-              {t('roleView.member.openGrantFile')}
-            </Button>
+            {onOpenGrantFile && (
+              <Button
+                type="button"
+                size="xs"
+                variant="default"
+                data-testid="treasurer-open-grant-btn"
+                onClick={onOpenGrantFile}
+              >
+                {t('roleView.member.openGrantFile')}
+              </Button>
+            )}
             <Button
               type="button"
               size="xs"
@@ -1003,7 +1009,7 @@ export interface AuditorOutcomeSummaryProps {
   recusedMemberIds: string[];
   claim?: { txid: string; demo: boolean };
   targetDecision: Decision | null;
-  onOpenGrantFile: () => void;
+  onOpenGrantFile?: () => void;
   t: TranslateFn;
 }
 
@@ -1057,15 +1063,17 @@ export function AuditorOutcomeSummary({
             <Badge color={statusColor} variant="light" size="md">
               {statusLabel}
             </Badge>
-            <Button
-              type="button"
-              size="xs"
-              variant="default"
-              data-testid="auditor-open-grant-btn"
-              onClick={onOpenGrantFile}
-            >
-              {t('roleView.member.openGrantFile')}
-            </Button>
+            {onOpenGrantFile && (
+              <Button
+                type="button"
+                size="xs"
+                variant="default"
+                data-testid="auditor-open-grant-btn"
+                onClick={onOpenGrantFile}
+              >
+                {t('roleView.member.openGrantFile')}
+              </Button>
+            )}
           </Group>
         </Group>
 
