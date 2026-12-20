@@ -3,9 +3,13 @@ import {
   canonicalJson,
   entryHash,
   exportBundle,
+  hexToBytes,
   isHex,
   parseStrictJson,
   reconcile,
+  rulesHash,
+  signRules,
+  verifyRulesSignature,
 } from './core.ts';
 import type {
   Bundle,
@@ -16,7 +20,7 @@ import type {
   PayoutStatus,
   ReconcileResult,
 } from './core.ts';
-import { DEMO_DECISION, DEMO_RULES } from './demo-fixtures.ts';
+import { DEMO_DECISION, DEMO_KEYS, DEMO_RULES } from './demo-fixtures.ts';
 
 export const STORAGE_KEY = 'zgg:v1';
 export const EMPTY_SNAPSHOT_TOKEN = 'EMPTY';
@@ -151,7 +155,20 @@ export function verifyHeadMatchesJournal(
 }
 
 export function createInitialDemoData(): StoredData {
-  const journal = appendEntry([], 'rules-fixed', { rules: DEMO_RULES }, new Date().toISOString());
+  const at = new Date().toISOString();
+  let journal = appendEntry([], 'rules-fixed', { rules: DEMO_RULES }, at);
+  const rh = rulesHash(DEMO_RULES);
+  for (const member of DEMO_RULES.members) {
+    const keyFixture = DEMO_KEYS[member.id];
+    if (!keyFixture) {
+      throw new Error(`Missing DEMO key fixture for "${member.id}"`);
+    }
+    const signature = signRules(rh, member.id, hexToBytes(keyFixture.secretKey));
+    if (!verifyRulesSignature(signature, DEMO_RULES)) {
+      throw new Error(`Generated DEMO rules-signature failed verification for "${member.id}"`);
+    }
+    journal = appendEntry(journal, 'rules-signature', signature, at);
+  }
   return {
     journal,
     decisions: [DEMO_DECISION],
@@ -569,6 +586,13 @@ export function canSignSelectedDecision(params: {
     return { ok: false, reason: 'Journal is invalid.' };
   }
   if (!params.allowed?.includes('approve')) {
+    if (params.allowed?.includes('endorse-rules')) {
+      return {
+        ok: false,
+        reason:
+          'Rules are awaiting committee signatures; endorse the rules before approving decisions.',
+      };
+    }
     return { ok: false, reason: 'Approvals are not allowed in the current payout status.' };
   }
   if (!params.decision) {
@@ -583,6 +607,27 @@ export function canSignSelectedDecision(params: {
       reason:
         'Selected decision rulesHash does not match the current rules; use "Edit a copy" to create a decision bound to the current rules before signing.',
     };
+  }
+  return { ok: true };
+}
+
+/** Endorsement gate for contract v2 (K1): rules-signatures allowed while status is rules-pending. */
+export function canEndorseCurrentRules(params: {
+  journalOk: boolean;
+  allowed?: readonly PayoutAction[];
+  currentRulesHash: Hex;
+}): { ok: true } | { ok: false; reason: string } {
+  if (!params.journalOk) {
+    return { ok: false, reason: 'Journal is invalid.' };
+  }
+  if (!params.allowed?.includes('endorse-rules')) {
+    return {
+      ok: false,
+      reason: 'Rules endorsements are not allowed in the current payout status.',
+    };
+  }
+  if (!params.currentRulesHash) {
+    return { ok: false, reason: 'Current rulesHash is unavailable.' };
   }
   return { ok: true };
 }

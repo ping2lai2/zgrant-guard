@@ -2,12 +2,15 @@ import {
   ID_RE,
   appendEntry,
   decisionHash,
+  hexToBytes,
   isHex,
   parseStrictJson,
   rulesHash,
+  signRules,
   validateRules,
   verifyApproval,
   verifyJournal,
+  verifyRulesSignature,
 } from './core.ts';
 import type {
   Approval,
@@ -19,10 +22,15 @@ import type {
   PayoutAction,
   PayoutStatus,
   Rules,
+  RulesSignature,
   Verdict,
 } from './core.ts';
-import { computeJournalHead } from './storage.ts';
-import type { StoredData } from './storage.ts';
+import {
+  canEndorseCurrentRules,
+  checkMemberDemoKeyMatch,
+  computeJournalHead,
+} from './storage.ts';
+import type { DemoKeyCandidate, StoredData } from './storage.ts';
 
 export const REAL_TXID_RE = /^[0-9a-f]{64}$/;
 export const MAX_DEMO_TXID_LENGTH = 128;
@@ -69,6 +77,91 @@ export type ApplyExternalApprovalResult =
   | {
       ok: false;
       code: ExternalApprovalErrorCode;
+      reason: string;
+    };
+
+export type ExternalRulesSignatureErrorCode =
+  | 'not-allowed'
+  | 'empty'
+  | 'invalid-json'
+  | 'invalid-shape'
+  | 'foreign-rules'
+  | 'unknown-member'
+  | 'invalid-signature'
+  | 'duplicate'
+  | 'journal-error';
+
+export interface EndorsementMemberState {
+  member: Member;
+  endorsed: boolean;
+}
+
+export interface CurrentPeriodEndorsements {
+  rulesHash: Hex;
+  endorsedCount: number;
+  threshold: number;
+  isEndorsed: boolean;
+  endorsedMemberIds: string[];
+  perMember: EndorsementMemberState[];
+  signatures: RulesSignature[];
+}
+
+export type PrepareExternalRulesSignatureResult =
+  | {
+      ok: true;
+      signature: RulesSignature;
+      member: Member;
+    }
+  | {
+      ok: false;
+      code: ExternalRulesSignatureErrorCode;
+      reason: string;
+    };
+
+export type ApplyExternalRulesSignatureResult =
+  | {
+      ok: true;
+      nextData: StoredData;
+      verify: JournalVerifyResult;
+      signature: RulesSignature;
+      member: Member;
+    }
+  | {
+      ok: false;
+      code: ExternalRulesSignatureErrorCode;
+      reason: string;
+    };
+
+export type ApplyExternalSignatureResult =
+  | ({ ok: true; kind: 'rules-signature' } & Extract<ApplyExternalRulesSignatureResult, { ok: true }>)
+  | ({ ok: true; kind: 'approval' } & Extract<ApplyExternalApprovalResult, { ok: true }>)
+  | {
+      ok: false;
+      kind: 'rules-signature' | 'approval' | 'unknown';
+      code: ExternalRulesSignatureErrorCode | ExternalApprovalErrorCode;
+      reason: string;
+    };
+
+export type DemoKeyWithSecret = DemoKeyCandidate & { secretKey: Hex };
+
+export type ApplyDemoRulesEndorsementResult =
+  | {
+      ok: true;
+      nextData: StoredData;
+      verify: JournalVerifyResult;
+      signature: RulesSignature;
+      member: Member;
+    }
+  | {
+      ok: false;
+      code:
+        | 'demo-disabled'
+        | 'not-allowed'
+        | 'unknown-member'
+        | 'key-mismatch'
+        | 'duplicate'
+        | 'invalid-signature'
+        | 'journal-error';
       reason: string;
     };
 
@@ -159,6 +252,416 @@ export function getCurrentPeriodApprovals(journal: JournalEntry[]): Approval[] {
 }
 
 /**
+ * Inspect valid rules-signature endorsements in the current rules period (K1).
+ * Recused members may endorse because recusal is per milestone.
+ */
+export function getCurrentPeriodEndorsements(
+  journal: JournalEntry[],
+  currentRules: Rules
+): CurrentPeriodEndorsements {
+  let latestRulesIndex = -1;
+  for (let i = journal.length - 1; i >= 0; i--) {
+    const entry = journal[i];
+    if (entry && entry.type === 'rules-fixed') {
+      latestRulesIndex = i;
+      break;
+    }
+  }
+  const rh = rulesHash(currentRules);
+  const endorsedSet = new Set<string>();
+  const signatures: RulesSignature[] = [];
+  for (let i = latestRulesIndex + 1; i < journal.length; i++) {
+    const entry = journal[i];
+    if (!entry || entry.type !== 'rules-signature') continue;
+    const sig = entry.payload;
+    if (sig.rulesHash === rh && verifyRulesSignature(sig, currentRules)) {
+      endorsedSet.add(sig.memberId);
+      signatures.push(sig);
+    }
+  }
+  const perMember: EndorsementMemberState[] = currentRules.members.map((member) => ({
+    member,
+    endorsed: endorsedSet.has(member.id),
+  }));
+  return {
+    rulesHash: rh,
+    endorsedCount: endorsedSet.size,
+    threshold: currentRules.threshold,
+    isEndorsed: endorsedSet.size >= currentRules.threshold,
+    endorsedMemberIds: [...endorsedSet],
+    perMember,
+    signatures,
+  };
+}
+
+/** Exact status banner text while status is rules-pending. */
+export function formatRulesPendingText(endorsedCount: number, threshold: number): string {
+  return `Rules awaiting committee signatures: ${endorsedCount} of ${threshold}`;
+}
+
+/** User-facing notice after declaring a recusal (which fixes new rules and requires re-endorsement + re-approval). */
+export function formatRecusalNotice(params: {
+  memberLabel: string;
+  milestoneId: string;
+  rulesHash: Hex;
+  threshold: number;
+  unreachable: boolean;
+}): string {
+  if (params.unreachable) {
+    return `Recusal recorded for ${params.memberLabel} on ${params.milestoneId} (new rulesHash ${shortHex(params.rulesHash)}). Quorum is now unreachable — threshold is never lowered.`;
+  }
+  return `Recusal recorded for ${params.memberLabel} on ${params.milestoneId} (new rulesHash ${shortHex(params.rulesHash)}). Committee members must re-sign the rules (${params.threshold} signatures required) and re-approve — use "Edit a copy" to bind a decision to the current rules.`;
+}
+
+/**
+ * Parse and validate an external RulesSignature JSON produced by `zgg sign-rules`.
+ * Verifies against the member's registered public key in currentRules.
+ */
+export function prepareExternalRulesSignature(params: {
+  rawText: string;
+  journalOk: boolean;
+  allowed?: readonly PayoutAction[];
+  currentRules: Rules;
+  currentRulesHash: Hex;
+  journal: JournalEntry[];
+}): PrepareExternalRulesSignatureResult {
+  if (!params.journalOk) {
+    return { ok: false, code: 'not-allowed', reason: 'Journal is invalid.' };
+  }
+  const endorseGate = canEndorseCurrentRules({
+    journalOk: params.journalOk,
+    allowed: params.allowed,
+    currentRulesHash: params.currentRulesHash,
+  });
+  if (!endorseGate.ok) {
+    if (params.allowed?.includes('approve')) {
+      return {
+        ok: false,
+        code: 'not-allowed',
+        reason: 'Rules are already endorsed in the current period; paste an Approval JSON instead.',
+      };
+    }
+    return { ok: false, code: 'not-allowed', reason: endorseGate.reason };
+  }
+
+  const trimmed = params.rawText.trim();
+  if (trimmed.length === 0) {
+    return {
+      ok: false,
+      code: 'empty',
+      reason: 'Paste a RulesSignature JSON produced by `zgg sign-rules` ({ memberId, rulesHash, sig }).',
+    };
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = parseStrictJson(trimmed);
+  } catch (err) {
+    return {
+      ok: false,
+      code: 'invalid-json',
+      reason: `Invalid RulesSignature JSON: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+
+  if (!isPlainObject(parsed) || !hasExactKeys(parsed, ['memberId', 'rulesHash', 'sig'])) {
+    return {
+      ok: false,
+      code: 'invalid-shape',
+      reason: 'RulesSignature JSON must be an object with exact keys: memberId, rulesHash, sig.',
+    };
+  }
+
+  const { memberId, rulesHash: rHash, sig } = parsed;
+  if (typeof memberId !== 'string' || !ID_RE.test(memberId)) {
+    return {
+      ok: false,
+      code: 'invalid-shape',
+      reason: 'RulesSignature memberId must match [a-z0-9-]{1,32}.',
+    };
+  }
+  if (!isHex(rHash, 32)) {
+    return {
+      ok: false,
+      code: 'invalid-shape',
+      reason: 'RulesSignature rulesHash must be 64 lowercase hexadecimal characters.',
+    };
+  }
+  if (!isHex(sig, 64)) {
+    return {
+      ok: false,
+      code: 'invalid-shape',
+      reason: 'RulesSignature sig must be 128 lowercase hexadecimal characters.',
+    };
+  }
+
+  const signature: RulesSignature = { memberId, rulesHash: rHash, sig };
+
+  if (signature.rulesHash !== params.currentRulesHash) {
+    return {
+      ok: false,
+      code: 'foreign-rules',
+      reason: `Foreign rulesHash ${shortHex(signature.rulesHash)}: does not match current rules (${shortHex(params.currentRulesHash)}).`,
+    };
+  }
+
+  const member = params.currentRules.members.find((m) => m.id === signature.memberId);
+  if (!member) {
+    return {
+      ok: false,
+      code: 'unknown-member',
+      reason: `Unknown memberId "${signature.memberId}": not registered in the current rules.`,
+    };
+  }
+
+  if (!verifyRulesSignature(signature, params.currentRules)) {
+    return {
+      ok: false,
+      code: 'invalid-signature',
+      reason: `Rules signature verification failed for "${member.id}" against registered public key ${shortHex(member.pubkey)}.`,
+    };
+  }
+
+  const currentEndorsements = getCurrentPeriodEndorsements(params.journal, params.currentRules);
+  if (currentEndorsements.endorsedMemberIds.includes(member.id)) {
+    return {
+      ok: false,
+      code: 'duplicate',
+      reason: `Duplicate rules endorsement refused: "${member.id}" has already endorsed rules ${shortHex(params.currentRulesHash)} in the current period.`,
+    };
+  }
+
+  return { ok: true, signature, member };
+}
+
+/**
+ * Validate an external RulesSignature and construct the next StoredData (journal + head).
+ * Verifies with verifyRulesSignature + verifyJournal before returning; caller persists via CAS.
+ */
+export function applyExternalRulesSignature(params: {
+  rawText: string;
+  journalOk: boolean;
+  allowed?: readonly PayoutAction[];
+  currentRules: Rules;
+  currentRulesHash: Hex;
+  data: StoredData;
+  at: string;
+}): ApplyExternalRulesSignatureResult {
+  const prepared = prepareExternalRulesSignature({
+    rawText: params.rawText,
+    journalOk: params.journalOk,
+    allowed: params.allowed,
+    currentRules: params.currentRules,
+    currentRulesHash: params.currentRulesHash,
+    journal: params.data.journal,
+  });
+  if (!prepared.ok) return prepared;
+
+  try {
+    const nextJournal = appendEntry(
+      params.data.journal,
+      'rules-signature',
+      prepared.signature,
+      params.at
+    );
+    const check = verifyJournal(nextJournal, params.data.decisions);
+    if (!check.ok || check.errors.length > 0) {
+      return {
+        ok: false,
+        code: 'journal-error',
+        reason: `Rules endorsement rejected by journal verification: ${check.errors.join('; ')}`,
+      };
+    }
+    const head = computeJournalHead(nextJournal);
+    return {
+      ok: true,
+      nextData: {
+        journal: nextJournal,
+        decisions: params.data.decisions,
+        head,
+      },
+      verify: check,
+      signature: prepared.signature,
+      member: prepared.member,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      code: 'journal-error',
+      reason: `Failed to append rules-signature: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+}
+
+/**
+ * Endorse current rules using a DEMO key fixture (only in explicit demo mode).
+ * Verifies with verifyRulesSignature + verifyJournal before returning; caller persists via CAS.
+ */
+export function applyDemoRulesEndorsement(params: {
+  memberId: string;
+  isDemoMode: boolean;
+  keyFixture: DemoKeyWithSecret | undefined;
+  journalOk: boolean;
+  allowed?: readonly PayoutAction[];
+  currentRules: Rules;
+  currentRulesHash: Hex;
+  data: StoredData;
+  at: string;
+}): ApplyDemoRulesEndorsementResult {
+  if (!params.isDemoMode) {
+    return {
+      ok: false,
+      code: 'demo-disabled',
+      reason:
+        'DEMO rules endorsement is disabled outside demo mode. Use "Sign with my key" or paste a RulesSignature JSON from `zgg sign-rules`.',
+    };
+  }
+  const endorseGate = canEndorseCurrentRules({
+    journalOk: params.journalOk,
+    allowed: params.allowed,
+    currentRulesHash: params.currentRulesHash,
+  });
+  if (!endorseGate.ok) {
+    return { ok: false, code: 'not-allowed', reason: endorseGate.reason };
+  }
+  const member = params.currentRules.members.find((m) => m.id === params.memberId);
+  if (!member) {
+    return {
+      ok: false,
+      code: 'unknown-member',
+      reason: `Member "${params.memberId}" is not registered in the current rules.`,
+    };
+  }
+  const keyCheck = checkMemberDemoKeyMatch(member, params.keyFixture);
+  if (!keyCheck.ok || !params.keyFixture) {
+    return {
+      ok: false,
+      code: 'key-mismatch',
+      reason: keyCheck.ok ? `No DEMO key loaded for member "${params.memberId}".` : keyCheck.reason,
+    };
+  }
+  const currentEndorsements = getCurrentPeriodEndorsements(params.data.journal, params.currentRules);
+  if (currentEndorsements.endorsedMemberIds.includes(member.id)) {
+    return {
+      ok: false,
+      code: 'duplicate',
+      reason: `Duplicate rules endorsement refused: "${member.id}" has already endorsed the current rules.`,
+    };
+  }
+  try {
+    const signature = signRules(
+      params.currentRulesHash,
+      member.id,
+      hexToBytes(params.keyFixture.secretKey)
+    );
+    if (!verifyRulesSignature(signature, params.currentRules)) {
+      return {
+        ok: false,
+        code: 'invalid-signature',
+        reason: `Refused to endorse rules: generated signature did not verify against registered key for "${member.id}".`,
+      };
+    }
+    const nextJournal = appendEntry(params.data.journal, 'rules-signature', signature, params.at);
+    const verify = verifyJournal(nextJournal, params.data.decisions);
+    if (!verify.ok || verify.errors.length > 0) {
+      return {
+        ok: false,
+        code: 'journal-error',
+        reason: `Rules endorsement rejected by journal verification: ${verify.errors.join('; ')}`,
+      };
+    }
+    const head = computeJournalHead(nextJournal);
+    return {
+      ok: true,
+      nextData: {
+        journal: nextJournal,
+        decisions: params.data.decisions,
+        head,
+      },
+      verify,
+      signature,
+      member,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      code: 'journal-error',
+      reason: `Failed to endorse rules: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+}
+
+/**
+ * Unified external signature handler for the pasted JSON panel:
+ * auto-detects RulesSignature ({ memberId, rulesHash, sig }) vs Approval ({ memberId, decisionHash, sig }).
+ */
+export function applyExternalSignature(params: {
+  rawText: string;
+  journalOk: boolean;
+  allowed?: readonly PayoutAction[];
+  currentRules: Rules;
+  currentRulesHash: Hex;
+  data: StoredData;
+  at: string;
+}): ApplyExternalSignatureResult {
+  const trimmed = params.rawText.trim();
+  if (trimmed.length === 0) {
+    return {
+      ok: false,
+      kind: 'unknown',
+      code: 'empty',
+      reason:
+        'Paste a RulesSignature JSON from `zgg sign-rules` ({ memberId, rulesHash, sig }) or an Approval JSON from `zgg sign` ({ memberId, decisionHash, sig }).',
+    };
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = parseStrictJson(trimmed);
+  } catch (err) {
+    return {
+      ok: false,
+      kind: 'unknown',
+      code: 'invalid-json',
+      reason: `Invalid signature JSON: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+
+  if (!isPlainObject(parsed)) {
+    return {
+      ok: false,
+      kind: 'unknown',
+      code: 'invalid-shape',
+      reason:
+        'Signature JSON must be an object: { memberId, rulesHash, sig } (zgg sign-rules) or { memberId, decisionHash, sig } (zgg sign).',
+    };
+  }
+
+  const hasRulesHash = Object.prototype.hasOwnProperty.call(parsed, 'rulesHash');
+  const hasDecisionHash = Object.prototype.hasOwnProperty.call(parsed, 'decisionHash');
+
+  if (hasRulesHash && !hasDecisionHash) {
+    const res = applyExternalRulesSignature(params);
+    if (!res.ok) return { ...res, kind: 'rules-signature' };
+    return { ...res, kind: 'rules-signature' };
+  }
+
+  if (hasDecisionHash && !hasRulesHash) {
+    const res = applyExternalApproval(params);
+    if (!res.ok) return { ...res, kind: 'approval' };
+    return { ...res, kind: 'approval' };
+  }
+
+  return {
+    ok: false,
+    kind: 'unknown',
+    code: 'invalid-shape',
+    reason:
+      'Signature JSON must have exact keys { memberId, rulesHash, sig } (zgg sign-rules) or { memberId, decisionHash, sig } (zgg sign).',
+  };
+}
+
+/**
  * Parse and validate an external Approval JSON produced by `zgg sign`.
  * Uses the member's registered public key from currentRules (never DEMO keys).
  */
@@ -178,7 +681,9 @@ export function prepareExternalApproval(params: {
     return {
       ok: false,
       code: 'not-allowed',
-      reason: 'External approvals are not allowed in the current payout status.',
+      reason: params.allowed?.includes('endorse-rules')
+        ? 'External approvals are not allowed while rules await committee signatures. Endorse the rules first.'
+        : 'External approvals are not allowed in the current payout status.',
     };
   }
   if (!params.currentRulesHash) {
@@ -593,12 +1098,22 @@ export function detectMemoPii(memo: string): MemoPiiResult {
   };
 }
 
-/** Map core Verdict to the Committee UI verdict display text and tone. */
+/** Map core Verdict (and optional rules-pending status) to the Committee UI verdict display text and tone. */
 export function formatVerdictDisplay(
-  verdict: Verdict | undefined
+  verdict: Verdict | undefined,
+  options?: { status?: PayoutStatus; endorsedCount?: number; threshold?: number }
 ): { text: string; tone: 'success' | 'warn' | 'danger' } {
   if (!verdict) {
     return { text: 'Journal invalid — verdict unavailable', tone: 'danger' };
+  }
+  if (options?.status === 'rules-pending') {
+    return {
+      text: formatRulesPendingText(
+        options.endorsedCount ?? 0,
+        options.threshold ?? verdict.threshold
+      ),
+      tone: 'warn',
+    };
   }
   if (verdict.status === 'approved') {
     return { text: 'Quorum reached', tone: 'success' };

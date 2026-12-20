@@ -30,6 +30,7 @@ import {
   MAX_GRANT_MEMBERS,
   applyAddFirstDecision,
   applyOwnKeyApproval,
+  applyOwnKeyRulesEndorsement,
   buildFirstDecision,
   buildNewGrantRules,
   canStartNewGrant,
@@ -415,7 +416,57 @@ describe('B-web real use: new grant, first decision, TAZ conversion, own-key sig
         expect(inspectedAlice.derivedPubkey).toBe(alice.pubkey);
       }
 
-      const v1 = verifyJournal(added.nextData.journal, added.nextData.decisions);
+      // Endorse the new grant's rules with alice (JSON) and bob (raw 64-hex) so voting opens (K1).
+      const v0 = verifyJournal(added.nextData.journal, added.nextData.decisions);
+      expect(v0.ok).toBe(true);
+      expect(v0.state?.status).toBe('rules-pending');
+
+      const endorse1 = applyOwnKeyRulesEndorsement({
+        rawInput: aliceKeyJson,
+        journalOk: v0.ok,
+        allowed: v0.state?.allowed,
+        currentRules: grant.rules,
+        currentRulesHash: grant.rulesHash,
+        data: added.nextData,
+        at: '2026-12-20T14:10:01.000Z',
+      });
+      expect(endorse1.ok).toBe(true);
+      if (!endorse1.ok) return;
+      expect(endorse1.verify.state?.status).toBe('rules-pending');
+
+      const sEndorse1 = commitSnapshotMutation({
+        rendered: { token: s1.token, raw: s1.raw },
+        latestKnown: { token: s1.token, raw: s1.raw },
+        nextData: endorse1.nextData,
+        storage: localStore,
+      });
+      expect(sEndorse1.ok).toBe(true);
+      if (!sEndorse1.ok) return;
+
+      const endorse2 = applyOwnKeyRulesEndorsement({
+        rawInput: bob.secretKeyHex,
+        selectedMemberId: 'bob',
+        journalOk: endorse1.verify.ok,
+        allowed: endorse1.verify.state?.allowed,
+        currentRules: grant.rules,
+        currentRulesHash: grant.rulesHash,
+        data: endorse1.nextData,
+        at: '2026-12-20T14:10:02.000Z',
+      });
+      expect(endorse2.ok).toBe(true);
+      if (!endorse2.ok) return;
+      expect(endorse2.verify.state?.status).toBe('voting');
+
+      const sEndorse2 = commitSnapshotMutation({
+        rendered: { token: sEndorse1.token, raw: sEndorse1.raw },
+        latestKnown: { token: sEndorse1.token, raw: sEndorse1.raw },
+        nextData: endorse2.nextData,
+        storage: localStore,
+      });
+      expect(sEndorse2.ok).toBe(true);
+      if (!sEndorse2.ok) return;
+
+      const v1 = verifyJournal(endorse2.nextData.journal, endorse2.nextData.decisions);
       expect(v1.ok).toBe(true);
       const sign1 = applyOwnKeyApproval({
         rawInput: aliceKeyJson,
@@ -424,7 +475,7 @@ describe('B-web real use: new grant, first decision, TAZ conversion, own-key sig
         currentRules: grant.rules,
         currentRulesHash: grant.rulesHash,
         decision: added.decision,
-        data: added.nextData,
+        data: endorse2.nextData,
         at: '2026-12-20T14:10:05.000Z',
       });
       expect(sign1.ok).toBe(true);
@@ -432,8 +483,8 @@ describe('B-web real use: new grant, first decision, TAZ conversion, own-key sig
       expect(verifyApproval(sign1.approval, grant.rules)).toBe(true);
 
       const s2 = commitSnapshotMutation({
-        rendered: { token: s1.token, raw: s1.raw },
-        latestKnown: { token: s1.token, raw: s1.raw },
+        rendered: { token: sEndorse2.token, raw: sEndorse2.raw },
+        latestKnown: { token: sEndorse2.token, raw: sEndorse2.raw },
         nextData: sign1.nextData,
         storage: localStore,
       });

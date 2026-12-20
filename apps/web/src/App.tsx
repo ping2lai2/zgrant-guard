@@ -43,6 +43,7 @@ import {
   buildRawBackupFile,
   buildVerifiedExportBundle,
   canDisplayOpenRequest,
+  canEndorseCurrentRules,
   canSignSelectedDecision,
   checkImportPolicy,
   checkMemberDemoKeyMatch,
@@ -65,10 +66,14 @@ import type {
 } from './storage.ts';
 import {
   applyDeclareRecusal,
-  applyExternalApproval,
+  applyDemoRulesEndorsement,
+  applyExternalSignature,
   canDeclareRecusal,
   detectMemoPii,
+  formatRecusalNotice,
+  formatRulesPendingText,
   formatVerdictDisplay,
+  getCurrentPeriodEndorsements,
   validateTxidInput,
 } from './real-mode.ts';
 import {
@@ -78,6 +83,8 @@ import {
   OWN_KEY_VAULT_WARNING,
   applyAddFirstDecision,
   applyOwnKeyApproval,
+  applyOwnKeyRulesEndorsement,
+  buildMemoPlaceholder,
   canStartNewGrant,
   createNewGrantData,
   estimatePaymentMemoBytes,
@@ -198,6 +205,25 @@ function splitPaymentMemo(memo: string): { header: string; body: string } {
   const nl = memo.indexOf('\n');
   if (nl === -1) return { header: memo, body: '' };
   return { header: memo.slice(0, nl), body: memo.slice(nl + 1) };
+}
+
+function formatJournalEntryDetails(entry: JournalEntry): string {
+  switch (entry.type) {
+    case 'rules-fixed':
+      return `grant ${entry.payload.rules.grantId} · ${entry.payload.rules.threshold} of ${entry.payload.rules.members.length}`;
+    case 'rules-signature':
+      return `${entry.payload.memberId} · rules ${shortHash(entry.payload.rulesHash)}`;
+    case 'approval':
+      return `${entry.payload.memberId} · decision ${shortHash(entry.payload.decisionHash)}`;
+    case 'request-opened':
+      return `decision ${shortHash(entry.payload.decisionHash)}`;
+    case 'paid-claimed':
+      return `${shortHash(entry.payload.txid)}${entry.payload.demo ? ' (demo)' : ''}`;
+    case 'cancelled':
+      return entry.payload.reason;
+    case 'closed':
+      return 'milestone finalized';
+  }
 }
 
 interface Notice {
@@ -327,13 +353,24 @@ export function App() {
   const [ownKeySecretInput, setOwnKeySecretInput] = useState('');
   const [ownKeyMemberId, setOwnKeyMemberId] = useState('');
   const [ownKeyError, setOwnKeyError] = useState<string | null>(null);
-  const [ownKeySuccess, setOwnKeySuccess] = useState<{
-    memberName: string;
-    memberId: string;
-    pubkey: Hex;
-    decisionHash: Hex;
-    isRecused: boolean;
-  } | null>(null);
+  const [ownKeySuccess, setOwnKeySuccess] = useState<
+    | {
+        kind: 'approval';
+        memberName: string;
+        memberId: string;
+        pubkey: Hex;
+        decisionHash: Hex;
+        isRecused: boolean;
+      }
+    | {
+        kind: 'rules-signature';
+        memberName: string;
+        memberId: string;
+        pubkey: Hex;
+        rulesHash: Hex;
+      }
+    | null
+  >(null);
 
   // Committee "Edit a copy" form state
   const [editingCopy, setEditingCopy] = useState(false);
@@ -342,16 +379,27 @@ export function App() {
   const [draftMemo, setDraftMemo] = useState('');
   const [editErrors, setEditErrors] = useState<string[]>([]);
 
-  // Committee "Add external approval" form state
+  // Committee "Add external signature" (Approval or RulesSignature) form state
   const [externalApprovalText, setExternalApprovalText] = useState('');
   const [externalApprovalError, setExternalApprovalError] = useState<string | null>(null);
-  const [externalApprovalSuccess, setExternalApprovalSuccess] = useState<{
-    memberName: string;
-    memberId: string;
-    pubkey: Hex;
-    decisionHash: Hex;
-    isRecused: boolean;
-  } | null>(null);
+  const [externalApprovalSuccess, setExternalApprovalSuccess] = useState<
+    | {
+        kind: 'approval';
+        memberName: string;
+        memberId: string;
+        pubkey: Hex;
+        decisionHash: Hex;
+        isRecused: boolean;
+      }
+    | {
+        kind: 'rules-signature';
+        memberName: string;
+        memberId: string;
+        pubkey: Hex;
+        rulesHash: Hex;
+      }
+    | null
+  >(null);
 
   // Committee "Declare recusal" form state
   const [recusalMemberId, setRecusalMemberId] = useState('');
@@ -599,8 +647,27 @@ export function App() {
     return diffDecisions(originalEntry.decision, activeEntry.decision);
   }, [isCorrupt, isViewingModified, originalEntry, activeEntry]);
 
+  const endorsements = useMemo(() => {
+    if (isCorrupt) return null;
+    try {
+      return getCurrentPeriodEndorsements(data.journal, latestRules);
+    } catch {
+      return null;
+    }
+  }, [isCorrupt, data.journal, latestRules]);
+
+  const isRulesPending = state?.status === 'rules-pending';
+
   // Verdict text required by the demo script & spec
-  const verdictDisplay = useMemo(() => formatVerdictDisplay(verdict), [verdict]);
+  const verdictDisplay = useMemo(
+    () =>
+      formatVerdictDisplay(verdict, {
+        status: state?.status,
+        endorsedCount: endorsements?.endorsedCount,
+        threshold: endorsements?.threshold,
+      }),
+    [verdict, state?.status, endorsements?.endorsedCount, endorsements?.threshold]
+  );
 
   // Reconcile the open request (when present)
   const openReconcile = useMemo(() => {
@@ -621,6 +688,16 @@ export function App() {
 
   // Target decision for Section 3 (Verify memo)
   const verifyMemoTarget = approvedEntry ?? openRequestEntry ?? activeEntry;
+  const walletMemoPlaceholder = useMemo(
+    () =>
+      buildMemoPlaceholder({
+        targetDecision: verifyMemoTarget?.decision,
+        grantId: latestRules.grantId,
+        milestoneId,
+        fallbackText: activeEntry?.decision.memo,
+      }),
+    [verifyMemoTarget, latestRules.grantId, milestoneId, activeEntry]
+  );
   const walletMemoResult = useMemo(() => {
     if (isCorrupt || !verifyMemoTarget || walletMemoInput.trim().length === 0) return null;
     return checkWalletMemo(walletMemoInput, verifyMemoTarget.decision);
@@ -636,9 +713,20 @@ export function App() {
       }),
     [journalVerify.ok, state?.allowed, activeEntry?.decision, currentRulesHash]
   );
+  const endorseGate = useMemo(
+    () =>
+      canEndorseCurrentRules({
+        journalOk: journalVerify.ok,
+        allowed: state?.allowed,
+        currentRulesHash,
+      }),
+    [journalVerify.ok, state?.allowed, currentRulesHash]
+  );
+  const canEndorseRules = endorseGate.ok;
   const canApprove = signGate.ok;
   const canExternalApprove =
     journalVerify.ok && Boolean(state?.allowed.includes('approve')) && Boolean(currentRulesHash);
+  const canExternalSignature = canExternalApprove || canEndorseRules;
   const recusalGate = useMemo(
     () =>
       canDeclareRecusal({
@@ -816,6 +904,47 @@ export function App() {
   }
 
   // --- Committee actions ---
+  function handleEndorseRulesDemo(memberId: string) {
+    setNotice(null);
+    setTreasurerError(null);
+    if (!ensureFreshBeforeMutation()) return;
+
+    const result = applyDemoRulesEndorsement({
+      memberId,
+      isDemoMode,
+      keyFixture: DEMO_KEYS[memberId],
+      journalOk: journalVerify.ok,
+      allowed: state?.allowed,
+      currentRules: latestRules,
+      currentRulesHash,
+      data,
+      at: new Date().toISOString(),
+    });
+    if (!result.ok) {
+      setNotice({ tone: 'error', text: result.reason });
+      return;
+    }
+
+    const saved = persistMutation(result.nextData, { suppressNotice: true });
+    if (!saved.ok) {
+      if (!saved.conflict) {
+        setNotice({
+          tone: 'error',
+          text: `Storage write failed — rules endorsement NOT saved. ${saved.error}`,
+        });
+      }
+      return;
+    }
+
+    const becameVoting = result.verify.state?.status === 'voting';
+    setNotice({
+      tone: becameVoting ? 'success' : 'info',
+      text: becameVoting
+        ? `Rules endorsed by ${result.member.name} (${result.member.id}). Threshold reached — committee voting is now open.`
+        : `Rules endorsed by ${result.member.name} (${result.member.id}).`,
+    });
+  }
+
   function handleSign(memberId: string) {
     setNotice(null);
     setTreasurerError(null);
@@ -888,6 +1017,40 @@ export function App() {
     setTreasurerError(null);
     if (!ensureFreshBeforeMutation()) return;
 
+    if (isRulesPending) {
+      const result = applyOwnKeyRulesEndorsement({
+        rawInput: ownKeySecretInput,
+        selectedMemberId: ownKeyMode === 'hex' ? effectiveOwnKeyMemberId : undefined,
+        journalOk: journalVerify.ok,
+        allowed: state?.allowed,
+        currentRules: latestRules,
+        currentRulesHash,
+        data,
+        at: new Date().toISOString(),
+      });
+      if (!result.ok) {
+        setOwnKeyError(result.reason);
+        return;
+      }
+
+      const saved = persistMutation(result.nextData, { suppressNotice: true });
+      if (!saved.ok) {
+        if (!saved.conflict) {
+          setOwnKeyError(`Storage write failed — rules endorsement NOT saved. ${saved.error}`);
+        }
+        return;
+      }
+
+      setOwnKeySuccess({
+        kind: 'rules-signature',
+        memberName: result.member.name,
+        memberId: result.member.id,
+        pubkey: result.member.pubkey,
+        rulesHash: result.signature.rulesHash,
+      });
+      return;
+    }
+
     const result = applyOwnKeyApproval({
       rawInput: ownKeySecretInput,
       selectedMemberId: ownKeyMode === 'hex' ? effectiveOwnKeyMemberId : undefined,
@@ -913,6 +1076,7 @@ export function App() {
     }
 
     setOwnKeySuccess({
+      kind: 'approval',
       memberName: result.member.name,
       memberId: result.member.id,
       pubkey: result.member.pubkey,
@@ -1055,7 +1219,7 @@ export function App() {
     setWalletMemoInput('');
     setNotice({
       tone: 'success',
-      text: `Started grant "${result.rules.grantId}" (rulesHash ${shortHash(result.rulesHash)}). Add the first decision below.`,
+      text: `Started grant "${result.rules.grantId}" (rulesHash ${shortHash(result.rulesHash)}). Rules await committee signatures (${result.rules.threshold} of ${result.rules.members.length}) before voting; add the first decision below.`,
     });
   }
 
@@ -1097,7 +1261,10 @@ export function App() {
     setNewDecisionErrors([]);
     setNotice({
       tone: 'success',
-      text: `Created first decision ${shortHash(result.decisionHash)} (${result.decision.amountZat} zat). Committee members can now sign.`,
+      text:
+        result.verify.state?.status === 'rules-pending'
+          ? `Created first decision ${shortHash(result.decisionHash)} (${result.decision.amountZat} zat). Committee members must endorse the rules before approvals count.`
+          : `Created first decision ${shortHash(result.decisionHash)} (${result.decision.amountZat} zat). Committee members can now sign.`,
     });
   }
 
@@ -1155,7 +1322,7 @@ export function App() {
     setTreasurerError(null);
     if (!ensureFreshBeforeMutation()) return;
 
-    const result = applyExternalApproval({
+    const result = applyExternalSignature({
       rawText: externalApprovalText,
       journalOk: journalVerify.ok,
       allowed: state?.allowed,
@@ -1172,19 +1339,34 @@ export function App() {
     const saved = persistMutation(result.nextData, { suppressNotice: true });
     if (!saved.ok) {
       if (!saved.conflict) {
-        setExternalApprovalError(`Storage write failed — approval NOT saved. ${saved.error}`);
+        setExternalApprovalError(
+          `Storage write failed — ${
+            result.kind === 'rules-signature' ? 'rules endorsement' : 'approval'
+          } NOT saved. ${saved.error}`
+        );
       }
       return;
     }
 
     setExternalApprovalText('');
-    setExternalApprovalSuccess({
-      memberName: result.member.name,
-      memberId: result.member.id,
-      pubkey: result.member.pubkey,
-      decisionHash: result.approval.decisionHash,
-      isRecused: result.isRecused,
-    });
+    if (result.kind === 'rules-signature') {
+      setExternalApprovalSuccess({
+        kind: 'rules-signature',
+        memberName: result.member.name,
+        memberId: result.member.id,
+        pubkey: result.member.pubkey,
+        rulesHash: result.signature.rulesHash,
+      });
+    } else {
+      setExternalApprovalSuccess({
+        kind: 'approval',
+        memberName: result.member.name,
+        memberId: result.member.id,
+        pubkey: result.member.pubkey,
+        decisionHash: result.approval.decisionHash,
+        isRecused: result.isRecused,
+      });
+    }
   }
 
   function handleDeclareRecusal(e: FormEvent) {
@@ -1224,20 +1406,21 @@ export function App() {
 
     setExternalApprovalSuccess(null);
     setExternalApprovalError(null);
+    setOwnKeySuccess(null);
     setEditingCopy(false);
     setEditErrors([]);
     const memberLabel = memberNameById.get(targetMemberId) ?? targetMemberId;
-    if (result.verify.state?.verdict.status === 'unreachable') {
-      setNotice({
-        tone: 'warn',
-        text: `Recusal recorded for ${memberLabel} on ${milestoneId} (new rulesHash ${shortHash(result.rulesHash)}). Quorum is now unreachable — threshold is never lowered.`,
-      });
-    } else {
-      setNotice({
-        tone: 'info',
-        text: `Recusal recorded for ${memberLabel} on ${milestoneId} (new rulesHash ${shortHash(result.rulesHash)}). Earlier votes no longer count — use "Edit a copy" to create a decision bound to the current rules.`,
-      });
-    }
+    const isUnreachable = result.verify.state?.verdict.status === 'unreachable';
+    setNotice({
+      tone: isUnreachable ? 'warn' : 'info',
+      text: formatRecusalNotice({
+        memberLabel,
+        milestoneId,
+        rulesHash: result.rulesHash,
+        threshold: result.rules.threshold,
+        unreachable: isUnreachable,
+      }),
+    });
   }
 
   // --- Treasurer actions ---
@@ -1588,7 +1771,10 @@ export function App() {
     setRecusalError(null);
     clearTreasurerDrafts();
     setWalletMemoInput('');
-    setNotice({ tone: 'info', text: 'Demo journal reset to initial rules-fixed state.' });
+    setNotice({
+      tone: 'info',
+      text: 'Demo journal reset with committee-endorsed demo rules (3 endorsements, status: Voting).',
+    });
   }
 
   // Build reconcile checklist items
@@ -2276,17 +2462,117 @@ export function App() {
             </div>
           </div>
 
+          {/* Rules endorsement UI while status is rules-pending (contract v2, K1) */}
+          {isRulesPending && endorsements && (
+            <div
+              className="subblock rules-endorsement-panel"
+              data-testid="rules-endorsement-panel"
+            >
+              <div className="callout callout-warn">
+                <strong data-testid="rules-endorsement-status">
+                  {formatRulesPendingText(endorsements.endorsedCount, endorsements.threshold)}
+                </strong>
+                <p>
+                  Committee members must sign the current rules (
+                  <code className="mono">{shortHash(currentRulesHash)}</code>) before decision
+                  approvals count. Recused members may endorse rules.
+                </p>
+              </div>
+
+              <div className="members-grid">
+                {endorsements.perMember.map(({ member, endorsed }) => {
+                  const shortName = memberShortName(member.name);
+                  const demoFixture = isDemoMode ? DEMO_KEYS[member.id] : undefined;
+                  const keyCheck = isDemoMode
+                    ? checkMemberDemoKeyMatch(member, demoFixture)
+                    : { ok: false as const, reason: 'DEMO signing is hidden outside demo mode.' };
+                  const endorseTitle = endorsed
+                    ? `${member.name} has already endorsed the current rules.`
+                    : !keyCheck.ok
+                      ? keyCheck.reason
+                      : !endorseGate.ok
+                        ? endorseGate.reason
+                        : undefined;
+                  return (
+                    <div
+                      key={member.id}
+                      className={`member-card ${endorsed ? 'member-endorsed' : ''}`}
+                      data-testid={`endorse-member-${member.id}`}
+                    >
+                      <div className="member-info">
+                        <div className="member-name-row">
+                          <strong>{member.name}</strong>
+                          <code className="mono muted">({member.id})</code>
+                          {endorsed ? (
+                            <span
+                              className="pill pill-success"
+                              data-testid={`endorse-state-${member.id}`}
+                            >
+                              Endorsed
+                            </span>
+                          ) : (
+                            <span
+                              className="pill pill-warn"
+                              data-testid={`endorse-state-${member.id}`}
+                            >
+                              Awaiting signature
+                            </span>
+                          )}
+                        </div>
+                        <div className="member-key mono" title={member.pubkey}>
+                          pk: {shortHash(member.pubkey)}
+                        </div>
+                      </div>
+                      {isDemoMode && (
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          data-testid={`demo-endorse-${member.id}`}
+                          disabled={!canEndorseRules || endorsed || !keyCheck.ok}
+                          title={endorseTitle}
+                          onClick={() => handleEndorseRulesDemo(member.id)}
+                        >
+                          {endorsed ? `Endorsed (${shortName})` : `Endorse rules as ${shortName}`}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              <p className="muted">
+                Endorse rules using{' '}
+                {isDemoMode ? 'the DEMO buttons above, ' : ''}
+                <strong>Sign with my key</strong> below, or paste a{' '}
+                <code className="mono">RulesSignature</code> JSON from{' '}
+                <code className="mono">zgg sign-rules</code> into{' '}
+                <strong>Add external signature</strong>.
+              </p>
+            </div>
+          )}
+
           {/* Committee Members (+ DEMO signing buttons only in explicit demo mode) */}
           <div className="subblock">
             <div className="subblock-head">
               <h3>Members</h3>
-              {isDemoMode ? (
-                <span className="demo-warning-tag">
-                  DEMO keys — public test fixtures only
-                </span>
-              ) : (
-                <span className="pill pill-info">Real keys · DEMO buttons hidden</span>
-              )}
+              <div className="btn-row">
+                {!isRulesPending && endorsements && endorsements.isEndorsed && (
+                  <span
+                    className="pill pill-success"
+                    data-testid="rules-endorsed-badge"
+                    title={`Endorsed by: ${endorsements.endorsedMemberIds.join(', ')}`}
+                  >
+                    Rules endorsed ({endorsements.endorsedCount} of {endorsements.threshold})
+                  </span>
+                )}
+                {isDemoMode ? (
+                  <span className="demo-warning-tag">
+                    DEMO keys — public test fixtures only
+                  </span>
+                ) : (
+                  <span className="pill pill-info">Real keys · DEMO buttons hidden</span>
+                )}
+              </div>
             </div>
             {hasMixedDemoKey && (
               <div className="callout callout-warn" role="alert">
@@ -2497,8 +2783,8 @@ export function App() {
                 </label>
 
                 <label className="field">
-                  <span>
-                    Memo ({newDecisionMemoBytes} / {MAX_MEMO_BYTES} UTF-8 bytes including header)
+                  <span className={newDecisionMemoBytes > MAX_MEMO_BYTES ? 'field-error' : undefined}>
+                    Memo ({newDecisionMemoBytes} / {MAX_MEMO_BYTES} UTF-8 bytes including ZGG2 header)
                   </span>
                   <input
                     type="text"
@@ -2625,8 +2911,8 @@ export function App() {
                   </label>
 
                   <label className="field">
-                    <span>
-                      Memo ({draftMemoBytes} / {MAX_MEMO_BYTES} UTF-8 bytes including header)
+                    <span className={draftMemoBytes > MAX_MEMO_BYTES ? 'field-error' : undefined}>
+                      Memo ({draftMemoBytes} / {MAX_MEMO_BYTES} UTF-8 bytes including ZGG2 header)
                     </span>
                     <input
                       type="text"
@@ -2755,7 +3041,9 @@ export function App() {
               autoComplete="off"
             >
               <div className="callout callout-warn" data-testid="own-key-vault-warning">
-                <strong>Browser is not a key vault — CLI zgg sign is preferred</strong>
+                <strong>
+                  Browser is not a key vault — CLI zgg sign / zgg sign-rules is preferred
+                </strong>
                 <p>{OWN_KEY_VAULT_WARNING}</p>
               </div>
 
@@ -2850,7 +3138,15 @@ export function App() {
                 </div>
               )}
 
-              {!signGate.ok && <p className="muted">{signGate.reason}</p>}
+              {isRulesPending ? (
+                <p className="muted">
+                  Rules are awaiting committee signatures: submitting will endorse current rules{' '}
+                  <code className="mono">{shortHash(currentRulesHash)}</code> with{' '}
+                  <code className="mono">signRules</code>.
+                </p>
+              ) : (
+                !signGate.ok && <p className="muted">{signGate.reason}</p>
+              )}
 
               {ownKeyError && (
                 <div className="inline-error" role="alert" data-testid="own-key-error">
@@ -2864,32 +3160,63 @@ export function App() {
                   role="status"
                   data-testid="own-key-success"
                 >
-                  <strong>
-                    Signed selected decision as {ownKeySuccess.memberName} (
-                    <code className="mono">{ownKeySuccess.memberId}</code>)
-                  </strong>
-                  <p>
-                    Verified against registered public key:{' '}
-                    <code className="mono break-all">{ownKeySuccess.pubkey}</code>
-                  </p>
-                  <p className="muted">
-                    Decision <code className="mono">{shortHash(ownKeySuccess.decisionHash)}</code>
-                    {ownKeySuccess.isRecused
-                      ? ` — member is recused on ${milestoneId} (recorded, not counted).`
-                      : ' — appended to the hash-chained journal.'}
-                  </p>
+                  {ownKeySuccess.kind === 'rules-signature' ? (
+                    <>
+                      <strong>
+                        Endorsed current rules as {ownKeySuccess.memberName} (
+                        <code className="mono">{ownKeySuccess.memberId}</code>)
+                      </strong>
+                      <p>
+                        Verified against registered public key:{' '}
+                        <code className="mono break-all">{ownKeySuccess.pubkey}</code>
+                      </p>
+                      <p className="muted">
+                        Rules <code className="mono">{shortHash(ownKeySuccess.rulesHash)}</code> —
+                        appended to the hash-chained journal.
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <strong>
+                        Signed selected decision as {ownKeySuccess.memberName} (
+                        <code className="mono">{ownKeySuccess.memberId}</code>)
+                      </strong>
+                      <p>
+                        Verified against registered public key:{' '}
+                        <code className="mono break-all">{ownKeySuccess.pubkey}</code>
+                      </p>
+                      <p className="muted">
+                        Decision{' '}
+                        <code className="mono">{shortHash(ownKeySuccess.decisionHash)}</code>
+                        {ownKeySuccess.isRecused
+                          ? ` — member is recused on ${milestoneId} (recorded, not counted).`
+                          : ' — appended to the hash-chained journal.'}
+                      </p>
+                    </>
+                  )}
                 </div>
               )}
 
               <div className="btn-row">
-                <button
-                  type="submit"
-                  className="btn btn-primary btn-sm"
-                  data-testid="own-key-sign-submit"
-                  disabled={!canApprove || ownKeySecretInput.trim().length === 0}
-                >
-                  Sign selected decision
-                </button>
+                {isRulesPending ? (
+                  <button
+                    type="submit"
+                    className="btn btn-primary btn-sm"
+                    data-testid="own-key-endorse-submit"
+                    disabled={!canEndorseRules || ownKeySecretInput.trim().length === 0}
+                  >
+                    Endorse rules with my key
+                  </button>
+                ) : (
+                  <button
+                    type="submit"
+                    className="btn btn-primary btn-sm"
+                    data-testid="own-key-sign-submit"
+                    disabled={!canApprove || ownKeySecretInput.trim().length === 0}
+                  >
+                    Sign selected decision
+                  </button>
+                )}
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
@@ -2903,11 +3230,11 @@ export function App() {
             </form>
           </div>
 
-          {/* Real-mode external approval panel (zgg sign) */}
+          {/* Real-mode external signature panel (zgg sign-rules / zgg sign, auto-detected) */}
           <div className="subblock">
             <div className="subblock-head">
-              <h3>Add external approval</h3>
-              <span className="pill pill-info">Real mode · zgg sign</span>
+              <h3>Add external signature</h3>
+              <span className="pill pill-info">Real mode · zgg sign / zgg sign-rules</span>
             </div>
             <form
               className="panel-form"
@@ -2915,20 +3242,32 @@ export function App() {
               data-testid="external-approval-form"
             >
               <p className="muted">
-                Paste an Approval JSON produced by <code className="mono">zgg sign</code> (
-                <code className="mono">&#123;memberId, decisionHash, sig&#125;</code>). Verified
-                against the member&apos;s registered public key in current rules (no DEMO keys
-                used).
+                Paste a <code className="mono">RulesSignature</code> JSON from{' '}
+                <code className="mono">zgg sign-rules</code> (
+                <code className="mono">&#123;memberId, rulesHash, sig&#125;</code>) or an{' '}
+                <code className="mono">Approval</code> JSON from{' '}
+                <code className="mono">zgg sign</code> (
+                <code className="mono">&#123;memberId, decisionHash, sig&#125;</code>). Type is
+                auto-detected and verified against the member&apos;s registered public key in
+                current rules.
               </p>
               <label className="field">
-                <span>Approval JSON</span>
+                <span>
+                  {isRulesPending
+                    ? 'RulesSignature JSON (zgg sign-rules) or Approval JSON'
+                    : 'Approval JSON (zgg sign) or RulesSignature JSON'}
+                </span>
                 <textarea
                   className="textarea mono"
                   rows={4}
                   data-testid="external-approval-input"
-                  placeholder={'{\n  "memberId": "boris",\n  "decisionHash": "...",\n  "sig": "..."\n}'}
+                  placeholder={
+                    isRulesPending
+                      ? '{\n  "memberId": "boris",\n  "rulesHash": "...",\n  "sig": "..."\n}'
+                      : '{\n  "memberId": "boris",\n  "decisionHash": "...",\n  "sig": "..."\n}'
+                  }
                   value={externalApprovalText}
-                  disabled={!canExternalApprove}
+                  disabled={!canExternalSignature}
                   onChange={(e) => {
                     setExternalApprovalText(e.target.value);
                     if (externalApprovalError) setExternalApprovalError(null);
@@ -2936,9 +3275,9 @@ export function App() {
                 />
               </label>
 
-              {!canExternalApprove && (
+              {!canExternalSignature && (
                 <p className="muted">
-                  External approvals are disabled in the current payout status ({badge.label}).
+                  External signatures are disabled in the current payout status ({badge.label}).
                 </p>
               )}
 
@@ -2958,23 +3297,45 @@ export function App() {
                   role="status"
                   data-testid="external-approval-success"
                 >
-                  <strong>
-                    External approval verified for {externalApprovalSuccess.memberName} (
-                    <code className="mono">{externalApprovalSuccess.memberId}</code>)
-                  </strong>
-                  <p>
-                    Matched registered public key:{' '}
-                    <code className="mono break-all">{externalApprovalSuccess.pubkey}</code>
-                  </p>
-                  <p className="muted">
-                    Decision{' '}
-                    <code className="mono">
-                      {shortHash(externalApprovalSuccess.decisionHash)}
-                    </code>
-                    {externalApprovalSuccess.isRecused
-                      ? ` — member is recused on ${milestoneId} (recorded, not counted).`
-                      : ' — recorded in the current rules period.'}
-                  </p>
+                  {externalApprovalSuccess.kind === 'rules-signature' ? (
+                    <>
+                      <strong>
+                        Rules endorsement verified for {externalApprovalSuccess.memberName} (
+                        <code className="mono">{externalApprovalSuccess.memberId}</code>)
+                      </strong>
+                      <p>
+                        Matched registered public key:{' '}
+                        <code className="mono break-all">{externalApprovalSuccess.pubkey}</code>
+                      </p>
+                      <p className="muted">
+                        Rules{' '}
+                        <code className="mono">
+                          {shortHash(externalApprovalSuccess.rulesHash)}
+                        </code>{' '}
+                        — recorded in the current rules period.
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <strong>
+                        External approval verified for {externalApprovalSuccess.memberName} (
+                        <code className="mono">{externalApprovalSuccess.memberId}</code>)
+                      </strong>
+                      <p>
+                        Matched registered public key:{' '}
+                        <code className="mono break-all">{externalApprovalSuccess.pubkey}</code>
+                      </p>
+                      <p className="muted">
+                        Decision{' '}
+                        <code className="mono">
+                          {shortHash(externalApprovalSuccess.decisionHash)}
+                        </code>
+                        {externalApprovalSuccess.isRecused
+                          ? ` — member is recused on ${milestoneId} (recorded, not counted).`
+                          : ' — recorded in the current rules period.'}
+                      </p>
+                    </>
+                  )}
                 </div>
               )}
 
@@ -2983,9 +3344,9 @@ export function App() {
                   type="submit"
                   className="btn btn-primary btn-sm"
                   data-testid="external-approval-submit"
-                  disabled={!canExternalApprove}
+                  disabled={!canExternalSignature}
                 >
-                  Add external approval
+                  {isRulesPending ? 'Add rules endorsement' : 'Add external signature'}
                 </button>
                 {externalApprovalText.length > 0 && (
                   <button
@@ -3017,9 +3378,10 @@ export function App() {
               data-testid="declare-recusal-form"
             >
               <p className="muted">
-                This fixes new rules; all votes of the current period stop counting. Decisions bound
-                to the previous <code className="mono">rulesHash</code> become stale — use{' '}
-                <strong>Edit a copy</strong> to bind a decision to the new rules.
+                This fixes new rules; all votes and rules signatures of the current period stop
+                counting. Committee members must re-sign the new rules and re-approve a decision
+                bound to the new <code className="mono">rulesHash</code> (use{' '}
+                <strong>Edit a copy</strong>).
               </p>
 
               <div className="recusal-row">
@@ -3537,12 +3899,7 @@ export function App() {
               <textarea
                 className="textarea mono"
                 rows={3}
-                placeholder={formatPaymentMemo(
-                  latestRules.grantId,
-                  milestoneId,
-                  '…',
-                  activeEntry?.decision.memo ?? 'Milestone payout memo'
-                )}
+                placeholder={walletMemoPlaceholder}
                 value={walletMemoInput}
                 onChange={(e) => setWalletMemoInput(e.target.value)}
               />
@@ -3611,7 +3968,7 @@ export function App() {
                     <p>
                       Expected line 1 in format{' '}
                       <code className="mono">
-                        {formatPaymentMemo('<grant>', '<milestone>', '<decision-hash>', '').trimEnd()}
+                        {formatPaymentMemo('<grant>', '<milestone>', '<64-hex-decisionHash>', '').trimEnd()}
                       </code>
                       .
                     </p>
@@ -3642,6 +3999,7 @@ export function App() {
               <tr>
                 <th>seq</th>
                 <th>type</th>
+                <th>details</th>
                 <th>at</th>
                 <th>entryHash</th>
               </tr>
@@ -3660,6 +4018,7 @@ export function App() {
                     <td>
                       <code className="mono">{entry.type}</code>
                     </td>
+                    <td className="mono muted">{formatJournalEntryDetails(entry)}</td>
                     <td className="mono muted">{entry.at}</td>
                     <td className="mono">{hash}</td>
                   </tr>
@@ -3696,7 +4055,7 @@ function MemoDisplay({ memo, copied, onCopy }: MemoDisplayProps) {
         </button>
       </div>
       <div className="memo-box mono" data-testid="payment-memo">
-        <div className="memo-zgg1-header">{header}</div>
+        <div className="memo-zgg-header">{header}</div>
         {body && <div className="memo-body">{body}</div>}
       </div>
     </div>
