@@ -1,11 +1,17 @@
 import {
   appendEntry,
   canonicalJson,
+  decisionHash,
   entryHash,
   exportBundle,
+  hexToBytes,
   isHex,
   parseStrictJson,
   reconcile,
+  rulesHash,
+  signRules,
+  verifyJournal,
+  verifyRulesSignature,
 } from './core.ts';
 import type {
   Bundle,
@@ -15,11 +21,17 @@ import type {
   PayoutAction,
   PayoutStatus,
   ReconcileResult,
+  Rules,
 } from './core.ts';
-import { DEMO_DECISION, DEMO_RULES } from './demo-fixtures.ts';
+import { DEMO_DECISION, DEMO_KEYS, DEMO_RULES } from './demo-fixtures.ts';
+import { en } from './i18n/en.ts';
+import type { Dictionary } from './i18n/en.ts';
+import { translate } from './i18n/index.ts';
 
 export const STORAGE_KEY = 'zgg:v1';
 export const EMPTY_SNAPSHOT_TOKEN = 'EMPTY';
+/** UI-only draft key: never part of the journal payload or bundle format (R6-11). */
+export const MILESTONE_DRAFT_KEY = 'zgg:v1:milestone-draft';
 
 export interface JournalHead {
   seq: number;
@@ -60,7 +72,16 @@ export type SaveResult =
   | { ok: false; conflict: true; snapshot: StorageSnapshot }
   | { ok: false; conflict: false; error: string };
 
-export type ImportPolicyResult = { ok: true } | { ok: false; reason: string };
+export type ImportPolicyErrorCode = 'closed' | 'not-extension' | 'requires-confirmation';
+
+export type ImportPolicyResult =
+  | { ok: true }
+  | {
+      ok: false;
+      code: ImportPolicyErrorCode;
+      requiresConfirmation?: boolean;
+      reason: string;
+    };
 
 export interface DemoKeyCandidate {
   memberId: string;
@@ -151,7 +172,20 @@ export function verifyHeadMatchesJournal(
 }
 
 export function createInitialDemoData(): StoredData {
-  const journal = appendEntry([], 'rules-fixed', { rules: DEMO_RULES }, new Date().toISOString());
+  const at = new Date().toISOString();
+  let journal = appendEntry([], 'rules-fixed', { rules: DEMO_RULES }, at);
+  const rh = rulesHash(DEMO_RULES);
+  for (const member of DEMO_RULES.members) {
+    const keyFixture = DEMO_KEYS[member.id];
+    if (!keyFixture) {
+      throw new Error(`Missing DEMO key fixture for "${member.id}"`);
+    }
+    const signature = signRules(rh, member.id, hexToBytes(keyFixture.secretKey));
+    if (!verifyRulesSignature(signature, DEMO_RULES)) {
+      throw new Error(`Generated DEMO rules-signature failed verification for "${member.id}"`);
+    }
+    journal = appendEntry(journal, 'rules-signature', signature, at);
+  }
   return {
     journal,
     decisions: [DEMO_DECISION],
@@ -438,11 +472,88 @@ export function isStrictExtension(local: StoredData, imported: StoredData): bool
 }
 
 /**
- * Local-journal import policy (R3-3):
- * Once the local journal has any approval or payment request (or is closed),
- * an import is accepted only if the imported journal strictly extends the local
- * journal (same prefix entries and hashes) and the local milestone is not closed.
- * Explicit "Reset demo" is the only way to discard local history.
+ * True iff the journal currently has an outstanding `request-opened` entry that has
+ * neither been cancelled nor followed by `paid-claimed` or `closed` (R6-8).
+ * Works even when core sets status to `blocked` (e.g. legacy v1 request-opened under v2).
+ */
+export function hasUnclaimedOpenRequest(journal: JournalEntry[]): boolean {
+  let requestOpen = false;
+  let paidClaimed = false;
+  for (const entry of journal) {
+    if (!entry) continue;
+    switch (entry.type) {
+      case 'request-opened':
+        requestOpen = true;
+        paidClaimed = false;
+        break;
+      case 'cancelled':
+        requestOpen = false;
+        paidClaimed = false;
+        break;
+      case 'paid-claimed':
+        paidClaimed = true;
+        break;
+      case 'closed':
+        requestOpen = false;
+        break;
+      default:
+        break;
+    }
+  }
+  return requestOpen && !paidClaimed;
+}
+
+/**
+ * True iff `localData` is the untouched pre-endorsed demo state created by
+ * `createInitialDemoData()` (1 DEMO_RULES rules-fixed + 3 DEMO rules-signatures
+ * stamped at the same initial timestamp + only DEMO_DECISION, R6-9).
+ */
+export function isUntouchedPreEndorsedDemo(localData: StoredData): boolean {
+  try {
+    if (localData.journal.length !== 1 + DEMO_RULES.members.length) return false;
+    if (localData.decisions.length !== 1) return false;
+    const first = localData.journal[0];
+    if (!first || first.type !== 'rules-fixed') return false;
+    const demoRulesHash = rulesHash(DEMO_RULES);
+    if (rulesHash(first.payload.rules) !== demoRulesHash) return false;
+    if (decisionHash(localData.decisions[0]!) !== decisionHash(DEMO_DECISION)) return false;
+
+    const initAt = first.at;
+    const expectedIds = DEMO_RULES.members.map((m) => m.id);
+    for (let i = 0; i < expectedIds.length; i++) {
+      const entry = localData.journal[i + 1];
+      if (!entry || entry.type !== 'rules-signature') return false;
+      if (entry.at !== initAt) return false;
+      if (entry.payload.memberId !== expectedIds[i]) return false;
+      if (entry.payload.rulesHash !== demoRulesHash) return false;
+      if (!verifyRulesSignature(entry.payload, DEMO_RULES)) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * True iff the local journal contains user-recorded rules-signature endorsements
+ * (excluding the untouched pre-endorsed Reset demo state, R6-9).
+ */
+export function hasUserRecordedEndorsements(localData: StoredData): boolean {
+  const hasAnyEndorsement = localData.journal.some(
+    (entry) => entry && entry.type === 'rules-signature'
+  );
+  if (!hasAnyEndorsement) return false;
+  return !isUntouchedPreEndorsedDemo(localData);
+}
+
+/**
+ * Local-journal import policy (R3-3, R6-9):
+ * - Closed local milestone: always refused.
+ * - Once the local journal has any approval or payment request: only a strict extension
+ *   (same prefix entries and hashes) is accepted; Reset demo is required to discard history.
+ * - If the local journal has user-recorded rules endorsements (excluding untouched Reset demo)
+ *   and the import is not a strict extension: returns `requiresConfirmation: true` so the UI
+ *   offers Export bundle.json and requires explicit confirmation before replacing.
  */
 export function checkImportPolicy(
   localData: StoredData,
@@ -452,6 +563,7 @@ export function checkImportPolicy(
   if (localStatus === 'closed') {
     return {
       ok: false,
+      code: 'closed',
       reason:
         'Import refused: local milestone is closed and cannot be overwritten. Use Reset demo to discard local history.',
     };
@@ -464,13 +576,22 @@ export function checkImportPolicy(
     (entry) => entry && entry.type === 'request-opened'
   );
 
-  const canReplace =
-    localStatus !== 'sent-claimed' &&
-    localStatus !== 'request-open' &&
-    !everRequestedLocally &&
-    !hasApprovalLocally;
+  const hasProtectedVotingOrPayout =
+    localStatus === 'sent-claimed' ||
+    localStatus === 'request-open' ||
+    everRequestedLocally ||
+    hasApprovalLocally;
 
-  if (canReplace) {
+  if (!hasProtectedVotingOrPayout) {
+    if (hasUserRecordedEndorsements(localData) && !isStrictExtension(localData, importedData)) {
+      return {
+        ok: false,
+        code: 'requires-confirmation',
+        requiresConfirmation: true,
+        reason:
+          'Import would discard local rules endorsements that are not in this file. Export bundle.json first or confirm replacement.',
+      };
+    }
     return { ok: true };
   }
 
@@ -481,6 +602,7 @@ export function checkImportPolicy(
   if (localStatus === 'sent-claimed') {
     return {
       ok: false,
+      code: 'not-extension',
       reason:
         'Import refused: local status is sent-claimed; only an extension of the local journal is allowed. Use Reset demo to discard local history.',
     };
@@ -488,6 +610,7 @@ export function checkImportPolicy(
   if (localStatus === 'request-open') {
     return {
       ok: false,
+      code: 'not-extension',
       reason:
         'Import refused: local status is request-open (needs reconciliation); only an extension of the local journal is allowed. Use Reset demo to discard local history.',
     };
@@ -495,15 +618,128 @@ export function checkImportPolicy(
   if (everRequestedLocally) {
     return {
       ok: false,
+      code: 'not-extension',
       reason:
         'Import refused: a payment request was already opened locally; only an extension of the local journal is allowed. Use Reset demo to discard local history.',
     };
   }
   return {
     ok: false,
+    code: 'not-extension',
     reason:
       'Import refused: local journal already has recorded approvals; only an extension of the local journal (same prefix and hashes) is allowed. Use Reset demo to discard local history.',
   };
+}
+
+export type PendingImportConfirmResult =
+  | { action: 'apply' }
+  | { action: 'stale' }
+  | {
+      action: 'refuse';
+      code: 'local-corrupt' | 'closed' | 'not-extension';
+      reason: string;
+    };
+
+/**
+ * R7-1: Re-check a pending import replacement at confirmation time.
+ * The prompt is bound to the snapshot identity captured when it was shown. If the
+ * stored snapshot changed in the meantime (any successful mutation), the confirmation
+ * is stale and the import must not be applied. With an unchanged snapshot the import
+ * policy is re-run against the current local data; the original `requires-confirmation`
+ * outcome is exactly what the explicit Replace click approves.
+ */
+export function evaluatePendingImportConfirmation(params: {
+  current: StorageSnapshot;
+  bound: SnapshotIdentity;
+  importedData: StoredData;
+}): PendingImportConfirmResult {
+  const { current, bound, importedData } = params;
+  if (current.token !== bound.token || current.raw !== bound.raw) {
+    return { action: 'stale' };
+  }
+  if (!current.load.ok) {
+    return { action: 'refuse', code: 'local-corrupt', reason: current.load.error };
+  }
+  const localVerify = verifyJournal(current.load.data.journal, current.load.data.decisions);
+  if (!localVerify.ok || !localVerify.state) {
+    return {
+      action: 'refuse',
+      code: 'local-corrupt',
+      reason: localVerify.errors.join('; '),
+    };
+  }
+  const policy = checkImportPolicy(current.load.data, localVerify.state.status, importedData);
+  if (policy.ok) return { action: 'apply' };
+  // Unchanged snapshot reproduces the original requires-confirmation outcome; the
+  // explicit Replace click approves exactly that policy result.
+  if (policy.requiresConfirmation) return { action: 'apply' };
+  if (policy.code === 'closed' || policy.code === 'not-extension') {
+    return { action: 'refuse', code: policy.code, reason: policy.reason };
+  }
+  return { action: 'refuse', code: 'not-extension', reason: policy.reason };
+}
+
+export interface MilestoneDraft {
+  rulesHash: Hex;
+  milestoneId: string;
+}
+
+/**
+ * R6-11: Read the persisted first-decision milestone draft for a grant with zero
+ * decisions. The draft is bound to the current rulesHash so a stale draft from a
+ * different grant is never applied. Returns null when there is no usable draft.
+ */
+export function readMilestoneDraft(
+  rules: Rules | null | undefined,
+  decisions: Decision[],
+  storage?: Storage
+): string | null {
+  if (!rules || (Array.isArray(decisions) && decisions.length > 0)) return null;
+  let rh: Hex;
+  try {
+    rh = rulesHash(rules);
+  } catch {
+    return null;
+  }
+  try {
+    const store = storage ?? window.localStorage;
+    const raw = store.getItem(MILESTONE_DRAFT_KEY);
+    if (!raw) return null;
+    const parsed = parseStrictJson(raw) as Partial<MilestoneDraft>;
+    if (
+      typeof parsed !== 'object' ||
+      parsed === null ||
+      typeof parsed.rulesHash !== 'string' ||
+      typeof parsed.milestoneId !== 'string'
+    ) {
+      return null;
+    }
+    if (parsed.rulesHash !== rh) return null;
+    return parsed.milestoneId;
+  } catch {
+    return null;
+  }
+}
+
+/** R6-11: Persist the first-decision milestone draft (best-effort UI state). */
+export function saveMilestoneDraft(rulesHashValue: Hex, milestoneId: string, storage?: Storage): void {
+  try {
+    (storage ?? window.localStorage).setItem(
+      MILESTONE_DRAFT_KEY,
+      JSON.stringify({ rulesHash: rulesHashValue, milestoneId })
+    );
+  } catch {
+    // Best-effort draft persistence; never affects the journal.
+  }
+}
+
+/** R6-11: Clear the milestone draft once the first decision locks the milestone. */
+export function clearMilestoneDraft(storage?: Storage): void {
+  try {
+    (storage ?? window.localStorage).removeItem(MILESTONE_DRAFT_KEY);
+  } catch {
+    // Best-effort draft persistence; never affects the journal.
+  }
 }
 
 /** Strict UTF-8 decoding with fatal=true (R3-8). */
@@ -559,30 +795,62 @@ export function buildVerifiedExportBundle(
 }
 
 /** Signing gate enforcing rulesHash match against current journal rules (R3-7). */
-export function canSignSelectedDecision(params: {
-  journalOk: boolean;
-  allowed?: readonly PayoutAction[];
-  decision?: Decision;
-  currentRulesHash: Hex;
-}): { ok: true } | { ok: false; reason: string } {
+export function canSignSelectedDecision(
+  params: {
+    journalOk: boolean;
+    allowed?: readonly PayoutAction[];
+    decision?: Decision;
+    currentRulesHash: Hex;
+  },
+  dict: Dictionary = en
+): { ok: true } | { ok: false; reason: string } {
   if (!params.journalOk) {
-    return { ok: false, reason: 'Journal is invalid.' };
+    return { ok: false, reason: translate(dict, 'common.journalInvalid') };
   }
   if (!params.allowed?.includes('approve')) {
-    return { ok: false, reason: 'Approvals are not allowed in the current payout status.' };
+    if (params.allowed?.includes('endorse-rules')) {
+      return {
+        ok: false,
+        reason: translate(dict, 'signGate.endorseFirst'),
+      };
+    }
+    return { ok: false, reason: translate(dict, 'signGate.notAllowed') };
   }
   if (!params.decision) {
-    return { ok: false, reason: 'No decision is selected.' };
+    return { ok: false, reason: translate(dict, 'signGate.noDecision') };
   }
   if (!params.currentRulesHash) {
-    return { ok: false, reason: 'Current rulesHash is unavailable.' };
+    return { ok: false, reason: translate(dict, 'signGate.noRulesHash') };
   }
   if (params.decision.rulesHash !== params.currentRulesHash) {
     return {
       ok: false,
-      reason:
-        'Selected decision rulesHash does not match the current rules; create a copy bound to the current rules before signing.',
+      reason: translate(dict, 'signGate.rulesMismatch'),
     };
+  }
+  return { ok: true };
+}
+
+/** Endorsement gate for contract v2 (K1): rules-signatures allowed while status is rules-pending. */
+export function canEndorseCurrentRules(
+  params: {
+    journalOk: boolean;
+    allowed?: readonly PayoutAction[];
+    currentRulesHash: Hex;
+  },
+  dict: Dictionary = en
+): { ok: true } | { ok: false; reason: string } {
+  if (!params.journalOk) {
+    return { ok: false, reason: translate(dict, 'common.journalInvalid') };
+  }
+  if (!params.allowed?.includes('endorse-rules')) {
+    return {
+      ok: false,
+      reason: translate(dict, 'endorseGate.notAllowed'),
+    };
+  }
+  if (!params.currentRulesHash) {
+    return { ok: false, reason: translate(dict, 'signGate.noRulesHash') };
   }
   return { ok: true };
 }
@@ -645,18 +913,19 @@ export function canDisplayOpenRequest(params: {
  */
 export function checkMemberDemoKeyMatch(
   member: { id: string; pubkey: Hex } | undefined,
-  keyFixture: DemoKeyCandidate | undefined
+  keyFixture: DemoKeyCandidate | undefined,
+  dict: Dictionary = en
 ): { ok: true } | { ok: false; reason: string } {
   if (!member) {
-    return { ok: false, reason: 'Member is not registered in the current rules.' };
+    return { ok: false, reason: translate(dict, 'demoKey.notRegistered') };
   }
   if (!keyFixture) {
-    return { ok: false, reason: `No DEMO key loaded for member "${member.id}".` };
+    return { ok: false, reason: translate(dict, 'demoKey.missing', { member: member.id }) };
   }
   if (keyFixture.pubkey !== member.pubkey) {
     return {
       ok: false,
-      reason: `Loaded DEMO key pubkey does not match the public key registered for "${member.id}" in current rules.`,
+      reason: translate(dict, 'demoKey.mismatch', { member: member.id }),
     };
   }
   return { ok: true };

@@ -1,8 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { ed25519 } from '@noble/curves/ed25519.js';
-import { bytesToHexLower, decisionHash, hexToBytes, rulesHash, signDecision, verifyApproval } from '../src/index.ts';
-import type { Approval, Decision, Rules } from '../src/index.ts';
+import {
+  bytesToHexLower,
+  decisionHash,
+  hexToBytes,
+  rulesHash,
+  signDecision,
+  signRules,
+  verifyApproval,
+  verifyRulesSignature,
+} from '../src/index.ts';
+import type { Approval, Decision, Rules, RulesSignature } from '../src/index.ts';
 
 const fx = (name: string) => JSON.parse(readFileSync(new URL(`../../../fixtures/demo/${name}`, import.meta.url), 'utf8'));
 const rules: Rules = fx('rules.json');
@@ -124,5 +133,109 @@ describe('verifyApproval', () => {
     } as Rules;
     expect(verifyApproval(good, badKeyRules)).toBe(false);
     expect(rulesHash(rules)).toBe(decision.rulesHash);
+  });
+});
+
+describe('signRules and verifyRulesSignature (contract v2 K1)', () => {
+  const rh = rulesHash(rules);
+  const domainMessage = (hash: string): Uint8Array => {
+    const prefix = new TextEncoder().encode('zgg:rules:v1:');
+    const message = new Uint8Array(prefix.length + 32);
+    message.set(prefix, 0);
+    message.set(hexToBytes(hash), prefix.length);
+    return message;
+  };
+
+  it('signs UTF-8("zgg:rules:v1:") || 32 raw rulesHash bytes and verifies with the registered key', () => {
+    for (const id of ['aliya', 'boris', 'dana'] as const) {
+      const signature = signRules(rh, id, sk(id));
+      expect(signature).toEqual({
+        memberId: id,
+        rulesHash: rh,
+        sig: bytesToHexLower(ed25519.sign(domainMessage(rh), sk(id))),
+      });
+      expect(signature.sig).toMatch(/^[0-9a-f]{128}$/);
+      expect(verifyRulesSignature(signature, rules)).toBe(true);
+    }
+  });
+
+  it('rejects a rulesHash that is not 64 lowercase hex characters', () => {
+    const badHashes: unknown[] = [
+      '',
+      'zz'.repeat(32),
+      rh.slice(0, 63),
+      rh.slice(0, 62),
+      rh + '00',
+      rh.toUpperCase(),
+      null,
+      undefined,
+      123,
+      '0x' + rh.slice(2),
+    ];
+    for (const bad of badHashes) {
+      expect(() => signRules(bad as string, 'boris', sk('boris')), String(bad)).toThrow(TypeError);
+    }
+  });
+
+  it('rejects a foreign rulesHash, another member id and an unregistered key', () => {
+    const otherRules: Rules = { ...rules, grantId: 'other-grant' };
+    const otherRh = rulesHash(otherRules);
+    expect(otherRh).not.toBe(rh);
+
+    // Signed for other rules: does not verify against `rules`.
+    expect(verifyRulesSignature(signRules(otherRh, 'boris', sk('boris')), rules)).toBe(false);
+    // Signed for these rules: does not verify against other rules.
+    expect(verifyRulesSignature(signRules(rh, 'boris', sk('boris')), otherRules)).toBe(false);
+    // Tampered rulesHash field.
+    expect(verifyRulesSignature({ ...signRules(rh, 'boris', sk('boris')), rulesHash: otherRh }, rules)).toBe(false);
+    // Right key under another memberId, unknown member, wrong key.
+    expect(verifyRulesSignature(signRules(rh, 'boris', sk('dana')), rules)).toBe(false);
+    expect(verifyRulesSignature(signRules(rh, 'eve', sk('dana')), rules)).toBe(false);
+    expect(verifyRulesSignature(signRules(rh, 'boris', new Uint8Array(32).fill(7)), rules)).toBe(false);
+    expect(verifyRulesSignature(signRules(rh, 'dana', sk('dana')), rules)).toBe(true);
+  });
+
+  it('domain separation: an approval sig over the same 32 bytes is not a rules-signature and vice versa', () => {
+    // The decision-hash bytes of a decision crafted from the rules hash, signed without the domain
+    // prefix (approval style), must NOT verify as a rules-signature.
+    const approvalStyleSig = bytesToHexLower(ed25519.sign(hexToBytes(rh), sk('boris')));
+    expect(approvalStyleSig).not.toBe(signRules(rh, 'boris', sk('boris')).sig);
+    const forgedSignature: RulesSignature = { memberId: 'boris', rulesHash: rh, sig: approvalStyleSig };
+    expect(verifyRulesSignature(forgedSignature, rules)).toBe(false);
+
+    // A rules-signature (domain-prefixed message) must NOT verify as an approval over the same
+    // 32 bytes.
+    const rulesStyleSig = signRules(rh, 'boris', sk('boris')).sig;
+    const forgedApproval: Approval = { memberId: 'boris', decisionHash: rh, sig: rulesStyleSig };
+    expect(verifyApproval(forgedApproval, rules)).toBe(false);
+  });
+
+  it('returns false without throwing on garbage signature or rules input', () => {
+    const good = signRules(rh, 'boris', sk('boris'));
+    const garbageSignatures: unknown[] = [
+      null,
+      undefined,
+      42,
+      'signature',
+      [],
+      {},
+      { memberId: 1, rulesHash: rh, sig: good.sig },
+      { memberId: 'boris', rulesHash: 1, sig: good.sig },
+      { memberId: 'boris', rulesHash: rh, sig: 1 },
+      { memberId: 'boris', rulesHash: rh.slice(0, 62), sig: good.sig },
+      { memberId: 'boris', rulesHash: rh.toUpperCase(), sig: good.sig },
+      { memberId: 'boris', rulesHash: rh, sig: 'zz' },
+      { memberId: 'boris', rulesHash: rh, sig: '00'.repeat(63) },
+      { memberId: 'boris', rulesHash: rh, sig: '00'.repeat(64) },
+    ];
+    for (const input of garbageSignatures) {
+      expect(() => verifyRulesSignature(input as RulesSignature, rules)).not.toThrow();
+      expect(verifyRulesSignature(input as RulesSignature, rules), JSON.stringify(input)).toBe(false);
+    }
+    const garbageRules: unknown[] = [null, undefined, 42, 'rules', [], {}, { members: null }, { members: [null, 1] }];
+    for (const input of garbageRules) {
+      expect(() => verifyRulesSignature(good, input as Rules)).not.toThrow();
+      expect(verifyRulesSignature(good, input as Rules)).toBe(false);
+    }
   });
 });

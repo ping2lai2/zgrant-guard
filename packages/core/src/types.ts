@@ -37,6 +37,15 @@ export interface Decision {
   memo: string; // human text for the recipient; no personal data
 }
 
+/** Committee endorsement of a rules version (contract v2, task K1).
+ *  sig = ed25519 over the bytes of UTF-8 "zgg:rules:v1:" followed by the 32 raw rulesHash bytes
+ *  (domain-separated from decision approvals, which sign the 32 raw decision-hash bytes). */
+export interface RulesSignature {
+  memberId: string; // a member of the rules being endorsed
+  rulesHash: Hex; // sha256(JCS(rules)) of the latest rules-fixed entry
+  sig: Hex; // 128 hex
+}
+
 export interface Approval {
   memberId: string;
   decisionHash: Hex; // sha256(JCS(decision)), 64 hex
@@ -112,13 +121,13 @@ export interface ReconcileResult {
 
 export type WalletMemoStatus =
   | 'matches' // exact paymentMemo(decision) (trailing whitespace/NUL padding from wallets trimmed)
-  | 'fingerprint-mismatch' // ZGG1 header present but g/m/d differ
+  | 'fingerprint-mismatch' // ZGG2 header present but g/m/d differ
   | 'text-mismatch' // header matches, free text differs
-  | 'malformed'; // no parsable ZGG1 header
+  | 'malformed'; // no parsable ZGG2 header (ZGG1 memos from contract v1 are 'malformed')
 
 export interface WalletMemoResult {
   status: WalletMemoStatus;
-  header?: { grantId: string; milestoneId: string; fingerprint: Hex };
+  header?: { grantId: string; milestoneId: string; fingerprint: Hex }; // fingerprint = full 64-hex decisionHash (K2)
 }
 
 // ---------------------------------------------------------------------------
@@ -126,6 +135,11 @@ export interface WalletMemoResult {
 // ---------------------------------------------------------------------------
 export interface JournalPayloads {
   'rules-fixed': { rules: Rules };
+  // Contract v2 (K1): after each rules-fixed, approvals count only once at least `threshold`
+  // distinct members of THOSE rules have endorsed them with a rules-signature recorded EARLIER in
+  // the journal (same rules period). Recused members may endorse (recusal is per milestone).
+  // A rules-signature for another rulesHash, unknown member or bad sig is a SEMANTIC failure.
+  'rules-signature': RulesSignature;
   approval: Approval;
   'request-opened': { decisionHash: Hex; uri: string };
   'paid-claimed': { txid: string; demo: boolean };
@@ -145,14 +159,15 @@ export type JournalEntry = {
 }[JournalEntryType];
 
 export type PayoutStatus =
-  | 'voting' // rules fixed, no quorum yet
+  | 'rules-pending' // latest rules endorsed by fewer than threshold members; votes do not count yet
+  | 'voting' // rules fixed and endorsed, no quorum yet
   | 'approved' // quorum for exactly one decision, no open request
   | 'request-open' // request-opened is the last payout entry; UI shows "needs reconciliation" after reload
   | 'sent-claimed' // paid-claimed recorded (txid as claimed by treasurer)
   | 'closed'
   | 'blocked'; // conflict or unreachable
 
-export type PayoutAction = 'approve' | 'open-request' | 'claim-paid' | 'cancel' | 'close';
+export type PayoutAction = 'endorse-rules' | 'approve' | 'open-request' | 'claim-paid' | 'cancel' | 'close';
 
 export interface PayoutState {
   status: PayoutStatus;
@@ -211,6 +226,9 @@ export interface CoreApi {
   // sign.ts (T1)
   signDecision(decisionHash: Hex, memberId: string, secretKey: Uint8Array): Approval;
   verifyApproval(approval: Approval, rules: Rules): boolean;
+  // Contract v2 (K1)
+  signRules(rulesHash: Hex, memberId: string, secretKey: Uint8Array): RulesSignature;
+  verifyRulesSignature(signature: RulesSignature, rules: Rules): boolean; // key registered in `rules`, strict ed25519
   // quorum.ts (T1)
   evaluate(rules: Rules, decisions: Decision[], approvals: Approval[]): Verdict;
   // diff.ts (T1)

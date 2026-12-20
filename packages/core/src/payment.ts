@@ -6,7 +6,8 @@ import { fingerprintOf, formatPaymentMemo, MAX_MEMO_BYTES, validateDecision } fr
 
 const UTF8_ENCODER = new TextEncoder();
 const AMOUNT_ZAT_RE = /^[1-9][0-9]{0,15}$/;
-const HEADER_RE = /^ZGG1;g=([a-z0-9-]{1,32});m=([a-z0-9-]{1,32});d=([0-9a-f]{32})$/;
+// Contract v2 (K2): full 64-hex decisionHash fingerprint; ZGG1 memos do not parse (malformed).
+const HEADER_RE = /^ZGG2;g=([a-z0-9-]{1,32});m=([a-z0-9-]{1,32});d=([0-9a-f]{64})$/;
 
 function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
   if (a.length !== b.length) return false;
@@ -21,7 +22,7 @@ function normalizeMemoText(value: string): string {
   return value.replace(/\r\n/g, '\n').replace(/[\u0000\s]+$/, '');
 }
 
-/** Exact payment memo text bound to the decision hash fingerprint (D-09). */
+/** Exact payment memo text bound to the decision hash fingerprint (D-09, K2 full hash). */
 export function paymentMemo(decision: Decision): string {
   return formatPaymentMemo(
     decision.grantId,

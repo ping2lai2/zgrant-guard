@@ -1,73 +1,74 @@
-# Ролик ZGrant Guard — план и текст (v2)
+# Ролик ZGrant Guard — план и текст (v3)
 
-Длительность **2:30–2:50**, жёсткий предел 3:00. Закадровый текст на английском (жюри международное), ~300 слов ≈ 2:15 речи + паузы на действия ≈ 2:40. Режиссёрские пометки на русском. Сценарий соответствует `main` после ревью R3–R5 (`e506d25`); сцены 0:20–1:55 прогнаны в браузере 20.12.
+Длительность **2:30–2:50**, жёсткий предел 3:00. Закадровый текст на английском (~310 слов), режиссёрские пометки на русском. Интерфейс в кадре — **английский** (переключатель EN). Сценарий соответствует `jury-integration` после ревью R6–R7 (подписи правил, `ZGG2`, шкала шагов).
 
-**Главная мысль ролика (первые 20 секунд):** платёж Zcash сам несёт отпечаток решения комиссии в зашифрованном memo — и Guard не даёт подготовить выплату без кворума ровно за эту версию решения.
+**Сюжет — один спор (по совету анализа конкурентов):** начинаем с memo, которое увидел получатель, и вопроса «почему этот платёж вообще можно было сделать?». Дальше показываем, как Guard отвечает: кто имел право голоса, кто был исключён, что одобрено, и что подделка не проходит.
 
-**Нельзя в кадре:** реальные ключи и кошельки с деньгами, имя пользователя в приглашении терминала, личные вкладки. Только testnet и DEMO-ключи из `fixtures/demo`.
+**Нельзя в кадре:** сид-фразы, ключи, баланс и история личного кошелька, имя пользователя в терминале, личные вкладки. Только testnet и DEMO-ключи из `fixtures/demo`.
 
 ## Подготовка (~10 мин)
 
-1. Запуск (порт 5173 может быть занят Inspector):
+1. Запуск:
    ```sh
+   git checkout jury-integration
    corepack pnpm install
    corepack pnpm --filter @zgg/web dev --port 5174     # http://127.0.0.1:5174
    ```
-2. Браузер: окно ~1280×800, масштаб 110–125 %, без закладок и расширений. Перед дублем — **Reset demo**; на экране «0 of 2 — payout stopped», журнал «1 entry».
-3. Терминал: шрифт 18–20 pt, `PROMPT='$ '`, открыт в корне репозитория.
-4. Кошелёк (сцена 1:30–1:45) — **только если W0 пройден**: Zingo PC 3.1.1-210, testnet-кошелёк открыт заранее. Иначе сцену вырезаем.
-5. Записывать кусками по сценам, склеивать в монтаже — так проще уложиться в время.
+2. Браузер ~1280×800, масштаб 110–125 %, язык **EN**. Перед дублем — **Reset demo** → **Confirm reset**: шкала шагов на «Votes», плашка «3 of 3 members endorsed · 2 required».
+3. Терминал: шрифт 18–20 pt, `PROMPT='$ '`, корень репозитория.
+4. Кошелёк: сцены 0:00 и 1:35 — из этапа 2 (W1) в `owner-todo.ru.md`, **memo с экрана кошелька-получателя**. Без W1 — см. «Запасные варианты».
+5. Записывать по сценам, склеить в монтаже.
 
 ## Раскадровка
 
 | Время | Сцена | Что на экране | Действие |
 |---|---|---|---|
-| 0:00–0:15 | Вопрос | Титр «ZGrant Guard» + «Who authorized paying exactly this?» | Статика |
-| 0:15–0:30 | Правила | Шапка: `RULESHASH`, блок Members (Aliya — «Recused on m1»), «DEMO keys» | Курсор по `rulesHash` и плашке Recused |
-| 0:30–0:45 | Самоотвод | **Sign as Aliya**, **Sign as Boris** → в таблице «Recused — not counted: conflict of interest» и «Counted», плашка «1 of 2 — payout stopped» | Два клика, пауза на плашке |
-| 0:45–0:55 | Кворум | **Sign as Dana** → «Quorum reached», «Approved» | Клик |
-| 0:55–1:10 | Подмена | **Edit a copy** → другой адрес → сохранить: у копии 0 голосов, diff по `recipient` → **Back to original** | Показать diff крупно |
-| 1:10–1:30 | Запрос | **Open payment request** → QR, «Open in Zcash wallet (zcash:)», блок «ZIP-321 independent reconciliation — All checks passed», memo `ZGG1;g=demo-grant;m=m1;d=…` | Навести на чек-лист и memo |
-| 1:30–1:45 | Кошелёк (опц.) | Zingo PC: Ctrl+Shift+P → вставить ссылку → экран Send: 0.01 TAZ и memo `ZGG1;…` | **Не отправлять**, если нет TAZ |
-| 1:45–2:00 | Без двойной оплаты | F5 → «Needs reconciliation — enter the txid or cancel with a reason; a new request is not possible». Ввести txid, галочка **demo txid**, **Mark as sent (paid-claimed)** → **Close milestone** | |
-| 2:00–2:10 | Проверка memo | Вставить в «Check Wallet Memo Fingerprint» memo **из кошелька получателя** (W1) → «Memo matches the approved decision». Без W1 — **Copy memo**, но в кадре подписать «demo: memo copied from the request» | Жюри замечает, если memo копируется со своей же страницы |
-| 2:10–2:35 | Аудит офлайн | **Export bundle.json** → терминал: `node cli/zgg.ts verify ~/Downloads/<файл>; echo "exit $?"` → `exit 0`; `node cli/zgg.ts verify fixtures/demo/bundle.tampered.json; echo "exit $?"` → `exit 1` | Крупный шрифт |
-| 2:35–2:50 | Финал | Титр: репозиторий, «Zcash testnet · MIT · 136 tests», три строки ограничений | Статика |
+| 0:00–0:15 | Вопрос | Кошелёк **получателя**: входящие 0.01 TAZ, memo `ZGG2;g=…;m=m1;d=…` крупно. Титр «Why was this payment allowed?» | Статика, зум на memo |
+| 0:15–0:30 | Правила | Guard: шапка с `rulesHash`, Members (Aliya — «Recused on m1»), шкала шагов, «3 of 3 members endorsed · 2 required» | Курсор по плашке Recused и надписи подписей |
+| 0:30–0:45 | Самоотвод | **Sign as Aliya**, **Sign as Boris** → Aliya «Recused — not counted», «1 of 2», строка «Next step: …» | Пауза на «not counted» |
+| 0:45–0:55 | Кворум | **Sign as Dana** → «Quorum reached», шкала переходит на «Payment request» | Клик |
+| 0:55–1:10 | Подмена | **Edit a copy** → другой адрес → **Add modified copy**: у копии 0 голосов, diff по `recipient` → вернуться к оригиналу | Diff крупно |
+| 1:10–1:35 | Запрос | **Open payment request** → QR, «All checks passed» (6 проверок), memo `ZGG2;…;d=<64 hex>` | Навести на чек-лист и memo |
+| 1:35–1:50 | Кошелёк | Zingo PC (отправитель): Pay URI → Send: 0.01 TAZ, тот же memo → отправить | Без баланса в кадре |
+| 1:50–2:05 | Без двойной оплаты | F5 → сверка: сводка открытого запроса (сумма, получатель, хеш), «a new request is not possible». Ввести **реальный txid** → **Mark as sent** → **Close milestone** | |
+| 2:05–2:15 | Проверка memo | Вставить memo **из кошелька получателя** в «Check Wallet Memo Fingerprint» → «Memo matches the approved decision» | Не копировать memo со страницы Guard |
+| 2:15–2:38 | Аудит офлайн | **Export bundle.json** → терминал: `node cli/zgg.ts verify bundle.json --expect-rules <hash>; echo "exit $?"` → `exit 0`; `node cli/zgg.ts verify fixtures/demo/bundle.tampered.json; echo "exit $?"` → `exit 1` | Крупный шрифт |
+| 2:38–2:50 | Финал | Титр: ссылка на репозиторий, «Zcash testnet · MIT · 200+ tests · EN/RU/KZ», три строки ограничений | Статика |
 
 ## Закадровый текст (English)
 
 **[0:00 — вопрос]**
-A grant committee approves a payout, and a treasurer sends it. But who actually authorized paying exactly this amount, to exactly this recipient? ZGrant Guard puts the answer inside the Zcash payment itself.
+This testnet payment arrived with a memo. The recipient's question is simple: who authorized paying exactly this amount, to exactly this address? ZGrant Guard answers it.
 
 **[0:15 — правила]**
-Here's a two-of-three committee. Members, keys, threshold and conflicts of interest are hashed and fixed in an append-only journal before anyone votes. Aliya has declared a conflict on this milestone.
+A two-of-three grant committee. Members, keys, threshold and conflicts of interest are hashed into rules, and the committee signs those rules before any vote counts. Aliya has declared a conflict on this milestone.
 
 **[0:30 — самоотвод]**
-Aliya and Boris sign. Aliya's vote is shown, but not counted. One of two — payout stopped. The threshold is never lowered.
+Aliya and Boris sign. Aliya's vote is recorded, but not counted. One of two — payout stopped. The threshold is never lowered.
 
 **[0:45 — кворум]**
-Dana signs. Two eligible members have now approved the exact amount, recipient and memo. Quorum reached.
+Dana signs. Two eligible members approved the exact amount, recipient and memo. Quorum reached.
 
 **[0:55 — подмена]**
-If anyone edits the decision — say, swaps the recipient — it becomes a new version with zero votes, and the diff shows exactly what changed.
+Swap the recipient, and it becomes a new version with zero votes. The diff shows exactly what changed.
 
 **[1:10 — запрос]**
-Now the payment request. Guard builds a ZIP-321 link, parses it back with an independent strict parser, and checks every field: one payment, exact address, exact zatoshi, exact memo. The shielded memo carries a fingerprint of the approved decision.
+Guard builds a ZIP-321 payment request, parses it back with an independent strict parser and checks every field. The shielded memo carries the full hash of the approved decision.
 
-**[1:30 — кошелёк, опционально]**
-In a testnet wallet, the treasurer sees exactly what was approved: the amount, and the decision fingerprint in the memo.
+**[1:35 — кошелёк]**
+The treasurer opens it in a testnet wallet: the same amount, the same memo. Send.
 
-**[1:45 — без двойной оплаты]**
-The request is written to the journal before the link is shown. Reload the page, and Guard asks for reconciliation instead of letting you pay twice. Enter the transaction ID and close the milestone.
+**[1:50 — без двойной оплаты]**
+The request was journaled before the link appeared. Reload, and Guard asks for reconciliation instead of a second payment. Record the transaction ID and close the milestone.
 
-**[2:00 — проверка memo]**
-The recipient, or an auditor with a viewing key, pastes the memo, and Guard confirms which decision authorized this payment. It doesn't claim the funds arrived — only what was authorized.
+**[2:05 — проверка memo]**
+Back to the recipient: paste the memo from their wallet. It matches the approved decision. That proves which decision authorized the payment — not that funds arrived; the wallet shows that.
 
-**[2:10 — аудит]**
-Export the bundle, and anyone can verify it offline: exit zero. Point the payment at another address, and verification fails. Under the hood: strict ed25519 keys, votes that reset when the rules change, and a hash-chained journal — reviewed in three rounds.
+**[2:15 — аудит]**
+Export the bundle, and anyone verifies it offline against the published rules hash: exit zero. Point the request at another address: exit one.
 
-**[2:35 — финал]**
-ZGrant Guard. Encrypted memos let a Zcash payment carry its own authorization.
+**[2:38 — финал]**
+ZGrant Guard. A Zcash payment that carries its own authorization.
 
 ## Финальный титр (текст)
 
@@ -77,8 +78,6 @@ ZGrant Guard. Encrypted memos let a Zcash payment carry its own authorization.
 
 ## Запасные варианты
 
-- **W0 не проверен** — вырезать сцену 1:30–1:45 и её текст; ролик ≈ 2:35.
-- **Не влезаем в 3:00** — сократить «Подмену» до одной фразы, затем убрать `bundle.tampered.json` из аудита.
-- **Остались данные прошлого прогона** — **Reset demo**. Если этап закрыт, импорт заблокирован намеренно. Если появился баннер «legacy» (данные из старой версии) — **Reset demo**; это ожидаемо после обновления.
-- **`corepack pnpm zgg …` даёт неожиданный код** — pnpm может подменять код выхода; в кадре используем `node cli/zgg.ts …`.
-- **Кнопки подписи неактивны** — значит правила сменились после создания решения; **Reset demo**.
+- **Нет W1 (реального платежа):** сцену 0:00 заменить титром с memo со страницы запроса и подписью «demo: memo from the request»; сцену 1:35 — только экран Send без отправки (W0); в 1:50 — галочка **demo txid**; в 2:05 — подпись «demo». Текст 0:00 начать с «Imagine a payment arrives with this memo…».
+- **Нет и W0:** вырезать 1:35–1:50, ролик ≈ 2:35.
+- Переводы RU/KZ можно показать 2–3 секундами в финале (клик по переключателю), если укладываемся по времени.

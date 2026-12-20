@@ -10,6 +10,7 @@ import {
   reconcile,
   rulesHash,
   signDecision,
+  signRules,
   validateDecision,
   verifyBundle,
   verifyJournal,
@@ -259,14 +260,27 @@ describe('R3 web review fixes', () => {
     expect(newRulesHash).not.toBe(DEMO_DECISION.rulesHash);
 
     const initial = createInitialDemoData();
-    const journalWithNewRules = appendEntry(
+    let journalWithNewRules = appendEntry(
       initial.journal,
       'rules-fixed',
       { rules: updatedRules },
       '2026-12-20T10:03:00.000Z'
     );
+    journalWithNewRules = appendEntry(
+      journalWithNewRules,
+      'rules-signature',
+      signRules(newRulesHash, 'boris', hexToBytes(DEMO_KEYS.boris!.secretKey)),
+      '2026-12-20T10:03:01.000Z'
+    );
+    journalWithNewRules = appendEntry(
+      journalWithNewRules,
+      'rules-signature',
+      signRules(newRulesHash, 'dana', hexToBytes(DEMO_KEYS.dana!.secretKey)),
+      '2026-12-20T10:03:02.000Z'
+    );
     const checked = verifyJournal(journalWithNewRules, [DEMO_DECISION]);
     expect(checked.ok).toBe(true);
+    expect(checked.state?.status).toBe('voting');
     expect(checked.state?.verdict.rulesHash).toBe(newRulesHash);
 
     // Signing stale decision must be disabled.
