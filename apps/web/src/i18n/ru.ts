@@ -338,6 +338,7 @@ export const ru: Dictionary = {
   'treasurer.reconcileTitle': 'Нужна сверка — введите txid или отмените запрос с указанием причины; новый запрос невозможен',
   'treasurer.reconcileText': 'Запрос платежа был открыт до загрузки страницы. Подтвердите отправку, введя txid ниже, или отмените запрос с указанием причины.',
   'treasurer.openWalletButton': 'Открыть в Zcash-кошельке (zcash:)',
+  'treasurer.qrScanOtherDevice': 'Или отсканируйте QR с другого устройства',
   'treasurer.copyUriButton': 'Копировать URI',
   'treasurer.copyMemoButton': 'Копировать мемо',
   'treasurer.allChecksPassed': 'Все проверки пройдены',

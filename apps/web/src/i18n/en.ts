@@ -335,6 +335,7 @@ export const en = {
   'treasurer.reconcileTitle': 'Needs reconciliation — enter the txid or cancel with a reason; a new request is not possible',
   'treasurer.reconcileText': 'A payment request was already opened before this page load. Confirm whether it was sent by entering the txid below, or cancel it with a reason before proceeding.',
   'treasurer.openWalletButton': 'Open in Zcash wallet (zcash:)',
+  'treasurer.qrScanOtherDevice': 'Or scan QR from another device',
   'treasurer.copyUriButton': 'Copy URI',
   'treasurer.copyMemoButton': 'Copy memo',
   'treasurer.allChecksPassed': 'All checks passed',

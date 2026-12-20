@@ -337,6 +337,7 @@ export const kk: Dictionary = {
   'treasurer.reconcileTitle': 'Салыстыру қажет — txid енгізіңіз немесе себебімен болдырмаңыз; жаңа сұрау мүмкін емес',
   'treasurer.reconcileText': 'Төлем сұрауы осы бет жүктелмей тұрып ашылған. Төменде txid енгізу арқылы жіберілгенін растаңыз немесе себебін көрсетіп болдырмаңыз.',
   'treasurer.openWalletButton': 'Zcash әмиянында ашу (zcash:)',
+  'treasurer.qrScanOtherDevice': 'Немесе басқа құрылғыдан QR кодын сканерлеңіз',
   'treasurer.copyUriButton': 'URI көшіру',
   'treasurer.copyMemoButton': 'Мемоны көшіру',
   'treasurer.allChecksPassed': 'Барлық тексерулер өтті',

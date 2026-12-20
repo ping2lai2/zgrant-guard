@@ -449,6 +449,7 @@ function LangSwitcher({
     <Select
       size="xs"
       w={132}
+      className="zgg-lang-select"
       value={lang}
       onChange={(val) => {
         if (val && isLang(val)) onSelect(val);
@@ -475,6 +476,7 @@ function ThemeToggle({ t }: { t: AppTranslate }) {
     <ActionIcon
       variant="default"
       size="md"
+      className="zgg-theme-toggle"
       aria-label={label}
       title={label}
       data-testid="theme-toggle"
@@ -538,12 +540,14 @@ function CopyActionButton({
   copiedLabel,
   size = 'xs',
   compact = false,
+  className,
 }: {
   value: string;
   label: string;
   copiedLabel: string;
   size?: 'xs' | 'sm';
   compact?: boolean;
+  className?: string;
 }) {
   return (
     <CopyButton value={value} timeout={1600}>
@@ -552,6 +556,7 @@ function CopyActionButton({
           type="button"
           variant="default"
           size={compact ? 'compact-xs' : size}
+          className={className}
           leftSection={copied ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
           onClick={copy}
         >
@@ -2674,12 +2679,12 @@ function AppContent() {
     const isLegacyStorage = storageFailureKind === 'legacy-no-head';
     const rawBackupAvailable = snapshotRaw !== null;
     return (
-      <Container size={1180} py="md" px="md">
+      <Container size={1180} py="md" px="md" className="zgg-app-container">
         <Stack gap="md">
           {resetConfirmModal}
-          <Paper component="header" withBorder radius="lg" p="md" shadow="sm">
-            <Group justify="space-between" align="flex-start" wrap="wrap" gap="md">
-              <Stack gap={6}>
+          <Paper component="header" withBorder radius="lg" p="md" shadow="sm" className="zgg-header">
+            <Group justify="space-between" align="flex-start" wrap="wrap" gap="md" className="zgg-header-group">
+              <Stack gap={6} style={{ minWidth: 0 }}>
                 <Group gap="xs" wrap="wrap">
                   <ThemeIcon color="zcash" variant="light" size={34} radius="md">
                     <ShieldIcon size={20} />
@@ -2699,8 +2704,8 @@ function AppContent() {
                 </Group>
               </Stack>
 
-              <Stack align="flex-end" gap="xs">
-                <Group gap="xs" wrap="wrap" justify="flex-end">
+              <Stack align="flex-end" gap="xs" className="zgg-header-controls">
+                <Group gap="xs" wrap="wrap" justify="flex-end" className="zgg-header-actions">
                   <LangSwitcher lang={lang} onSelect={setLang} ariaLabel={t('lang.switcherAria')} />
                   <ThemeToggle t={t} />
                 </Group>
@@ -2713,7 +2718,7 @@ function AppContent() {
                 >
                   {isLegacyStorage ? t('status.legacyStorage') : t('status.corruptJournal')}
                 </Badge>
-                <Group gap="xs" wrap="wrap">
+                <Group gap="xs" wrap="wrap" className="zgg-header-actions">
                   <Button type="button" variant="default" size="xs" disabled>
                     {t('action.exportBundle')}
                   </Button>
@@ -2725,6 +2730,7 @@ function AppContent() {
                     color="red"
                     variant="light"
                     size="xs"
+                    className="zgg-reset-btn"
                     onClick={() => setConfirmReset(true)}
                   >
                     {t('action.resetDemo')}
@@ -2845,7 +2851,7 @@ function AppContent() {
   }
 
   return (
-    <Container size={1180} py="md" px="md">
+    <Container size={1180} py="md" px="md" className="zgg-app-container">
       <Stack gap="md">
         {resetConfirmModal}
 
@@ -2931,9 +2937,9 @@ function AppContent() {
         </Modal>
 
         {/* HEADER */}
-        <Paper component="header" withBorder radius="lg" p="md" shadow="sm">
-          <Group justify="space-between" align="center" wrap="wrap" gap="md">
-            <Stack gap={6}>
+        <Paper component="header" withBorder radius="lg" p="md" shadow="sm" className="zgg-header">
+          <Group justify="space-between" align="center" wrap="wrap" gap="md" className="zgg-header-group">
+            <Stack gap={6} style={{ minWidth: 0 }}>
               <Group gap="xs" wrap="wrap">
                 <ThemeIcon color="zcash" variant="light" size={34} radius="md">
                   <ShieldIcon size={20} />
@@ -2970,8 +2976,8 @@ function AppContent() {
               </Group>
             </Stack>
 
-            <Stack align="flex-end" gap="xs">
-              <Group gap="xs" wrap="wrap" justify="flex-end">
+            <Stack align="flex-end" gap="xs" className="zgg-header-controls">
+              <Group gap="xs" wrap="wrap" justify="flex-end" className="zgg-header-actions">
                 <LangSwitcher lang={lang} onSelect={setLang} ariaLabel={t('lang.switcherAria')} />
                 <ThemeToggle t={t} />
                 <Button
@@ -2979,6 +2985,7 @@ function AppContent() {
                   color="red"
                   variant="light"
                   size="xs"
+                  className="zgg-reset-btn"
                   onClick={() => {
                     setConfirmNewGrant(false);
                     setConfirmReset(true);
@@ -2987,7 +2994,7 @@ function AppContent() {
                   {t('action.resetDemo')}
                 </Button>
               </Group>
-              <Group gap="xs" wrap="wrap" justify="flex-end">
+              <Group gap="xs" wrap="wrap" justify="flex-end" className="zgg-header-status-row">
                 <Badge
                   color={toneToColor(badge.tone)}
                   variant="light"
@@ -3071,7 +3078,7 @@ function AppContent() {
           ) : (
             <Stack gap="md">
               <Group justify="space-between" align="flex-start" wrap="wrap" gap="md">
-                <Stack gap={6} style={{ flex: 1, minWidth: 260 }}>
+                <Stack gap={6} style={{ flex: '1 1 260px', minWidth: 0 }}>
                   <Group gap={6}>
                     <ShieldIcon size={14} />
                     <Text
@@ -3262,8 +3269,8 @@ function AppContent() {
             )}
 
             <Paper withBorder radius="sm" p="xs" px="sm" className="zgg-next-step-bar">
-              <Group justify="space-between" align="center" wrap="wrap" gap="sm">
-                <Text size="sm" fw={600} data-testid="next-step-guidance" style={{ flex: 1, minWidth: 200 }}>
+              <Group justify="space-between" align="center" wrap="wrap" gap="sm" className="zgg-next-step-group">
+                <Text size="sm" fw={600} data-testid="next-step-guidance" style={{ flex: '1 1 200px', minWidth: 0 }}>
                   {flowStepper.nextStepText}
                 </Text>
                 {activeRole !== recommendedRole && (
@@ -3271,6 +3278,7 @@ function AppContent() {
                     type="button"
                     variant="filled"
                     size="xs"
+                    className="zgg-mobile-full"
                     rightSection={<ArrowRightIcon size={14} />}
                     data-testid="jump-to-next-role"
                     onClick={() => setActiveRole(recommendedRole)}
@@ -3662,18 +3670,19 @@ function AppContent() {
                   data-testid={`role-tab-${tab.id}`}
                   className="zgg-role-tab"
                 >
-                  <Group align="flex-start" gap="sm" wrap="nowrap">
+                  <Group align="flex-start" gap="sm" wrap="nowrap" className="zgg-role-tab-inner">
                     <ThemeIcon
                       color={activeRole === tab.id ? 'zcash' : 'gray'}
                       variant="light"
                       size={36}
                       radius="md"
+                      className="zgg-role-tab-icon"
                     >
                       {tab.icon}
                     </ThemeIcon>
                     <Stack gap={2} style={{ minWidth: 0 }}>
-                      <Group gap={6} wrap="wrap">
-                        <Text fw={700} size="sm">
+                      <Group gap={6} wrap="wrap" className="zgg-role-tab-title-row">
+                        <Text fw={700} size="sm" className="zgg-role-tab-title">
                           {tab.title}
                         </Text>
                         {isNext && (
@@ -3681,13 +3690,14 @@ function AppContent() {
                             color="zcash"
                             variant="light"
                             size="xs"
+                            className="zgg-role-tab-next"
                             data-testid={`role-next-${tab.id}`}
                           >
                             {t('roles.nextBadge')}
                           </Badge>
                         )}
                       </Group>
-                      <Text size="xs" c="dimmed">
+                      <Text size="xs" c="dimmed" className="zgg-role-tab-subtitle">
                         {tab.subtitle}
                       </Text>
                     </Stack>
@@ -3707,7 +3717,7 @@ function AppContent() {
               <Card padding="lg">
                 <Stack gap="lg">
                   <Group justify="space-between" align="flex-start" wrap="wrap" gap="md">
-                    <Stack gap={4} style={{ flex: 1, minWidth: 260 }}>
+                    <Stack gap={4} style={{ flex: '1 1 260px', minWidth: 0 }}>
                       <Text
                         size="xs"
                         fw={700}
@@ -3789,7 +3799,7 @@ function AppContent() {
                               radius="md"
                               data-testid={`endorse-member-${member.id}`}
                             >
-                              <Group justify="space-between" align="center" wrap="wrap" gap="sm">
+                              <Group justify="space-between" align="center" wrap="wrap" gap="sm" className="zgg-member-row">
                                 <Group gap="xs" wrap="wrap">
                                   <Text fw={700} size="sm">
                                     {member.name}
@@ -3819,6 +3829,7 @@ function AppContent() {
                                     type="button"
                                     size="xs"
                                     variant={isEndorsePrimary ? 'filled' : 'default'}
+                                    className="zgg-mobile-full"
                                     data-testid={`demo-endorse-${member.id}`}
                                     disabled={!canEndorseRules || endorsed || !keyCheck.ok}
                                     title={endorseTitle}
@@ -3986,7 +3997,7 @@ function AppContent() {
                                   : undefined
                             }
                           >
-                            <Group justify="space-between" align="center" wrap="wrap" gap="sm">
+                            <Group justify="space-between" align="center" wrap="wrap" gap="sm" className="zgg-member-row">
                               <Stack gap={3}>
                                 <Group gap="xs" wrap="wrap">
                                   <Text fw={700} size="sm">
@@ -4030,6 +4041,7 @@ function AppContent() {
                                   type="button"
                                   size="xs"
                                   variant={isSignPrimary ? 'filled' : 'default'}
+                                  className="zgg-mobile-full"
                                   data-testid={`demo-sign-${member.id}`}
                                   disabled={isSignDisabled}
                                   title={signTitle}
@@ -4537,8 +4549,8 @@ function AppContent() {
                               {t('committee.diffNote')}
                             </Text>
                           </Group>
-                          <Table.ScrollContainer minWidth={480}>
-                            <Table striped highlightOnHover withTableBorder>
+                          <Table.ScrollContainer minWidth={480} className="zgg-table-scroll">
+                            <Table striped highlightOnHover withTableBorder className="zgg-responsive-table">
                               <Table.Thead>
                                 <Table.Tr>
                                   <Table.Th>{t('committee.diffField')}</Table.Th>
@@ -4558,11 +4570,15 @@ function AppContent() {
                                       : diff.after;
                                   return (
                                     <Table.Tr key={diff.field}>
-                                      <Table.Td>
+                                      <Table.Td data-label={t('committee.diffField')}>
                                         <code className="mono">{diff.field}</code>
                                       </Table.Td>
-                                      <Table.Td className="mono break-all">{beforeVal}</Table.Td>
-                                      <Table.Td className="mono break-all">{afterVal}</Table.Td>
+                                      <Table.Td className="mono break-all" data-label={t('committee.diffBefore')}>
+                                        {beforeVal}
+                                      </Table.Td>
+                                      <Table.Td className="mono break-all" data-label={t('committee.diffAfter')}>
+                                        {afterVal}
+                                      </Table.Td>
                                     </Table.Tr>
                                   );
                                 })}
@@ -4606,8 +4622,8 @@ function AppContent() {
                       </Text>
                     )}
 
-                    <Table.ScrollContainer minWidth={480}>
-                      <Table striped highlightOnHover withTableBorder>
+                    <Table.ScrollContainer minWidth={480} className="zgg-table-scroll">
+                      <Table striped highlightOnHover withTableBorder className="zgg-responsive-table">
                         <Table.Thead>
                           <Table.Tr>
                             <Table.Th>{t('committee.tableNo')}</Table.Th>
@@ -4618,8 +4634,8 @@ function AppContent() {
                         </Table.Thead>
                         <Table.Tbody>
                           {classifiedApprovals.activeVotes.length === 0 ? (
-                            <Table.Tr>
-                              <Table.Td colSpan={4}>
+                            <Table.Tr className="zgg-empty-row">
+                              <Table.Td colSpan={4} className="zgg-empty-cell">
                                 <Text size="sm" c="dimmed" ta="center" py="xs">
                                   {classifiedApprovals.excludedRecords.length > 0
                                     ? t('committee.votesEmptyExcluded')
@@ -4649,12 +4665,16 @@ function AppContent() {
                                     : t('committee.unknownLabel');
                               return (
                                 <Table.Tr key={vote.index}>
-                                  <Table.Td className="mono">{vote.index + 1}</Table.Td>
-                                  <Table.Td>
+                                  <Table.Td className="mono" data-label={t('committee.tableNo')}>
+                                    {vote.index + 1}
+                                  </Table.Td>
+                                  <Table.Td data-label={t('committee.tableMember')}>
                                     {memberNameById.get(vote.memberId) ?? vote.memberId}
                                   </Table.Td>
-                                  <Table.Td>{decLabel}</Table.Td>
-                                  <Table.Td>
+                                  <Table.Td data-label={t('committee.tableDecision')}>
+                                    {decLabel}
+                                  </Table.Td>
+                                  <Table.Td data-label={t('committee.tableStatus')}>
                                     <Group gap="xs" wrap="wrap">
                                       <Badge
                                         color={voteStatusColor(vote.status)}
@@ -4817,7 +4837,7 @@ function AppContent() {
               <Card padding="lg">
                 <Stack gap="md">
                   <Group justify="space-between" align="flex-start" wrap="wrap" gap="md">
-                    <Stack gap={4} style={{ flex: 1, minWidth: 260 }}>
+                    <Stack gap={4} style={{ flex: '1 1 260px', minWidth: 0 }}>
                       <Text
                         size="xs"
                         fw={700}
@@ -4971,6 +4991,7 @@ function AppContent() {
                         <Button
                           type="button"
                           variant={primaryAction === 'close-milestone' ? 'filled' : 'default'}
+                          className="zgg-mobile-full"
                           disabled={!state.allowed.includes('close')}
                           title={
                             state.allowed.includes('close')
@@ -5070,14 +5091,29 @@ function AppContent() {
 
                       {canShowOpenRequestVisual && (
                         <Stack gap="md">
-                          <Group align="flex-start" gap="lg" wrap="wrap">
-                            <QrCode value={state.openRequest.uri} label={t('qr.label')} />
-                            <Stack gap="sm" style={{ flex: 1, minWidth: 240 }}>
-                              <Group gap="xs" wrap="wrap">
+                          <Group
+                            align="flex-start"
+                            gap="lg"
+                            wrap="wrap"
+                            className="zgg-payment-request-layout"
+                          >
+                            <Stack gap={6} align="center" className="zgg-qr-section">
+                              <QrCode value={state.openRequest.uri} label={t('qr.label')} />
+                              <Text size="xs" c="dimmed" ta="center" className="zgg-mobile-only">
+                                {t('treasurer.qrScanOtherDevice')}
+                              </Text>
+                            </Stack>
+                            <Stack
+                              gap="sm"
+                              className="zgg-payment-request-actions"
+                              style={{ flex: '1 1 240px', minWidth: 0 }}
+                            >
+                              <Group gap="xs" wrap="wrap" className="zgg-payment-action-buttons">
                                 <Button
                                   component="a"
                                   href={state.openRequest.uri}
                                   variant={primaryAction === 'open-wallet' ? 'filled' : 'default'}
+                                  className="zgg-wallet-cta zgg-mobile-full"
                                   data-testid="zcash-link"
                                 >
                                   {t('treasurer.openWalletButton')}
@@ -5086,6 +5122,7 @@ function AppContent() {
                                   value={state.openRequest.uri}
                                   label={t('treasurer.copyUriButton')}
                                   copiedLabel={t('common.copied')}
+                                  className="zgg-mobile-full"
                                 />
                               </Group>
                               {openReconcile && (
@@ -5434,6 +5471,7 @@ function AppContent() {
                         <Button
                           type="button"
                           variant={primaryAction === 'open-request' ? 'filled' : 'default'}
+                          className="zgg-mobile-full"
                           disabled={!canOpenRequest}
                           title={openRequestDisabledReason ?? t('treasurer.openRequestTitle')}
                           onClick={handleOpenPaymentRequest}
@@ -5561,6 +5599,7 @@ function AppContent() {
                         <Button
                           type="button"
                           variant={primaryAction === 'export-bundle' ? 'filled' : 'default'}
+                          className="zgg-mobile-full"
                           onClick={handleExportBundle}
                         >
                           {t('action.exportBundle')}

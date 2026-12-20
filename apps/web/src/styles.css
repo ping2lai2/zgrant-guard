@@ -32,10 +32,12 @@ code,
 .mono {
   font-family: var(--mantine-font-family-monospace);
   font-size: 12.5px;
+  overflow-wrap: anywhere;
 }
 
 .break-all {
   word-break: break-all;
+  overflow-wrap: anywhere;
 }
 
 /* Header grant/milestone inline values read naturally */
@@ -271,6 +273,7 @@ code,
   margin: 0;
   min-width: 0;
   font-size: 13.5px;
+  overflow-wrap: anywhere;
 }
 
 /* Monospace code / JSON / CLI / URI blocks */
@@ -286,6 +289,7 @@ code,
   overflow: auto;
   white-space: pre-wrap;
   word-break: break-all;
+  overflow-wrap: anywhere;
 }
 
 .json-preview {
@@ -384,6 +388,18 @@ textarea:disabled,
   outline-offset: -3px;
 }
 
+.zgg-mobile-only {
+  display: none;
+}
+
+/* Safe-area inset support for viewport-fit=cover (PWA standalone / notched phones) */
+.zgg-app-container {
+  padding-top: max(var(--mantine-spacing-md), env(safe-area-inset-top));
+  padding-bottom: max(var(--mantine-spacing-md), env(safe-area-inset-bottom));
+  padding-left: max(var(--mantine-spacing-md), env(safe-area-inset-left));
+  padding-right: max(var(--mantine-spacing-md), env(safe-area-inset-right));
+}
+
 @media (max-width: 900px) {
   .zgg-hero-roles {
     grid-template-columns: 1fr;
@@ -404,5 +420,333 @@ textarea:disabled,
   .zgg-kv-row {
     grid-template-columns: 1fr;
     gap: 2px;
+  }
+}
+
+@media (max-width: 640px) {
+  .zgg-mobile-only {
+    display: block;
+  }
+
+  .zgg-app-container {
+    padding-top: max(12px, env(safe-area-inset-top));
+    padding-bottom: max(20px, env(safe-area-inset-bottom));
+    padding-left: max(10px, env(safe-area-inset-left));
+    padding-right: max(10px, env(safe-area-inset-right));
+  }
+
+  .zgg-app-container .mantine-Card-root {
+    padding: 14px;
+  }
+
+  /* Header wraps cleanly on 360-430px without crowding or horizontal overflow */
+  .zgg-header {
+    padding: 12px;
+  }
+
+  .zgg-header-group {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .zgg-header-controls {
+    width: 100%;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .zgg-header-actions {
+    width: 100%;
+    justify-content: flex-start;
+    gap: 8px;
+  }
+
+  .zgg-lang-select {
+    flex: 1 1 124px;
+    width: auto !important;
+    min-width: 118px;
+  }
+
+  .zgg-theme-toggle {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    flex-shrink: 0;
+  }
+
+  .zgg-reset-btn {
+    flex: 1 1 auto;
+  }
+
+  .zgg-header-status-row {
+    justify-content: flex-start;
+  }
+
+  /* Touch targets >= 44px and full-width primary buttons */
+  .zgg-app-container .mantine-Button-root {
+    min-height: 44px;
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+
+  .zgg-app-container .mantine-ActionIcon-root {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .zgg-app-container .mantine-TextInput-input,
+  .zgg-app-container .mantine-Select-input,
+  .zgg-app-container .mantine-NativeSelect-input {
+    min-height: 44px;
+  }
+
+  .zgg-app-container .mantine-Checkbox-body {
+    min-height: 44px;
+    align-items: center;
+  }
+
+  .zgg-app-container .mantine-Accordion-control {
+    min-height: 44px;
+  }
+
+  .zgg-app-container .mantine-Button-root[data-variant='filled'],
+  .zgg-app-container .zgg-mobile-full {
+    width: 100%;
+  }
+
+  /* Stepper: horizontally scrollable single row without page overflow */
+  .zgg-stepper-list {
+    display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scroll-snap-type: x proximity;
+    gap: 8px;
+    padding-bottom: 2px;
+    scrollbar-width: thin;
+  }
+
+  .zgg-step-item {
+    flex: 0 0 auto;
+    width: 152px;
+    scroll-snap-align: start;
+  }
+
+  .zgg-step-btn {
+    min-height: 44px;
+    padding: 8px 10px;
+  }
+
+  .zgg-next-step-group {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  /* Role tabs: compact segmented control bar, scrollable if localized labels are long */
+  .zgg-role-tabs-list {
+    display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    gap: 4px;
+    padding: 4px;
+    border-radius: var(--mantine-radius-lg);
+    border: 1px solid var(--mantine-color-default-border);
+    background: var(--mantine-color-dark-8);
+    scrollbar-width: none;
+  }
+
+  .zgg-role-tabs-list::-webkit-scrollbar {
+    display: none;
+  }
+
+  [data-mantine-color-scheme='light'] .zgg-role-tabs-list {
+    background: #e2e8f0;
+  }
+
+  .zgg-role-tab {
+    flex: 1 0 auto;
+    min-height: 44px;
+    padding: 8px 10px;
+    border-radius: var(--mantine-radius-md);
+    border: 1px solid transparent;
+    background: transparent;
+    justify-content: center;
+    align-items: center;
+    text-align: center;
+  }
+
+  [data-mantine-color-scheme='light'] .zgg-role-tab {
+    background: transparent;
+  }
+
+  .zgg-role-tab[data-active='true'] {
+    border-color: #f4b728;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.22);
+  }
+
+  [data-mantine-color-scheme='dark'] .zgg-role-tab[data-active='true'] {
+    background: #162033;
+  }
+
+  [data-mantine-color-scheme='light'] .zgg-role-tab[data-active='true'] {
+    background: #ffffff;
+  }
+
+  .zgg-role-tab-inner {
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+  }
+
+  .zgg-role-tab-icon {
+    width: 24px;
+    height: 24px;
+    min-width: 24px;
+    min-height: 24px;
+  }
+
+  .zgg-role-tab-icon svg {
+    width: 14px;
+    height: 14px;
+  }
+
+  .zgg-role-tab-title-row {
+    justify-content: center;
+    flex-wrap: nowrap;
+    gap: 4px;
+  }
+
+  .zgg-role-tab-title {
+    font-size: 13px;
+    white-space: nowrap;
+  }
+
+  .zgg-role-tab-subtitle {
+    display: none;
+  }
+
+  /* Committee member cards: stack action button full-width below name/badges */
+  .zgg-member-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  /* Treasurer payment request: primary "Open in Zcash wallet" button on top, QR below */
+  .zgg-payment-request-layout {
+    flex-direction: column-reverse;
+    align-items: stretch;
+    gap: 16px;
+  }
+
+  .zgg-payment-request-actions {
+    width: 100%;
+  }
+
+  .zgg-payment-action-buttons {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .zgg-wallet-cta {
+    min-height: 48px;
+    font-size: 15px;
+  }
+
+  .zgg-qr-section {
+    width: 100%;
+    align-items: center;
+    padding-top: 4px;
+  }
+
+  /* Votes & Diff tables: stacked cards on mobile with zero horizontal overflow */
+  .zgg-table-scroll > div {
+    min-width: 0 !important;
+  }
+
+  .zgg-responsive-table {
+    border: 0 !important;
+    background: transparent !important;
+  }
+
+  .zgg-responsive-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  .zgg-responsive-table tbody {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .zgg-responsive-table tbody tr {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px 12px;
+    border: 1px solid var(--mantine-color-default-border);
+    border-radius: var(--mantine-radius-md);
+    background: var(--mantine-color-body);
+  }
+
+  .zgg-responsive-table tbody td {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    padding: 0 !important;
+    border: 0 !important;
+    min-width: 0;
+    width: 100%;
+    overflow-wrap: anywhere;
+  }
+
+  .zgg-responsive-table tbody td::before {
+    content: attr(data-label);
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--mantine-color-dimmed);
+  }
+
+  .zgg-responsive-table tbody td.zgg-empty-cell::before {
+    display: none;
+  }
+
+  .zgg-responsive-table tbody td.zgg-empty-cell {
+    align-items: center;
+  }
+
+  /* Guard long strings in alerts, accordions, badges, and flex items */
+  .zgg-app-container .mantine-Alert-wrapper,
+  .zgg-app-container .mantine-Alert-body,
+  .zgg-app-container .mantine-Accordion-label,
+  .zgg-app-container .mantine-Accordion-panel {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .zgg-app-container .mantine-Badge-root {
+    max-width: 100%;
+    height: auto;
+    min-height: 22px;
+    white-space: normal;
+  }
+
+  .zgg-app-container .mantine-Badge-label {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 }
