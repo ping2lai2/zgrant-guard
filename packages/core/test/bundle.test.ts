@@ -205,6 +205,26 @@ describe('verifyBundle — acceptance and corruption checks', () => {
     expect(noQuorumBundle.reasons.join('\n')).toContain('quorum');
   });
 
+  it('R3-2: A-B-A rules sequence without fresh votes is code 1 pending; fresh votes restore code 0', () => {
+    const newRules: Rules = {
+      ...rules,
+      recusals: [...rules.recusals, { milestoneId: 'm2', memberId: 'dana' }],
+    };
+    let journal = approvedJournal();
+    journal = appendEntry(journal, 'rules-fixed', { rules: newRules }, AT);
+    journal = appendEntry(journal, 'rules-fixed', { rules }, AT);
+    const res = verifyBundle(JSON.stringify(exportBundle(journal, [decision])));
+    expect(res.code).toBe(1);
+    expect(res.kind).toBe('failed');
+    expect(res.reasons.join('\n')).toContain('quorum');
+
+    let fresh = appendEntry(journal, 'approval', approve('boris'), AT);
+    fresh = appendEntry(fresh, 'approval', approve('dana'), AT);
+    const freshRes = verifyBundle(JSON.stringify(exportBundle(fresh, [decision])));
+    expect(freshRes.code).toBe(0);
+    expect(freshRes.kind).toBe('approval-only');
+  });
+
   it('returns code 2 corrupt for garbage and wrong bundle shapes without throwing', () => {
     const valid = exportBundle(closedJournal(), [decision]);
     const broken: unknown[] = [
