@@ -45,6 +45,9 @@ import {
   getCurrentPeriodEndorsements,
   hasCountedVoteInCurrentPeriod,
 } from './real-mode.ts';
+import { en } from './i18n/en.ts';
+import type { Dictionary } from './i18n/en.ts';
+import { translate } from './i18n/index.ts';
 
 export const MIN_GRANT_MEMBERS = 1;
 export const MAX_GRANT_MEMBERS = 7;
@@ -271,12 +274,15 @@ export function estimatePaymentMemoBytes(
  * Build the ZGG2 wallet memo placeholder from core (paymentMemo / formatPaymentMemo)
  * with the full 64-hex hash fingerprint (never hard-coded ZGG1 strings).
  */
-export function buildMemoPlaceholder(params: {
-  targetDecision?: Decision;
-  grantId: string;
-  milestoneId: string;
-  fallbackText?: string;
-}): string {
+export function buildMemoPlaceholder(
+  params: {
+    targetDecision?: Decision;
+    grantId: string;
+    milestoneId: string;
+    fallbackText?: string;
+  },
+  dict: Dictionary = en
+): string {
   if (params.targetDecision) {
     try {
       return paymentMemo(params.targetDecision);
@@ -288,7 +294,7 @@ export function buildMemoPlaceholder(params: {
     params.grantId,
     params.milestoneId,
     fingerprintOf(PLACEHOLDER_DECISION_HASH),
-    params.fallbackText ?? 'Milestone payout memo'
+    params.fallbackText ?? translate(dict, 'memo.fallbackText')
   );
 }
 
@@ -319,7 +325,8 @@ export function canStartNewGrant(
     openRequest?: PayoutState['openRequest'];
     claim?: PayoutState['claim'];
     journal?: JournalEntry[];
-  }
+  },
+  dict: Dictionary = en
 ): CanStartNewGrantResult {
   const hasOutstandingRequest =
     status === 'request-open' ||
@@ -329,32 +336,32 @@ export function canStartNewGrant(
     if (status === 'blocked') {
       return {
         ok: false,
-        reason:
-          'Cannot start a new grant while an open payment request has no payment claim (journal is blocked). Export bundle.json first to preserve the record.',
+        reason: translate(dict, 'startGate.blockedOpen'),
       };
     }
     return {
       ok: false,
-      reason:
-        'Cannot start a new grant while the current milestone has an open payment request. Record the txid or cancel the open request first.',
+      reason: translate(dict, 'startGate.openRequest'),
     };
   }
   return { ok: true };
 }
 
 /** Validate a "Start a new grant" form into canonical Rules using core validateRules. */
-export function buildNewGrantRules(input: NewGrantInput): BuildNewGrantRulesResult {
+export function buildNewGrantRules(input: NewGrantInput, dict: Dictionary = en): BuildNewGrantRulesResult {
   const errors: string[] = [];
   const grantId = typeof input.grantId === 'string' ? input.grantId.trim() : '';
   const milestoneId = typeof input.milestoneId === 'string' ? input.milestoneId.trim() : '';
 
   if (!ID_RE.test(milestoneId)) {
-    errors.push('milestoneId: must match [a-z0-9-]{1,32}');
+    errors.push(translate(dict, 'rulesErr.milestoneId'));
   }
 
   const rawMembers = Array.isArray(input.members) ? input.members : [];
   if (rawMembers.length < MIN_GRANT_MEMBERS || rawMembers.length > MAX_GRANT_MEMBERS) {
-    errors.push(`members: must have between ${MIN_GRANT_MEMBERS} and ${MAX_GRANT_MEMBERS} rows`);
+    errors.push(
+      translate(dict, 'rulesErr.memberCount', { min: MIN_GRANT_MEMBERS, max: MAX_GRANT_MEMBERS })
+    );
   }
 
   const candidate: Rules = {
@@ -401,14 +408,15 @@ export function createNewGrantData(
     openRequest?: PayoutState['openRequest'];
     claim?: PayoutState['claim'];
     journal?: JournalEntry[];
-  }
+  },
+  dict: Dictionary = en
 ): CreateNewGrantDataResult {
-  const gate = canStartNewGrant(currentStatus, currentContext);
+  const gate = canStartNewGrant(currentStatus, currentContext, dict);
   if (!gate.ok) {
     return { ok: false, errors: [gate.reason] };
   }
 
-  const built = buildNewGrantRules(input);
+  const built = buildNewGrantRules(input, dict);
   if (!built.ok) {
     return { ok: false, errors: built.errors };
   }
@@ -551,11 +559,14 @@ export function applyAddFirstDecision(params: {
  * R6-11: Build the post-creation notice for the first decision strictly from actual
  * journal verification status and allowed actions (never claiming members can sign when blocked/unreachable).
  */
-export function formatFirstDecisionNotice(params: {
-  decisionHash: Hex;
-  amountZat: string;
-  verify: JournalVerifyResult;
-}): { tone: 'success' | 'warn' | 'info'; text: string } {
+export function formatFirstDecisionNotice(
+  params: {
+    decisionHash: Hex;
+    amountZat: string;
+    verify: JournalVerifyResult;
+  },
+  dict: Dictionary = en
+): { tone: 'success' | 'warn' | 'info'; text: string } {
   const dShort = shortHex(params.decisionHash);
   const st = params.verify.state;
   const allowed = st?.allowed ?? [];
@@ -564,29 +575,47 @@ export function formatFirstDecisionNotice(params: {
       const eligible = st.verdict.eligibleMembers.length;
       return {
         tone: 'warn',
-        text: `Created first decision ${dShort} (${params.amountZat} zat). Quorum is unreachable on this milestone (${eligible} eligible for threshold ${st.verdict.threshold}) — signing is blocked.`,
+        text: translate(dict, 'firstDecision.unreachable', {
+          hash: dShort,
+          amount: params.amountZat,
+          eligible,
+          threshold: st.verdict.threshold,
+        }),
       };
     }
     return {
       tone: 'warn',
-      text: `Created first decision ${dShort} (${params.amountZat} zat). Payout is currently blocked — no signing actions are allowed.`,
+      text: translate(dict, 'firstDecision.blocked', {
+        hash: dShort,
+        amount: params.amountZat,
+      }),
     };
   }
   if (allowed.includes('endorse-rules') || st.status === 'rules-pending') {
     return {
       tone: 'success',
-      text: `Created first decision ${dShort} (${params.amountZat} zat). Committee members must endorse the rules before approvals count.`,
+      text: translate(dict, 'firstDecision.endorse', {
+        hash: dShort,
+        amount: params.amountZat,
+      }),
     };
   }
   if (allowed.includes('approve')) {
     return {
       tone: 'success',
-      text: `Created first decision ${dShort} (${params.amountZat} zat). Committee members can now sign.`,
+      text: translate(dict, 'firstDecision.sign', {
+        hash: dShort,
+        amount: params.amountZat,
+      }),
     };
   }
   return {
     tone: 'info',
-    text: `Created first decision ${dShort} (${params.amountZat} zat). Current status: ${st.status}.`,
+    text: translate(dict, 'firstDecision.status', {
+      hash: dShort,
+      amount: params.amountZat,
+      status: st.status,
+    }),
   };
 }
 

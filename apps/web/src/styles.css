@@ -170,6 +170,22 @@ code,
   gap: 8px;
 }
 
+/* LANGUAGE SWITCHER (EN | RU | ҚАЗ) */
+.lang-switcher {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.lang-btn {
+  padding: 3px 9px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
 /* BADGES & PILLS */
 .status-badge {
   display: inline-flex;
@@ -442,12 +458,14 @@ code,
   font-size: 12.5px;
   font-weight: 700;
   line-height: 1.25;
+  overflow-wrap: anywhere;
 }
 
 .step-detail {
   font-size: 11.5px;
   opacity: 0.9;
   line-height: 1.25;
+  overflow-wrap: anywhere;
 }
 
 .stepper-alert {
