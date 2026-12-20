@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,11 +10,13 @@ import {
   buildRequest,
   bytesToHexLower,
   decisionHash,
+  entryHash,
   exportBundle,
   hexToBytes,
   rulesHash,
   signDecision,
   verifyApproval,
+  ZERO_HASH,
 } from '@zgg/core';
 import type { Approval, Decision, JournalEntry, Rules } from '@zgg/core';
 
@@ -394,5 +396,302 @@ describe('zgg CLI — sign, keygen, demo-keys and usage', () => {
     const none = runCli([]);
     expect(none.status).toBe(2);
     expect(none.stderr).toContain('Usage:');
+  });
+});
+
+describe('zgg CLI — init and add-approval (multi-machine real mode)', () => {
+  type KeyFile = { memberId: string; secretKey: string; pubkey: string };
+
+  function keygenAs(id: string): KeyFile {
+    const res = runCli(['keygen', id]);
+    expect(res.status).toBe(0);
+    return JSON.parse(res.stdout) as KeyFile;
+  }
+
+  function signViaCli(decisionPath: string, keyPath: string, outName: string): string {
+    const res = runCli(['sign', decisionPath, '--key', keyPath]);
+    expect(res.status).toBe(0);
+    return tempFile(outName, res.stdout);
+  }
+
+  /** Builds a journal chain with valid hashes, allowing hand-picked payloads. */
+  function chainOf(specs: Array<{ type: string; payload: unknown; at?: string }>): JournalEntry[] {
+    let prev = ZERO_HASH;
+    return specs.map((spec, index) => {
+      const entry = {
+        seq: index,
+        prevHash: prev,
+        type: spec.type,
+        payload: spec.payload,
+        at: spec.at ?? AT,
+      } as JournalEntry;
+      prev = entryHash(entry);
+      return entry;
+    });
+  }
+
+  function realModeSetup(tag: string) {
+    const aliya = keygenAs('aliya');
+    const boris = keygenAs('boris');
+    const dana = keygenAs('dana');
+    const aliyaKeyPath = tempFile(`${tag}.aliya.key.json`, JSON.stringify(aliya, null, 2));
+    const borisKeyPath = tempFile(`${tag}.boris.key.json`, JSON.stringify(boris, null, 2));
+    const danaKeyPath = tempFile(`${tag}.dana.key.json`, JSON.stringify(dana, null, 2));
+    const realRules: Rules = {
+      version: 1,
+      grantId: 'cli-grant',
+      members: [
+        { id: 'aliya', name: 'Aliya (CLI)', pubkey: aliya.pubkey },
+        { id: 'boris', name: 'Boris (CLI)', pubkey: boris.pubkey },
+        { id: 'dana', name: 'Dana (CLI)', pubkey: dana.pubkey },
+      ],
+      threshold: 2,
+      recusals: [{ milestoneId: 'm1', memberId: 'aliya' }],
+    };
+    const realDecision: Decision = { ...decision, grantId: 'cli-grant', rulesHash: rulesHash(realRules) };
+    const rulesPath = tempFile(`${tag}.rules.json`, JSON.stringify(realRules, null, 2));
+    const decisionPath = tempFile(`${tag}.decision.json`, JSON.stringify(realDecision, null, 2));
+    const bundlePath = join(dir, `${tag}.bundle.json`);
+    return {
+      aliya,
+      boris,
+      dana,
+      aliyaKeyPath,
+      borisKeyPath,
+      danaKeyPath,
+      realRules,
+      realDecision,
+      rulesPath,
+      decisionPath,
+      bundlePath,
+    };
+  }
+
+  it('keygen x3 -> init -> sign x2 -> add-approval -> verify exits 0 with approval-only', () => {
+    const s = realModeSetup('happy');
+    const initRes = runCli([
+      'init',
+      '--rules',
+      s.rulesPath,
+      '--decision',
+      s.decisionPath,
+      '--out',
+      s.bundlePath,
+    ]);
+    expect(initRes.status).toBe(0);
+    expect(initRes.stdout).toContain(rulesHash(s.realRules));
+    const bundle = JSON.parse(readFileSync(s.bundlePath, 'utf8')) as {
+      v: number;
+      decisions: Decision[];
+      journal: JournalEntry[];
+      head: { seq: number; hash: string };
+    };
+    expect(bundle.v).toBe(1);
+    expect(bundle.decisions).toHaveLength(1);
+    expect(bundle.journal).toHaveLength(1);
+    expect(bundle.journal[0]!.type).toBe('rules-fixed');
+    expect(bundle.journal[0]!.at).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/);
+    expect(bundle.head).toEqual({ seq: 0, hash: entryHash(bundle.journal[0]!) });
+
+    const approvalBoris = signViaCli(s.decisionPath, s.borisKeyPath, 'happy.approval-boris.json');
+    const approvalDana = signViaCli(s.decisionPath, s.danaKeyPath, 'happy.approval-dana.json');
+    const bundle2Path = join(dir, 'happy.bundle2.json');
+    const addRes = runCli([
+      'add-approval',
+      s.bundlePath,
+      approvalBoris,
+      approvalDana,
+      '--out',
+      bundle2Path,
+    ]);
+    expect(addRes.status).toBe(0);
+    expect(addRes.stdout).toContain('2/2 counted');
+    expect(addRes.stdout).toContain(decisionHash(s.realDecision));
+    expect(addRes.stdout).toContain('verdict: approved');
+
+    const verifyRes = runCli(['verify', bundle2Path]);
+    expect(verifyRes.status).toBe(0);
+    expect(verifyRes.stdout).toContain('approval-only');
+    expect(verifyRes.stdout).toContain('verdict: approved');
+    expect(verifyRes.stdout).toContain(rulesHash(s.realRules));
+  });
+
+  it('refuses an approval signed by a key outside the rules: exit 1, nothing written', () => {
+    const s = realModeSetup('wrongkey');
+    expect(
+      runCli(['init', '--rules', s.rulesPath, '--decision', s.decisionPath, '--out', s.bundlePath])
+        .status
+    ).toBe(0);
+    const eve = keygenAs('eve');
+    const eveKeyPath = tempFile('wrongkey.eve.key.json', JSON.stringify(eve, null, 2));
+    const approvalEve = signViaCli(s.decisionPath, eveKeyPath, 'wrongkey.approval-eve.json');
+    const outPath = join(dir, 'wrongkey.never.json');
+    const res = runCli(['add-approval', s.bundlePath, approvalEve, '--out', outPath]);
+    expect(res.status).toBe(1);
+    expect(res.stderr).toContain('does not verify');
+    expectNoRawControls(res.stderr);
+    expect(existsSync(outPath)).toBe(false);
+  });
+
+  it('refuses an approval for a decision not in the bundle: exit 1, nothing written', () => {
+    const s = realModeSetup('unknown');
+    expect(
+      runCli(['init', '--rules', s.rulesPath, '--decision', s.decisionPath, '--out', s.bundlePath])
+        .status
+    ).toBe(0);
+    const other: Decision = { ...s.realDecision, amountZat: '1000001' };
+    const otherPath = tempFile('unknown.other-decision.json', JSON.stringify(other, null, 2));
+    const approvalOther = signViaCli(otherPath, s.borisKeyPath, 'unknown.approval-other.json');
+    const outPath = join(dir, 'unknown.never.json');
+    const res = runCli(['add-approval', s.bundlePath, approvalOther, '--out', outPath]);
+    expect(res.status).toBe(1);
+    expect(res.stderr).toContain('unknown decisionHash');
+    expect(existsSync(outPath)).toBe(false);
+  });
+
+  it('refuses an exact duplicate approval: exit 1, nothing written', () => {
+    const s = realModeSetup('dupexact');
+    const initRes = runCli([
+      'init',
+      '--rules',
+      s.rulesPath,
+      '--decision',
+      s.decisionPath,
+      '--out',
+      s.bundlePath,
+    ]);
+    expect(initRes.status, `stderr: ${initRes.stderr}`).toBe(0);
+    const approvalBoris = signViaCli(s.decisionPath, s.borisKeyPath, 'dupexact.approval-boris.json');
+    const bundle2Path = join(dir, 'dupexact.bundle2.json');
+    expect(
+      runCli(['add-approval', s.bundlePath, approvalBoris, '--out', bundle2Path]).status
+    ).toBe(0);
+    const outPath = join(dir, 'dupexact.never.json');
+    const res = runCli(['add-approval', bundle2Path, approvalBoris, '--out', outPath]);
+    expect(res.status).toBe(1);
+    expect(res.stderr).toContain('duplicate');
+    expect(existsSync(outPath)).toBe(false);
+  });
+
+  it('refuses to overwrite an existing --out for init and add-approval, and --out equal to the input', () => {
+    const s = realModeSetup('overwrite');
+    expect(
+      runCli(['init', '--rules', s.rulesPath, '--decision', s.decisionPath, '--out', s.bundlePath])
+        .status
+    ).toBe(0);
+    const again = runCli(['init', '--rules', s.rulesPath, '--decision', s.decisionPath, '--out', s.bundlePath]);
+    expect(again.status).toBe(2);
+    expect(again.stderr).toContain('refusing to overwrite');
+
+    const approvalBoris = signViaCli(s.decisionPath, s.borisKeyPath, 'overwrite.approval-boris.json');
+    const occupiedPath = tempFile('overwrite.occupied.json', 'occupied');
+    const addRes = runCli(['add-approval', s.bundlePath, approvalBoris, '--out', occupiedPath]);
+    expect(addRes.status).toBe(2);
+    expect(addRes.stderr).toContain('refusing to overwrite');
+    expect(readFileSync(occupiedPath, 'utf8')).toBe('occupied');
+
+    const sameAsInput = runCli(['add-approval', s.bundlePath, approvalBoris, '--out', s.bundlePath]);
+    expect(sameAsInput.status).toBe(2);
+    expect(sameAsInput.stderr).toContain('--out must be different');
+  });
+
+  it('refuses add-approval once a request is open: exit 1, nothing written', () => {
+    const s = realModeSetup('openreq');
+    const approvalAliya = signViaCli(s.decisionPath, s.aliyaKeyPath, 'openreq.approval-aliya.json');
+    const hash = decisionHash(s.realDecision);
+    const journal = chainOf([
+      { type: 'rules-fixed', payload: { rules: s.realRules } },
+      {
+        type: 'approval',
+        payload: signDecision(hash, 'boris', hexToBytes(s.boris.secretKey)),
+      },
+      {
+        type: 'approval',
+        payload: signDecision(hash, 'dana', hexToBytes(s.dana.secretKey)),
+      },
+      { type: 'request-opened', payload: { decisionHash: hash, uri: buildRequest(s.realDecision) } },
+    ]);
+    const openedPath = tempFile(
+      'openreq.opened.bundle.json',
+      JSON.stringify(exportBundle(journal, [s.realDecision]), null, 2)
+    );
+    const outPath = join(dir, 'openreq.never.json');
+    const res = runCli(['add-approval', openedPath, approvalAliya, '--out', outPath]);
+    expect(res.status).toBe(1);
+    expect(res.stderr).toContain('request is open');
+    expect(existsSync(outPath)).toBe(false);
+  });
+
+  it('verify exits 2 for demo:false non-hex txid and for an invalid at timestamp', () => {
+    const s = realModeSetup('structural');
+    const hash = decisionHash(s.realDecision);
+    const approveBoris = signDecision(hash, 'boris', hexToBytes(s.boris.secretKey));
+    const approveDana = signDecision(hash, 'dana', hexToBytes(s.dana.secretKey));
+
+    const badTxid = chainOf([
+      { type: 'rules-fixed', payload: { rules: s.realRules } },
+      { type: 'approval', payload: approveBoris },
+      { type: 'approval', payload: approveDana },
+      { type: 'request-opened', payload: { decisionHash: hash, uri: buildRequest(s.realDecision) } },
+      { type: 'paid-claimed', payload: { txid: 'not-a-txid', demo: false } },
+    ]);
+    const badTxidPath = tempFile(
+      'structural.bad-txid.bundle.json',
+      JSON.stringify(exportBundle(badTxid, [s.realDecision]), null, 2)
+    );
+    const txidRes = runCli(['verify', badTxidPath]);
+    expect(txidRes.status).toBe(2);
+    expect(txidRes.stdout).toContain('corrupt');
+    expect(txidRes.stdout).toContain('txid');
+
+    const badAt = chainOf([
+      { type: 'rules-fixed', payload: { rules: s.realRules } },
+      { type: 'approval', payload: approveBoris, at: '2026-02-30T00:00:00Z' },
+    ]);
+    const badAtPath = tempFile(
+      'structural.bad-at.bundle.json',
+      JSON.stringify(exportBundle(badAt, [s.realDecision]), null, 2)
+    );
+    const atRes = runCli(['verify', badAtPath]);
+    expect(atRes.status).toBe(2);
+    expect(atRes.stdout).toContain('corrupt');
+    expect(atRes.stdout).toContain('at must be');
+  });
+
+  it('init exits 2 on invalid rules and on a decision whose rulesHash mismatches', () => {
+    const s = realModeSetup('badinit');
+    const badRulesPath = tempFile(
+      'badinit.bad-rules.json',
+      JSON.stringify({ ...s.realRules, threshold: 9 }, null, 2)
+    );
+    const badRules = runCli([
+      'init',
+      '--rules',
+      badRulesPath,
+      '--decision',
+      s.decisionPath,
+      '--out',
+      join(dir, 'badinit.x1.json'),
+    ]);
+    expect(badRules.status).toBe(2);
+    expect(badRules.stderr).toContain('invalid rules');
+    expect(existsSync(join(dir, 'badinit.x1.json'))).toBe(false);
+
+    const wrongHashPath = tempFile(
+      'badinit.wrong-hash.json',
+      JSON.stringify({ ...s.realDecision, rulesHash: '0'.repeat(64) }, null, 2)
+    );
+    const wrongHash = runCli([
+      'init',
+      '--rules',
+      s.rulesPath,
+      '--decision',
+      wrongHashPath,
+      '--out',
+      join(dir, 'badinit.x2.json'),
+    ]);
+    expect(wrongHash.status).toBe(2);
+    expect(wrongHash.stderr).toContain('rulesHash');
+    expect(existsSync(join(dir, 'badinit.x2.json'))).toBe(false);
   });
 });

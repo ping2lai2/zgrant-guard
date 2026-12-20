@@ -100,6 +100,13 @@ describe('appendEntry and entryHash — structural rules', () => {
     expect(() => appendEntry(open, 'paid-claimed', { txid: 'x'.repeat(129), demo: true }, AT)).toThrow();
     expect(() => appendEntry(open, 'paid-claimed', { txid: 'tx', demo: 'yes' as unknown as boolean }, AT)).toThrow();
     expect(() => appendEntry(open, 'paid-claimed', { txid: 'tx' } as unknown as JournalPayloads['paid-claimed'], AT)).toThrow();
+    // demo:false requires a lowercase 64-hex Zcash txid.
+    expect(() => appendEntry(open, 'paid-claimed', { txid: 'not-a-txid', demo: false }, AT)).toThrow();
+    expect(() => appendEntry(open, 'paid-claimed', { txid: 'A'.repeat(64), demo: false }, AT)).toThrow();
+    expect(() => appendEntry(open, 'paid-claimed', { txid: 'a'.repeat(63), demo: false }, AT)).toThrow();
+    expect(() =>
+      appendEntry(open, 'paid-claimed', { txid: 'ab'.repeat(32), demo: false }, AT)
+    ).not.toThrow();
     expect(() => appendEntry(open, 'cancelled', { reason: '' }, AT)).toThrow();
     expect(() => appendEntry(open, 'cancelled', { reason: 'r'.repeat(201) }, AT)).toThrow();
     expect(() => appendEntry(open, 'cancelled', { reason: 'ok', extra: 1 } as unknown as JournalPayloads['cancelled'], AT)).toThrow();
@@ -125,6 +132,38 @@ describe('appendEntry and entryHash — structural rules', () => {
     expect(() => appendEntry(claimed, 'closed', { extra: true } as unknown as JournalPayloads['closed'], AT)).toThrow();
     expect(() => appendEntry(startJournal(), 'approval', approve('boris'), '')).toThrow();
     expect(() => appendEntry(startJournal(), 'approval', approve('boris'), 123 as unknown as string)).toThrow();
+  });
+
+  it('requires at to be an ISO-8601 UTC timestamp with a valid date', () => {
+    const journal = startJournal();
+    const badAts: unknown[] = [
+      '',
+      '2026-12-20',
+      '2026-12-20T00:00:00',
+      '2026-12-20T00:00:00z',
+      '2026-12-20T00:00:00+00:00',
+      '2026-12-20 00:00:00Z',
+      '2026-13-01T00:00:00Z',
+      '2026-02-30T00:00:00Z',
+      '2026-12-20T24:00:00Z',
+      '2026-12-20T00:00:00.1234Z',
+      123,
+      null,
+    ];
+    for (const at of badAts) {
+      expect(() => appendEntry(journal, 'approval', approve('boris'), at as string)).toThrow(/ISO-8601/);
+    }
+    const goodAts = [
+      '2026-12-20T00:00:00Z',
+      '2026-12-20T00:00:00.1Z',
+      '2026-12-20T00:00:00.12Z',
+      '2026-12-20T00:00:00.123Z',
+      '2026-02-28T23:59:59.999Z',
+      '2028-02-29T12:00:00Z',
+    ];
+    for (const at of goodAts) {
+      expect(() => appendEntry(journal, 'approval', approve('boris'), at)).not.toThrow();
+    }
   });
 
   it('enforces transition order and blocks bad transitions', () => {
@@ -394,6 +433,54 @@ describe('verifyJournal — status, invariants and semantics', () => {
     expect(noQuorumRes.errors.filter((e) => e.includes('quorum is not approved'))).toHaveLength(2);
     expect(noQuorumRes.state?.status).toBe('blocked');
     expect(noQuorumRes.state?.allowed).toEqual([]);
+  });
+
+  it('reports a bad at and a demo:false non-hex txid as structural errors (ok=false)', () => {
+    const chain = (specs: Array<{ type: string; payload: unknown; at?: string }>): JournalEntry[] => {
+      let prevHash: string = ZERO_HASH;
+      return specs.map((spec, index) => {
+        const entry = {
+          seq: index,
+          prevHash,
+          type: spec.type,
+          payload: spec.payload,
+          at: spec.at ?? AT,
+        } as unknown as JournalEntry;
+        prevHash = entryHash(entry);
+        return entry;
+      });
+    };
+    const badAt = chain([
+      { type: 'rules-fixed', payload: { rules } },
+      { type: 'approval', payload: approve('boris'), at: '2026-02-30T00:00:00Z' },
+    ]);
+    const badAtRes = verifyJournal(badAt, [decision]);
+    expect(badAtRes.ok).toBe(false);
+    expect(badAtRes.errors.join('\n')).toContain('at must be');
+
+    const badTxid = chain([
+      { type: 'rules-fixed', payload: { rules } },
+      { type: 'approval', payload: approve('boris') },
+      { type: 'approval', payload: approve('dana') },
+      { type: 'request-opened', payload: { decisionHash: decisionHash(decision), uri: decisionUri() } },
+      { type: 'paid-claimed', payload: { txid: 'not-a-txid', demo: false } },
+    ]);
+    const badTxidRes = verifyJournal(badTxid, [decision]);
+    expect(badTxidRes.ok).toBe(false);
+    expect(badTxidRes.state).toBeUndefined();
+    expect(badTxidRes.errors.join('\n')).toContain('txid');
+
+    const goodTxid = chain([
+      { type: 'rules-fixed', payload: { rules } },
+      { type: 'approval', payload: approve('boris') },
+      { type: 'approval', payload: approve('dana') },
+      { type: 'request-opened', payload: { decisionHash: decisionHash(decision), uri: decisionUri() } },
+      { type: 'paid-claimed', payload: { txid: 'ab'.repeat(32), demo: false } },
+    ]);
+    const goodTxidRes = verifyJournal(goodTxid, [decision]);
+    expect(goodTxidRes.ok).toBe(true);
+    expect(goodTxidRes.errors).toEqual([]);
+    expect(goodTxidRes.state?.status).toBe('sent-claimed');
   });
 
   it('treats structurally broken chains, seq gaps, and malformed shapes as structural (ok=false)', () => {
