@@ -1,6 +1,13 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -526,7 +533,7 @@ describe('zgg CLI — init and add-approval (multi-machine real mode)', () => {
     const addSigs = runCli(['add-approval', s.bundlePath, sigBoris, sigDana, '--out', bundle2Path]);
     expect(addSigs.status).toBe(0);
     expect(addSigs.stdout).toContain('2 rules-signature(s)');
-    expect(addSigs.stdout).toContain('rules endorsed: 2/2');
+    expect(addSigs.stdout).toContain('rules endorsed: 2 of 3 members (2 required)');
 
     // sign x2 approvals and append.
     const approvalBoris = signViaCli(s.decisionPath, s.borisKeyPath, 'happy.approval-boris.json');
@@ -551,7 +558,7 @@ describe('zgg CLI — init and add-approval (multi-machine real mode)', () => {
     expect(verifyRes.stdout).toContain('verdict: approved');
     expect(verifyRes.stdout).toContain(rulesHash(s.realRules));
 
-    // Approvals without any rules signatures: verify exits 1 (rules-pending).
+    // R6-1: approvals without any rules signatures are refused before writing anything.
     const noSigBundlePath = join(dir, 'happy.no-sigs.bundle.json');
     const noSigs = runCli([
       'add-approval',
@@ -561,11 +568,9 @@ describe('zgg CLI — init and add-approval (multi-machine real mode)', () => {
       '--out',
       noSigBundlePath,
     ]);
-    expect(noSigs.status).toBe(0);
-    const noSigVerify = runCli(['verify', noSigBundlePath]);
-    expect(noSigVerify.status).toBe(1);
-    expect(noSigVerify.stdout).toContain('state: rules-pending');
-    expect(noSigVerify.stdout).toContain('rules not endorsed: 0 of 2');
+    expect(noSigs.status).toBe(1);
+    expect(noSigs.stderr).toContain('must be endorsed first');
+    expect(existsSync(noSigBundlePath)).toBe(false);
   });
 
   it('sign-rules validates the rules and the key file and prints a RulesSignature JSON', () => {
@@ -695,10 +700,17 @@ describe('zgg CLI — init and add-approval (multi-machine real mode)', () => {
       s.bundlePath,
     ]);
     expect(initRes.status, `stderr: ${initRes.stderr}`).toBe(0);
+    // Endorse the rules first: a vote without endorsements is premature, not a duplicate (R6-1).
+    const sigBoris = signRulesViaCli(s.rulesPath, s.borisKeyPath, 'dupexact.sig-boris.json');
+    const sigDana = signRulesViaCli(s.rulesPath, s.danaKeyPath, 'dupexact.sig-dana.json');
+    const bundle1Path = join(dir, 'dupexact.bundle1.json');
+    expect(
+      runCli(['add-approval', s.bundlePath, sigBoris, sigDana, '--out', bundle1Path]).status
+    ).toBe(0);
     const approvalBoris = signViaCli(s.decisionPath, s.borisKeyPath, 'dupexact.approval-boris.json');
     const bundle2Path = join(dir, 'dupexact.bundle2.json');
     expect(
-      runCli(['add-approval', s.bundlePath, approvalBoris, '--out', bundle2Path]).status
+      runCli(['add-approval', bundle1Path, approvalBoris, '--out', bundle2Path]).status
     ).toBe(0);
     const outPath = join(dir, 'dupexact.never.json');
     const res = runCli(['add-approval', bundle2Path, approvalBoris, '--out', outPath]);
@@ -735,6 +747,14 @@ describe('zgg CLI — init and add-approval (multi-machine real mode)', () => {
     const hash = decisionHash(s.realDecision);
     const journal = chainOf([
       { type: 'rules-fixed', payload: { rules: s.realRules } },
+      {
+        type: 'rules-signature',
+        payload: signRules(rulesHash(s.realRules), 'boris', hexToBytes(s.boris.secretKey)),
+      },
+      {
+        type: 'rules-signature',
+        payload: signRules(rulesHash(s.realRules), 'dana', hexToBytes(s.dana.secretKey)),
+      },
       {
         type: 'approval',
         payload: signDecision(hash, 'boris', hexToBytes(s.boris.secretKey)),
@@ -827,5 +847,342 @@ describe('zgg CLI — init and add-approval (multi-machine real mode)', () => {
     expect(wrongHash.status).toBe(2);
     expect(wrongHash.stderr).toContain('rulesHash');
     expect(existsSync(join(dir, 'badinit.x2.json'))).toBe(false);
+  });
+
+  it('R6-1: premature approvals are refused until the rules are endorsed; resubmission counts in both argument orders', () => {
+    const s = realModeSetup('r6-1');
+    expect(
+      runCli(['init', '--rules', s.rulesPath, '--decision', s.decisionPath, '--out', s.bundlePath])
+        .status
+    ).toBe(0);
+
+    const approvalBoris = signViaCli(s.decisionPath, s.borisKeyPath, 'r6-1.approval-boris.json');
+    const approvalDana = signViaCli(s.decisionPath, s.danaKeyPath, 'r6-1.approval-dana.json');
+
+    // Approvals alone before any endorsement: refused, nothing written.
+    const outEarly = join(dir, 'r6-1.early.json');
+    const early = runCli(['add-approval', s.bundlePath, approvalBoris, approvalDana, '--out', outEarly]);
+    expect(early.status).toBe(1);
+    expect(early.stderr).toContain('must be endorsed first');
+    expect(early.stderr).toContain('r6-1.approval-boris.json');
+    expect(existsSync(outEarly)).toBe(false);
+
+    // A mixed batch that still falls short after its own endorsement is refused too.
+    const sigBoris = signRulesViaCli(s.rulesPath, s.borisKeyPath, 'r6-1.sig-boris.json');
+    const outMixed = join(dir, 'r6-1.mixed.json');
+    const mixed = runCli(['add-approval', s.bundlePath, approvalBoris, sigBoris, '--out', outMixed]);
+    expect(mixed.status).toBe(1);
+    expect(mixed.stderr).toContain('must be endorsed first');
+    expect(existsSync(outMixed)).toBe(false);
+
+    // Recused members' votes stay recorded but uncounted, as today.
+    const approvalAliya = signViaCli(s.decisionPath, s.aliyaKeyPath, 'r6-1.approval-aliya.json');
+    const outRecused = join(dir, 'r6-1.recused.json');
+    const recusedRes = runCli(['add-approval', s.bundlePath, approvalAliya, '--out', outRecused]);
+    expect(recusedRes.status).toBe(0);
+    expect(recusedRes.stdout).toContain('0/2 counted');
+
+    // Endorse the rules, then resubmit the same votes: counted.
+    const sigDana = signRulesViaCli(s.rulesPath, s.danaKeyPath, 'r6-1.sig-dana.json');
+    const bundle1 = join(dir, 'r6-1.bundle1.json');
+    const endorse = runCli(['add-approval', s.bundlePath, sigBoris, sigDana, '--out', bundle1]);
+    expect(endorse.status).toBe(0);
+    expect(endorse.stdout).toContain('rules endorsed: 2 of 3 members (2 required)');
+
+    const bundle2 = join(dir, 'r6-1.bundle2.json');
+    const resub = runCli(['add-approval', bundle1, approvalBoris, approvalDana, '--out', bundle2]);
+    expect(resub.status).toBe(0);
+    expect(resub.stdout).toContain('2/2 counted');
+    expect(resub.stdout).toContain('verdict: approved');
+    expect(runCli(['verify', bundle2]).status).toBe(0);
+
+    // One batch with approvals listed before the signatures: signatures are appended first.
+    const bundle3 = join(dir, 'r6-1.bundle3.json');
+    const mixedOk = runCli([
+      'add-approval',
+      s.bundlePath,
+      approvalBoris,
+      approvalDana,
+      sigBoris,
+      sigDana,
+      '--out',
+      bundle3,
+    ]);
+    expect(mixedOk.status).toBe(0);
+    expect(mixedOk.stdout).toContain('2/2 counted');
+    expect(mixedOk.stdout).toContain('2 rules-signature(s)');
+    expect(runCli(['verify', bundle3]).status).toBe(0);
+
+    // The same batch with the files in the reverse order.
+    const bundle4 = join(dir, 'r6-1.bundle4.json');
+    const mixedOk2 = runCli([
+      'add-approval',
+      s.bundlePath,
+      sigDana,
+      sigBoris,
+      approvalDana,
+      approvalBoris,
+      '--out',
+      bundle4,
+    ]);
+    expect(mixedOk2.status).toBe(0);
+    expect(mixedOk2.stdout).toContain('2/2 counted');
+    expect(runCli(['verify', bundle4]).status).toBe(0);
+  });
+
+  it('R6-2: init rejects a decision whose grantId mismatches the rules with exit 2 and no output, first or second decision', () => {
+    const s = realModeSetup('r6-2');
+    const badGrant: Decision = { ...s.realDecision, grantId: 'different' };
+    const badPath = tempFile('r6-2.bad-grant.json', JSON.stringify(badGrant, null, 2));
+
+    const out1 = join(dir, 'r6-2.x1.json');
+    const res1 = runCli([
+      'init',
+      '--rules',
+      s.rulesPath,
+      '--decision',
+      badPath,
+      '--decision',
+      s.decisionPath,
+      '--out',
+      out1,
+    ]);
+    expect(res1.status).toBe(2);
+    expect(res1.stderr).toContain('grantId');
+    expect(res1.stderr).toContain('r6-2.bad-grant.json');
+    expect(existsSync(out1)).toBe(false);
+
+    const out2 = join(dir, 'r6-2.x2.json');
+    const res2 = runCli([
+      'init',
+      '--rules',
+      s.rulesPath,
+      '--decision',
+      s.decisionPath,
+      '--decision',
+      badPath,
+      '--out',
+      out2,
+    ]);
+    expect(res2.status).toBe(2);
+    expect(res2.stderr).toContain('grantId');
+    expect(res2.stderr).toContain('r6-2.bad-grant.json');
+    expect(existsSync(out2)).toBe(false);
+  });
+
+  it('R6-3: refuses an approval whose decision belongs to an older rules period: exit 1, names the file, nothing written', () => {
+    const s = realModeSetup('r6-3');
+    const rulesB: Rules = { ...s.realRules, recusals: [] };
+    const decisionB: Decision = { ...s.realDecision, rulesHash: rulesHash(rulesB) };
+    let journal = appendEntry([], 'rules-fixed', { rules: s.realRules }, AT);
+    journal = appendEntry(
+      journal,
+      'rules-signature',
+      signRules(rulesHash(s.realRules), 'boris', hexToBytes(s.boris.secretKey)),
+      AT
+    );
+    journal = appendEntry(
+      journal,
+      'rules-signature',
+      signRules(rulesHash(s.realRules), 'dana', hexToBytes(s.dana.secretKey)),
+      AT
+    );
+    journal = appendEntry(journal, 'rules-fixed', { rules: rulesB }, AT);
+    journal = appendEntry(
+      journal,
+      'rules-signature',
+      signRules(rulesHash(rulesB), 'boris', hexToBytes(s.boris.secretKey)),
+      AT
+    );
+    journal = appendEntry(
+      journal,
+      'rules-signature',
+      signRules(rulesHash(rulesB), 'dana', hexToBytes(s.dana.secretKey)),
+      AT
+    );
+    const bundlePath = tempFile(
+      'r6-3.bundle.json',
+      JSON.stringify(exportBundle(journal, [s.realDecision, decisionB]), null, 2)
+    );
+
+    const approvalOld = signViaCli(s.decisionPath, s.borisKeyPath, 'r6-3.approval-old.json');
+    const out1 = join(dir, 'r6-3.never1.json');
+    const res1 = runCli(['add-approval', bundlePath, approvalOld, '--out', out1]);
+    expect(res1.status).toBe(1);
+    expect(res1.stderr).toContain('stale rules');
+    expect(res1.stderr).toContain('r6-3.approval-old.json');
+    expect(existsSync(out1)).toBe(false);
+
+    // A batch that also contains a valid approval must still write nothing.
+    const decisionBPath = tempFile('r6-3.decision-b.json', JSON.stringify(decisionB, null, 2));
+    const approvalNew = signViaCli(decisionBPath, s.borisKeyPath, 'r6-3.approval-new.json');
+    const out2 = join(dir, 'r6-3.never2.json');
+    const res2 = runCli(['add-approval', bundlePath, approvalNew, approvalOld, '--out', out2]);
+    expect(res2.status).toBe(1);
+    expect(res2.stderr).toContain('stale rules');
+    expect(existsSync(out2)).toBe(false);
+  });
+
+  it('R6-4: A-B-A rules round trip — fresh endorsements and votes in the latest period are accepted and verify exits 0', () => {
+    const newRules: Rules = {
+      ...rules,
+      recusals: [...rules.recusals, { milestoneId: 'm2', memberId: 'dana' }],
+    };
+    let aba = approvalOnlyJournal();
+    aba = appendEntry(aba, 'rules-fixed', { rules: newRules }, AT);
+    aba = appendEntry(aba, 'rules-fixed', { rules }, AT);
+    const abaPath = tempFile('r6-4.aba.bundle.json', JSON.stringify(exportBundle(aba, [decision])));
+
+    // The first fresh endorsement must not be an exact duplicate from the first A period.
+    const sigBoris = tempFile('r6-4.sig-boris.json', JSON.stringify(endorsement('boris'), null, 2));
+    const b1 = join(dir, 'r6-4.bundle1.json');
+    const res1 = runCli(['add-approval', abaPath, sigBoris, '--out', b1]);
+    expect(res1.status, `stderr: ${res1.stderr}`).toBe(0);
+    expect(res1.stdout).toContain('rules endorsed: 1 of 3 members (2 required)');
+
+    const sigDana = tempFile('r6-4.sig-dana.json', JSON.stringify(endorsement('dana'), null, 2));
+    const b2 = join(dir, 'r6-4.bundle2.json');
+    expect(runCli(['add-approval', b1, sigDana, '--out', b2]).status).toBe(0);
+
+    // Fresh votes for the same decision are not duplicates of the period-A votes.
+    const appB = tempFile('r6-4.approval-boris.json', JSON.stringify(approval('boris'), null, 2));
+    const appD = tempFile('r6-4.approval-dana.json', JSON.stringify(approval('dana'), null, 2));
+    const b3 = join(dir, 'r6-4.bundle3.json');
+    const res3 = runCli(['add-approval', b2, appB, appD, '--out', b3]);
+    expect(res3.status).toBe(0);
+    expect(res3.stdout).toContain('2/2 counted');
+    expect(runCli(['verify', b3]).status).toBe(0);
+  });
+
+  it('R6-5: refuses to append to an already blocked journal with the specific reasons; a newly recorded conflict is allowed and reported', () => {
+    const s = realModeSetup('r6-5');
+    // Structurally intact bundle whose aliya rules endorsement does not verify.
+    const badAliya = signRules(rulesHash(s.realRules), 'aliya', hexToBytes(s.boris.secretKey));
+    let blockedJournal = appendEntry([], 'rules-fixed', { rules: s.realRules }, AT);
+    blockedJournal = appendEntry(blockedJournal, 'rules-signature', badAliya, AT);
+    const blockedPath = tempFile(
+      'r6-5.blocked.bundle.json',
+      JSON.stringify(exportBundle(blockedJournal, [s.realDecision]), null, 2)
+    );
+
+    const sigBoris = signRulesViaCli(s.rulesPath, s.borisKeyPath, 'r6-5.sig-boris.json');
+    const out1 = join(dir, 'r6-5.never1.json');
+    const res1 = runCli(['add-approval', blockedPath, sigBoris, '--out', out1]);
+    expect(res1.status).toBe(1);
+    expect(res1.stderr).toContain('blocked');
+    expect(res1.stderr).toContain('signature does not verify for member aliya');
+    expect(existsSync(out1)).toBe(false);
+
+    // A newly recorded legitimate conflict: written and reported, exit 0.
+    const second: Decision = { ...s.realDecision, amountZat: '2000001' };
+    const secondPath = tempFile('r6-5.decision2.json', JSON.stringify(second, null, 2));
+    const bundle0 = join(dir, 'r6-5.bundle0.json');
+    expect(
+      runCli([
+        'init',
+        '--rules',
+        s.rulesPath,
+        '--decision',
+        s.decisionPath,
+        '--decision',
+        secondPath,
+        '--out',
+        bundle0,
+      ]).status
+    ).toBe(0);
+    const sigDana = signRulesViaCli(s.rulesPath, s.danaKeyPath, 'r6-5.sig-dana.json');
+    const bundle1 = join(dir, 'r6-5.bundle1.json');
+    expect(runCli(['add-approval', bundle0, sigBoris, sigDana, '--out', bundle1]).status).toBe(0);
+    const appB1 = signViaCli(s.decisionPath, s.borisKeyPath, 'r6-5.approval-b1.json');
+    const appD1 = signViaCli(s.decisionPath, s.danaKeyPath, 'r6-5.approval-d1.json');
+    const bundle2 = join(dir, 'r6-5.bundle2.json');
+    expect(runCli(['add-approval', bundle1, appB1, appD1, '--out', bundle2]).status).toBe(0);
+    const appB2 = signViaCli(secondPath, s.borisKeyPath, 'r6-5.approval-b2.json');
+    const appD2 = signViaCli(secondPath, s.danaKeyPath, 'r6-5.approval-d2.json');
+    const bundle3 = join(dir, 'r6-5.bundle3.json');
+    const conflictRes = runCli(['add-approval', bundle2, appB2, appD2, '--out', bundle3]);
+    expect(conflictRes.status).toBe(0);
+    expect(conflictRes.stdout).toContain('verdict: conflict');
+    expect(conflictRes.stdout).toContain('state: blocked');
+    expect(existsSync(bundle3)).toBe(true);
+    const verifyConflict = runCli(['verify', bundle3]);
+    expect(verifyConflict.status).toBe(1);
+    expect(verifyConflict.stdout).toContain('blocked');
+  });
+
+  it('R6-6: a file created between the existence check and the write is not overwritten (EEXIST): exit 2', () => {
+    const s = realModeSetup('r6-6');
+    // A dangling symlink passes existsSync but makes the exclusive write fail with EEXIST,
+    // exercising the same code path as a second writer winning the race.
+    const target1 = join(dir, 'r6-6.target1.json');
+    const link1 = join(dir, 'r6-6.init-out.json');
+    symlinkSync(target1, link1);
+    const initRes = runCli(['init', '--rules', s.rulesPath, '--decision', s.decisionPath, '--out', link1]);
+    expect(initRes.status).toBe(2);
+    expect(initRes.stderr).toContain('refusing to overwrite');
+    expect(existsSync(target1)).toBe(false);
+
+    expect(
+      runCli(['init', '--rules', s.rulesPath, '--decision', s.decisionPath, '--out', s.bundlePath])
+        .status
+    ).toBe(0);
+    const sigBoris = signRulesViaCli(s.rulesPath, s.borisKeyPath, 'r6-6.sig-boris.json');
+    const target2 = join(dir, 'r6-6.target2.json');
+    const link2 = join(dir, 'r6-6.add-out.json');
+    symlinkSync(target2, link2);
+    const addRes = runCli(['add-approval', s.bundlePath, sigBoris, '--out', link2]);
+    expect(addRes.status).toBe(2);
+    expect(addRes.stderr).toContain('refusing to overwrite');
+    expect(existsSync(target2)).toBe(false);
+  });
+
+  it('R6-13: endorsement summary separates member counts from the required threshold', () => {
+    const s = realModeSetup('r6-13');
+    expect(
+      runCli(['init', '--rules', s.rulesPath, '--decision', s.decisionPath, '--out', s.bundlePath])
+        .status
+    ).toBe(0);
+    const sigA = signRulesViaCli(s.rulesPath, s.aliyaKeyPath, 'r6-13.sig-aliya.json');
+    const sigB = signRulesViaCli(s.rulesPath, s.borisKeyPath, 'r6-13.sig-boris.json');
+    const sigD = signRulesViaCli(s.rulesPath, s.danaKeyPath, 'r6-13.sig-dana.json');
+    const outPath = join(dir, 'r6-13.bundle1.json');
+    const res = runCli(['add-approval', s.bundlePath, sigA, sigB, sigD, '--out', outPath]);
+    expect(res.status).toBe(0);
+    expect(res.stdout).toContain('rules endorsed: 3 of 3 members (2 required)');
+  });
+});
+
+describe('zgg CLI — rules-hash', () => {
+  it('prints only the 64-hex rulesHash of a valid rules file and exits 0', () => {
+    const rulesPath = fileURLToPath(new URL('../fixtures/demo/rules.json', import.meta.url));
+    const res = runCli(['rules-hash', rulesPath]);
+    expect(res.status).toBe(0);
+    expect(res.stdout).toBe('a3c41a6747a21e1995f406c7d015df1bd5f3ce7efd7cbfecd7c10507e3de1ff4\n');
+    expect(res.stdout.trim()).toBe(rulesHash(rules));
+    expect(res.stderr).toBe('');
+  });
+
+  it('exits 2 on invalid, malformed or unreadable rules and on wrong usage', () => {
+    const badRulesPath = tempFile('ruleshash.bad-rules.json', JSON.stringify({ ...rules, threshold: 9 }));
+    const badRules = runCli(['rules-hash', badRulesPath]);
+    expect(badRules.status).toBe(2);
+    expect(badRules.stderr).toContain('invalid rules');
+    expect(badRules.stdout).toBe('');
+
+    const malformedPath = tempFile('ruleshash.malformed.json', '{not valid json');
+    const malformed = runCli(['rules-hash', malformedPath]);
+    expect(malformed.status).toBe(2);
+    expect(malformed.stderr).toContain('invalid rules JSON');
+    expect(malformed.stdout).toBe('');
+
+    const missing = runCli(['rules-hash', join(dir, 'ruleshash.missing.json')]);
+    expect(missing.status).toBe(2);
+    expect(missing.stderr).toContain('cannot read');
+    expect(missing.stdout).toBe('');
+
+    const noArgs = runCli(['rules-hash']);
+    expect(noArgs.status).toBe(2);
+    expect(noArgs.stderr).toContain('Usage:');
+    expect(noArgs.stdout).toBe('');
   });
 });
