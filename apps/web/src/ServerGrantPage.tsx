@@ -1164,6 +1164,7 @@ export function ServerGrantPage({
         role: effectiveRole,
         status: state?.status,
         isDemoMode: false,
+        isServerGrant: true,
         needsFirstDecision,
         isRulesPending,
         hasLoadedKey: Boolean(loadedKey),
@@ -1574,6 +1575,7 @@ export function ServerGrantPage({
                 needsFirstDecision={needsFirstDecision}
                 activeEntry={activeEntry}
                 decisionEntries={decisionEntries}
+                isServerGrant
                 onExportBundle={handleExportBundle}
                 onSelectVersion={setSelectedHash}
                 t={t}

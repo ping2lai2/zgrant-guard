@@ -18,7 +18,7 @@ import type { Key } from './i18n/en.ts';
 import type { I18nArgs } from './i18n/index.ts';
 import type { EntryRole } from './ui-prefs.ts';
 import type { StepId } from './ux-guidance.ts';
-import { formatTaz } from './grant-flow.ts';
+import { formatTaz, isDemoModeRules } from './grant-flow.ts';
 import {
   AlertTriangleIcon,
   CheckCircleIcon,
@@ -110,6 +110,9 @@ export interface RoleNextStepInput {
   role: Exclude<EntryRole, 'demo'>;
   status?: PayoutStatus;
   isDemoMode: boolean;
+  /** True on a server-backed grant page: changes sync to the shared grant, so
+   *  next-step hints must not ask to send/export the grant file. */
+  isServerGrant?: boolean;
   needsFirstDecision: boolean;
   isRulesPending: boolean;
   hasLoadedKey: boolean;
@@ -156,22 +159,29 @@ export function buildRoleNextStepText(input: RoleNextStepInput, t: TranslateFn):
     }
 
     case 'member': {
+      const srv = Boolean(input.isServerGrant);
       if (input.status === 'blocked') {
         return `${prefix}${t('next.role.member.blocked')}`;
       }
       if (!input.hasLoadedKey || !input.loadedMemberId) {
-        return `${prefix}${t('next.role.member.loadKey')}`;
+        return `${prefix}${t(srv ? 'srvNext.member.loadKey' : 'next.role.member.loadKey')}`;
       }
       if (!input.loadedKeyMatchesGrant) {
-        return `${prefix}${t('next.role.member.openMatchingGrant', {
-          id: input.loadedMemberId,
-        })}`;
+        if (input.isDemoMode) {
+          return `${prefix}${t('next.role.member.demoKeyShare')}`;
+        }
+        return `${prefix}${t(
+          srv ? 'srvNext.member.openMatchingGrant' : 'next.role.member.openMatchingGrant',
+          {
+            id: input.loadedMemberId,
+          }
+        )}`;
       }
       if (input.isRulesPending) {
         if (input.memberAlreadyEndorsed) {
-          return `${prefix}${t('next.role.member.sendNext')}`;
+          return `${prefix}${t(srv ? 'srvNext.member.sendNext' : 'next.role.member.sendNext')}`;
         }
-        return `${prefix}${t('next.role.member.endorse', {
+        return `${prefix}${t(srv ? 'srvNext.member.endorse' : 'next.role.member.endorse', {
           action: t('myKey.endorseRulesAs', { id: input.loadedMemberId }),
         })}`;
       }
@@ -180,16 +190,16 @@ export function buildRoleNextStepText(input: RoleNextStepInput, t: TranslateFn):
       }
       if (input.status === 'voting') {
         if (input.memberIsRecused) {
-          return `${prefix}${t('next.role.member.recused')}`;
+          return `${prefix}${t(srv ? 'srvNext.member.recused' : 'next.role.member.recused')}`;
         }
         if (input.memberAlreadyApproved) {
-          return `${prefix}${t('next.role.member.sendNext')}`;
+          return `${prefix}${t(srv ? 'srvNext.member.sendNext' : 'next.role.member.sendNext')}`;
         }
-        return `${prefix}${t('next.role.member.approve', {
+        return `${prefix}${t(srv ? 'srvNext.member.approve' : 'next.role.member.approve', {
           action: t('myKey.approveDecisionAs', { id: input.loadedMemberId }),
         })}`;
       }
-      return `${prefix}${t('next.role.member.done')}`;
+      return `${prefix}${t(srv ? 'srvNext.member.done' : 'next.role.member.done')}`;
     }
 
     case 'treasurer': {
@@ -646,6 +656,8 @@ export interface MemberViewProps {
   activeEntry: CoordinatorDecisionEntry | null;
   decisionEntries: CoordinatorDecisionEntry[];
   committeeKeyPanelNode: ReactNode;
+  /** True on a server-backed grant page: no "pass the grant file along" copy. */
+  isServerGrant?: boolean;
   onOpenGrantFile?: () => void;
   onExportBundle: () => void;
   onSelectVersion: (hash: Hex) => void;
@@ -665,6 +677,7 @@ export function MemberView({
   activeEntry,
   decisionEntries,
   committeeKeyPanelNode,
+  isServerGrant,
   onOpenGrantFile,
   onExportBundle,
   onSelectVersion,
@@ -672,15 +685,19 @@ export function MemberView({
 }: MemberViewProps) {
   const nameById = new Map(rules.members.map((m) => [m.id, memberShortName(m.name)]));
   const recusedSet = new Set(recusedMemberIds);
+  const endorsedSet = new Set(endorsedMemberIds);
+  const approvedSet = new Set(countedApproverIds);
   const endorsedNames = endorsedMemberIds.map((id) => nameById.get(id) ?? id);
   const approvedNames = countedApproverIds.map((id) => nameById.get(id) ?? id);
   const recusedNames = recusedMemberIds.map((id) => nameById.get(id) ?? id);
+  const isDemo = isDemoModeRules(rules);
   const isSelfRecused = Boolean(
     loadedMemberId && loadedKeyMatchesGrant && recusedSet.has(loadedMemberId)
   );
   const isSelfEligible = Boolean(
     loadedMemberId && loadedKeyMatchesGrant && !recusedSet.has(loadedMemberId)
   );
+  const hasUnmatchedKey = Boolean(loadedMemberId && !loadedKeyMatchesGrant);
 
   return (
     <Card padding="lg" data-testid="role-view-member">
@@ -700,7 +717,7 @@ export function MemberView({
               {t('roleView.member.heading')}
             </Title>
             <Text size="sm" c="dimmed">
-              {t('roleView.member.helper')}
+              {t(isServerGrant ? 'srvMember.helper' : 'roleView.member.helper')}
             </Text>
           </Stack>
           <Group gap="xs" wrap="wrap">
@@ -722,7 +739,7 @@ export function MemberView({
               data-testid="member-export-grant-btn"
               onClick={onExportBundle}
             >
-              {t('roleView.member.exportToPassAlong')}
+              {t(isServerGrant ? 'srvMember.exportLabel' : 'roleView.member.exportToPassAlong')}
             </Button>
           </Group>
         </Group>
@@ -786,11 +803,17 @@ export function MemberView({
                   })}
                 </Text>
               </Alert>
-            ) : (
+            ) : hasUnmatchedKey && !isDemo ? (
+              <Text size="xs" c="dimmed">
+                {t(isServerGrant ? 'srvMember.keyNotInGrant' : 'next.role.member.openMatchingGrant', {
+                  id: loadedMemberId ?? '',
+                })}
+              </Text>
+            ) : !hasUnmatchedKey ? (
               <Text size="xs" c="dimmed">
                 {t('roleView.member.loadKeyToCheck')}
               </Text>
-            )}
+            ) : null}
           </div>
 
           {needsFirstDecision || !activeEntry ? (
@@ -829,6 +852,23 @@ export function MemberView({
                   </dd>
                 </div>
                 <div className="zgg-kv-row">
+                  <dt>{t('roleView.member.committeeLabel')}</dt>
+                  <dd data-testid="member-committee-roster">
+                    {rules.members
+                      .map((member) => {
+                        const status = recusedSet.has(member.id)
+                          ? t('committee.recusedPill', { milestone: milestoneId })
+                          : approvedSet.has(member.id)
+                            ? t('committee.approvedPill')
+                            : endorsedSet.has(member.id)
+                              ? t('committee.endorsedPill')
+                              : t('roleView.coordinator.pendingPill');
+                        return `${nameById.get(member.id) ?? member.id} — ${status}`;
+                      })
+                      .join(', ')}
+                  </dd>
+                </div>
+                <div className="zgg-kv-row">
                   <dt>{t('roleView.member.whoSignedLabel')}</dt>
                   <dd>
                     {approvedNames.length > 0
@@ -844,13 +884,20 @@ export function MemberView({
                 </div>
                 <div className="zgg-kv-row">
                   <dt>{t('roleView.member.myStatusLabel')}</dt>
-                  <dd>
+                  <dd data-testid="member-my-status">
+                    {isSelfRecused
+                      ? t('roleView.member.selfRecused')
+                      : isSelfEligible
+                        ? t('roleView.member.selfEligible')
+                        : t('roleView.member.selfNoKey')}
+                  </dd>
+                </div>
+                <div className="zgg-kv-row">
+                  <dt>{t('roleView.member.recusalsLabel')}</dt>
+                  <dd data-testid="member-recusals-list">
                     {recusedNames.length > 0
-                      ? t('roleView.member.recusedOthers', {
-                          milestone: milestoneId,
-                          names: recusedNames.join(', '),
-                        })
-                      : t('roleView.member.noRecused', { milestone: milestoneId })}
+                      ? recusedNames.join(', ')
+                      : t('roleView.member.recusalsNone')}
                   </dd>
                 </div>
               </dl>

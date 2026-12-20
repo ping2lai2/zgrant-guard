@@ -114,6 +114,11 @@ export function CommitteeKeyPanel({
       })
     : null;
 
+  // In demo mode every rule uses public DEMO fixture keys, so a locally created
+  // (or otherwise non-matching) key is expected and normal — explain it once,
+  // calmly, instead of repeating the "key does not match" inspection errors.
+  const demoKeyNotice = isDemoMode && Boolean(loadedKey && keyMatch && !keyMatch.ok);
+
   const canOneClickAction = Boolean(
     loadedKey &&
       keyMatch?.ok &&
@@ -122,19 +127,21 @@ export function CommitteeKeyPanel({
 
   const oneClickDisabledReason = !loadedKey
     ? null
-    : keyMatch && !keyMatch.ok
-      ? formatOwnKeyInspectionError(keyMatch.code, keyMatch.reason, dict).message
-      : isRulesPending
-        ? alreadyEndorsed
-          ? t('myKey.alreadyEndorsed', { id: loadedKey.memberId })
-          : !canEndorseRules
-            ? endorseDisabledReason
-            : null
-        : alreadyApproved
-          ? t('myKey.alreadyApproved', { id: loadedKey.memberId })
-          : !canApprove
-            ? signDisabledReason
-            : null;
+    : demoKeyNotice
+      ? null
+      : keyMatch && !keyMatch.ok
+        ? formatOwnKeyInspectionError(keyMatch.code, keyMatch.reason, dict).message
+        : isRulesPending
+          ? alreadyEndorsed
+            ? t('myKey.alreadyEndorsed', { id: loadedKey.memberId })
+            : !canEndorseRules
+              ? endorseDisabledReason
+              : null
+          : alreadyApproved
+            ? t('myKey.alreadyApproved', { id: loadedKey.memberId })
+            : !canApprove
+              ? signDisabledReason
+              : null;
 
   function handleCreateSubmit(e: FormEvent) {
     e.preventDefault();
@@ -306,14 +313,21 @@ export function CommitteeKeyPanel({
                 </Text>
               ) : (
                 <Stack gap={4} data-testid="my-key-mismatch-alert">
-                  <Text size="xs">
-                    {keyMatch
-                      ? formatOwnKeyInspectionError(keyMatch.code, keyMatch.reason, dict).message
-                      : ''}
-                  </Text>
-                  <Text size="xs" c="dimmed">
-                    {t('myKey.notRegisteredWarning', { id: loadedKey.memberId })}
-                  </Text>
+                  {demoKeyNotice ? (
+                    <Text size="xs">{t('myKey.demoNotInGrant')}</Text>
+                  ) : (
+                    <>
+                      <Text size="xs">
+                        {keyMatch
+                          ? formatOwnKeyInspectionError(keyMatch.code, keyMatch.reason, dict)
+                              .message
+                          : ''}
+                      </Text>
+                      <Text size="xs" c="dimmed">
+                        {t('myKey.notRegisteredWarning', { id: loadedKey.memberId })}
+                      </Text>
+                    </>
+                  )}
                 </Stack>
               )}
             </Alert>

@@ -656,6 +656,15 @@ describe('Server-backed UI views: member isolation, role chooser, landing, draft
     expect(borisHtml).toContain('You (boris) are eligible to vote on m1');
     expect(borisHtml).toContain('Export bundle.json');
 
+    // Server-mode copy: the member view and next-step hints never ask to
+    // send/export the grant file to the next person — changes sync live.
+    expect(borisHtml).toContain('Download grant backup');
+    expect(borisHtml).not.toContain('Export grant file to pass along');
+    expect(borisHtml).toContain('saved to the shared grant and others see it live');
+    expect(borisHtml).not.toContain('send the grant file to the next person');
+    expect(borisHtml).toContain('data-testid="member-my-status"');
+    expect(borisHtml).toContain('data-testid="member-committee-roster"');
+
     // NO other member's signing buttons and NO demo buttons
     expect(borisHtml).not.toContain('Approve this decision as dana');
     expect(borisHtml).not.toContain('Approve this decision as aliya');
@@ -698,6 +707,9 @@ describe('Server-backed UI views: member isolation, role chooser, landing, draft
     );
     expect(aliyaHtml).toContain('You are: Committee member — aliya');
     expect(aliyaHtml).toContain('You (aliya) are recused on m1');
+    // Server-mode recusal hint does not ask to send the grant file onward.
+    expect(aliyaHtml).toContain('no signature is needed from you');
+    expect(aliyaHtml).not.toContain('send the grant file to eligible committee members');
     expect(aliyaHtml).not.toContain('Approve this decision as boris');
     expect(aliyaHtml).not.toContain('Approve this decision as dana');
     expect(aliyaHtml).not.toContain(aliyaKey.key.secretKey);

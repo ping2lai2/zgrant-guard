@@ -562,6 +562,58 @@ describe('In-browser committee keys', () => {
     expect(mismatchHtml).not.toContain(wrongBoris.key.secretKey);
   });
 
+  it('M1: in demo mode a non-matching key shows ONE calm explanation instead of duplicate mismatch warnings', () => {
+    // A freshly created key never matches the demo grant's public DEMO keys.
+    const freshBoris = generateCommitteeKey('boris');
+    expect(freshBoris.ok).toBe(true);
+    if (!freshBoris.ok) return;
+
+    const t = (key: Key, args?: I18nArgs) => translate(DICTIONARIES.en, key, args);
+    const html = renderToStaticMarkup(
+      <MantineProvider theme={zggTheme} cssVariablesResolver={zggCssVariablesResolver}>
+        <CommitteeKeyPanel
+          loadedKey={freshBoris.key}
+          justCreated={true}
+          rememberOnDevice={false}
+          currentRules={DEMO_RULES}
+          isRulesPending={false}
+          canEndorseRules={false}
+          canApprove={true}
+          alreadyEndorsed={false}
+          alreadyApproved={false}
+          signDisabledReason={null}
+          endorseDisabledReason={null}
+          isDemoMode={true}
+          panelError={null}
+          panelSuccess={null}
+          onCreateKey={() => {}}
+          onLoadKeyFile={() => {}}
+          onLoadPastedKey={() => true}
+          onDownloadKey={() => {}}
+          onToggleRemember={() => {}}
+          onForgetKey={() => {}}
+          onOneClickSign={() => {}}
+          t={t}
+          dict={DICTIONARIES.en}
+        />
+      </MantineProvider>
+    );
+
+    const calm =
+      'This key is not in the current grant (the demo uses public DEMO keys). Send your public key to the coordinator, or open your grant link.';
+    expect(html).toContain('data-testid="my-key-mismatch-alert"');
+    expect(html.split(calm).length - 1).toBe(1);
+    // No inspection error, no "not registered" warning, no repeated reason line.
+    expect(html).not.toContain('verify you pasted the right key');
+    expect(html).not.toContain('not registered in the active grant rules');
+    expect(html).not.toContain('data-testid="my-key-action-reason"');
+    // The one-click action stays disabled for a key that cannot sign this grant.
+    const actionBtnTag =
+      html.match(/<button[^>]*data-testid="my-key-action-btn"[^>]*>/)?.[0] ?? '';
+    expect(actionBtnTag).toContain('disabled=""');
+    expect(html).not.toContain(freshBoris.key.secretKey);
+  });
+
   it('renders My committee key panel in en, ru, and kk', () => {
     const initial = createInitialDemoData();
     const expectedByLang: Record<Lang, string[]> = {
