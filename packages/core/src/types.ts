@@ -5,7 +5,7 @@
 export type Hex = string;
 
 // ---------------------------------------------------------------------------
-// Rules and decisions (PROJECT.md §3)
+// Rules and decisions
 // ---------------------------------------------------------------------------
 export interface Member {
   id: string; // [a-z0-9-]{1,32}, unique
@@ -53,7 +53,7 @@ export interface Approval {
 }
 
 // ---------------------------------------------------------------------------
-// Quorum evaluation (ARCHITECTURE.md §4) — implemented in quorum.ts (T1)
+// Quorum evaluation — implemented in quorum.ts
 // ---------------------------------------------------------------------------
 export type VoteStatus =
   | 'counted' // valid, eligible, first vote of this member for this decision
@@ -91,7 +91,7 @@ export interface Verdict {
 }
 
 // ---------------------------------------------------------------------------
-// Diff — diff.ts (T1)
+// Diff — diff.ts
 // ---------------------------------------------------------------------------
 export interface FieldDiff {
   field: keyof Decision;
@@ -100,7 +100,7 @@ export interface FieldDiff {
 }
 
 // ---------------------------------------------------------------------------
-// Payment request — payment.ts (T2)
+// Payment request — payment.ts
 // ---------------------------------------------------------------------------
 export type ReconcileProblem =
   | 'uri-invalid' // parser reported any issue, empty segment, duplicate param
@@ -131,7 +131,7 @@ export interface WalletMemoResult {
 }
 
 // ---------------------------------------------------------------------------
-// Journal (ARCHITECTURE.md §5) — journal.ts (T3)
+// Journal — journal.ts
 // ---------------------------------------------------------------------------
 export interface JournalPayloads {
   'rules-fixed': { rules: Rules };
@@ -189,7 +189,7 @@ export interface JournalVerifyResult {
 }
 
 // ---------------------------------------------------------------------------
-// Bundle (ARCHITECTURE.md §3, §6) — bundle.ts (T3)
+// Bundle — bundle.ts
 // ---------------------------------------------------------------------------
 export interface Bundle {
   v: 1;
@@ -213,32 +213,32 @@ export interface BundleVerifyResult {
 // T4 may stub these until the real modules are merged.
 // ---------------------------------------------------------------------------
 export interface CoreApi {
-  // canon.ts (T0)
+  // canon.ts
   canonicalJson(value: unknown): string;
   sha256Hex(data: Uint8Array | string): Hex;
   rulesHash(rules: Rules): Hex;
   decisionHash(decision: Decision): Hex;
   parseStrictJson(text: string): unknown;
-  // validate.ts (T0)
+  // validate.ts
   validateRules(value: unknown): ValidationResult<Rules>;
   validateDecision(value: unknown, rules?: Rules): ValidationResult<Decision>;
   formatPaymentMemo(grantId: string, milestoneId: string, fingerprint: Hex, text: string): string;
-  // sign.ts (T1)
+  // sign.ts
   signDecision(decisionHash: Hex, memberId: string, secretKey: Uint8Array): Approval;
   verifyApproval(approval: Approval, rules: Rules): boolean;
   // Contract v2 (K1)
   signRules(rulesHash: Hex, memberId: string, secretKey: Uint8Array): RulesSignature;
   verifyRulesSignature(signature: RulesSignature, rules: Rules): boolean; // key registered in `rules`, strict ed25519
-  // quorum.ts (T1)
+  // quorum.ts
   evaluate(rules: Rules, decisions: Decision[], approvals: Approval[]): Verdict;
-  // diff.ts (T1)
+  // diff.ts
   diffDecisions(before: Decision, after: Decision): FieldDiff[];
-  // payment.ts (T2)
+  // payment.ts
   paymentMemo(decision: Decision): string;
   buildRequest(decision: Decision): string;
   reconcile(uri: string, decision: Decision): ReconcileResult;
   checkWalletMemo(text: string, decision: Decision): WalletMemoResult;
-  // journal.ts (T3)
+  // journal.ts
   appendEntry<K extends JournalEntryType>(
     journal: JournalEntry[],
     type: K,
@@ -249,7 +249,7 @@ export interface CoreApi {
   // unless ok && state.status === 'request-open' with no errors.
   entryHash(entry: JournalEntry): Hex;
   verifyJournal(journal: JournalEntry[], decisions: Decision[]): JournalVerifyResult;
-  // bundle.ts (T3)
+  // bundle.ts
   exportBundle(journal: JournalEntry[], decisions: Decision[]): Bundle;
   verifyBundle(input: string, opts?: { expectRules?: Hex }): BundleVerifyResult;
 }

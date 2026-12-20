@@ -1,4 +1,4 @@
-// T1 (dsh): field-by-field difference of two decisions.
+// field-by-field difference of two decisions.
 import type { Decision, FieldDiff } from './types.ts';
 
 const FIELDS: (keyof Decision)[] = [

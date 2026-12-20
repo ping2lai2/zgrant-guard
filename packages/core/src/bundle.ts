@@ -1,4 +1,4 @@
-// T3 (dsh): bundle export and verification (ARCHITECTURE.md §6).
+// bundle export and verification.
 import { isHex, parseStrictJson, rulesHash as computeRulesHash } from './canon.ts';
 import { endorsementSummary, entryHash, verifyJournal } from './journal.ts';
 import { validateRules } from './validate.ts';

@@ -3005,7 +3005,7 @@ function AppContent({ onGoHome }: { onGoHome?: () => void } = {}) {
         return;
       }
       const head = computeJournalHead(nextJournal);
-      // Persist FIRST via single persist path — only show link/QR after write succeeds (ARCHITECTURE.md §5).
+      // Persist FIRST via single persist path — only show link/QR after write succeeds.
       const saved = persistMutation(
         { journal: nextJournal, decisions: data.decisions, head },
         { suppressNotice: true }

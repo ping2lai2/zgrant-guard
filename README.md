@@ -8,7 +8,7 @@ Guard builds a payment request only for a decision that reached the committee's 
 
 ![ZGrant Guard: committee, treasurer and recipient/auditor roles](apps/web/screenshots/hero.png)
 
-## Judge check in 30 seconds
+## Verify in 30 seconds
 
 ```sh
 corepack pnpm install
@@ -41,6 +41,37 @@ The txid in the journal is the treasurer's statement; look it up in any testnet 
 2. **Strict ZIP-321 with independent parsing.** The request is generated, then parsed back by an independent strict parser and reconciled field by field: exactly one payment, only `address`/`amount`/`memo`, exact zatoshi amount, exact memo bytes. Anything extra is rejected.
 3. **Testnet unified addresses with an Orchard receiver**, checked with a real UA decoder. Sapling-only, transparent, TEX and mainnet recipients are refused before voting, since NU8 testnet no longer accepts new Sapling payments. The memo is capped at **511 UTF-8 bytes** including the header, because Zingo caps memos at 511.
 4. **Wallet memo check.** Paste the memo from the recipient's wallet and Guard tells you whether it matches the approved decision. This **does not prove receipt of funds.** A txid entered in Guard is the treasurer's statement; Guard does not scan the chain with a viewing key and does not control wallet signing.
+
+## Architecture: how the pieces connect
+
+```
+ coordinator ─┐   invite links    ┌─ member (own browser: key generated locally,
+              │ ───────────────▶  │   only the public key is uploaded)
+              ▼                   ▼
+        ┌──────────────── apps/web (React + Mantine, PWA) ────────────────┐
+        │ role views: coordinator · committee member · treasurer ·        │
+        │ recipient/auditor — all logic from packages/core + zip321        │
+        └───────────────┬───────────────────────────────▲─────────────────┘
+          POST signed   │ journal (strict extension)     │ GET grant / long-poll events
+                        ▼                                │
+        ┌──────── apps/server (grant relay, node:http, JSON files) ───────┐
+        │ stores draft + bundle; verifies every append with packages/core; │
+        │ never sees secret keys; capability tokens for invite/coordinator │
+        └──────────────────────────────────────────────────────────────────┘
+   treasurer: ZIP-321 link/QR ──▶ Zcash wallet (Zingo) ──▶ testnet, shielded memo ZGG2;…;d=<decision hash>
+   auditor:   Export bundle.json ──▶ cli/zgg.ts verify  (offline, no server needed)
+```
+
+| Path | What it is |
+|---|---|
+| `packages/core` | Canonical hashing (RFC 8785), ed25519 signatures, quorum with recusals, hash-chained journal, bundle verification. Shared by web, server and CLI. |
+| `packages/zip321` | Strict ZIP-321 builder/parser, testnet Unified Address (Orchard) check, memo fingerprint `ZGG2`. |
+| `apps/web` | The app: create/open a grant, invite links, per-role screens, in-browser committee keys, payment request + QR, memo check, export. Also works fully offline in demo mode. |
+| `apps/server` | Append-only grant relay. API contract: [`docs/server-api.md`](docs/server-api.md). |
+| `cli/zgg.ts` | `zgg verify` and the file-based real mode (keygen, sign, add-approval). |
+| `fixtures/` | Public DEMO keys and bundles (valid, tampered, broken, rules-pending) and the real testnet bundle. |
+
+The server is a convenience, not a source of authority: every rule, vote and payment request is a signed, hash-chained journal entry, so the exported bundle verifies offline with `zgg verify`, without trusting the server or the web app.
 
 ## Quick start
 
@@ -83,7 +114,7 @@ The server is a dumb append-only relay (API: [`docs/server-api.md`](docs/server-
 7. Paste the memo from the wallet into **Verify memo** → "Memo matches the approved decision".
 8. **Export bundle.json**, then run `node cli/zgg.ts verify <file>` → exit 0.
 
-Reset with **Reset demo** (top right). Step-by-step manual checks are in Russian in [`docs/manual-test-plan.ru.md`](docs/manual-test-plan.ru.md).
+Reset with **Reset demo** (top right).
 
 ### CLI
 
@@ -146,8 +177,6 @@ Without `--expect-rules` the result is marked *internal consistency only*: compa
 - **Decision**: `{v:1, grantId, milestoneId, rulesHash, network:"test", recipient, amountZat, memo}`. `decisionHash = sha256(JCS(decision))` per RFC 8785. Members sign the 32 raw hash bytes.
 - **Quorum**: a signature is checked with the key registered for that member. Duplicates count once. Recused votes are shown but not counted. Votes are grouped by decision version. Quorum for two versions → **conflict, stop**. Fewer eligible members than the threshold → **unreachable**; the threshold is never lowered. A vote for a version missing from the bundle → blocked.
 - **Journal**: append-only and hash-chained (`seq`, `prevHash`). Rules, votes and requests come **only** from the journal. Payout status is derived from it: `rules-pending → voting → approved → request-open → sent (claimed) → closed`. A request is written to the journal **before** the link/QR is shown.
-
-Everything a reviewer needs is in this README. The team's internal hackathon working notes are in Russian: architecture ([ARCHITECTURE.md](ARCHITECTURE.md)), decision log ([DECISIONS.md](DECISIONS.md)), schedule and task board ([PLAN.md](PLAN.md), [TASKS.md](TASKS.md)).
 
 ## Trust boundaries (honest limits)
 

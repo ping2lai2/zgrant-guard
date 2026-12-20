@@ -1,4 +1,4 @@
-// T3 (dsh): hash-chained journal, invariants and payout state (ARCHITECTURE.md §5).
+// hash-chained journal, invariants and payout state.
 // Contract v2 (K1): rules-signature entries and per-period endorsement gating (§9).
 import { decisionHash, hashObject, isHex, rulesHash, ZERO_HASH } from './canon.ts';
 import { buildRequest, reconcile } from './payment.ts';
@@ -288,7 +288,7 @@ function replayStructure(journal: unknown): ReplayResult {
       case 'rules-fixed':
         result.rules = entry.payload.rules;
         // Approvals belong to the rules period they were cast in: a new
-        // rules-fixed entry resets the vote set (ARCHITECTURE.md §4.2).
+        // rules-fixed entry resets the vote set.
         result.approvals = [];
         break;
       case 'approval':

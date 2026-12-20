@@ -1,4 +1,4 @@
-// T1 (dsh): ed25519 over the 32 raw bytes of the recomputed decision hash.
+// ed25519 over the 32 raw bytes of the recomputed decision hash.
 // Contract v2 (K1): committee endorsement of rules — ed25519 over the domain-separated
 // message UTF-8("zgg:rules:v1:") || 32 raw rulesHash bytes (see signRules/verifyRulesSignature).
 import { ed25519 } from '@noble/curves/ed25519.js';

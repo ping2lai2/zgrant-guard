@@ -29,6 +29,3 @@ tmp/
 # Grant server storage (contains capability tokens)
 data/
 
-# Recorded video footage (large, local only)
-docs/video/footage/
-docs/video/out/

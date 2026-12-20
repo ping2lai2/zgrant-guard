@@ -1,4 +1,4 @@
-// T1 (dsh): ARCHITECTURE.md §4.
+// Quorum evaluation: eligible, non-recused votes per decision version.
 import { decisionHash, rulesHash } from './canon.ts';
 import { verifyApproval } from './sign.ts';
 import type { Approval, Decision, DecisionTally, Rules, Verdict, VoteResult, VoteStatus } from './types.ts';
