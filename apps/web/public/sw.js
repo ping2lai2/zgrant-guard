@@ -6,7 +6,7 @@
  */
 
 const CACHE_PREFIX = 'zgg-shell-';
-const CACHE_NAME = 'zgg-shell-v1';
+const CACHE_NAME = 'zgg-shell-v2';
 
 const APP_SHELL_URLS = [
   './',
@@ -115,8 +115,8 @@ self.addEventListener('fetch', (event) => {
           return response;
         } catch {
           return (
-            (await cache.match(request)) ||
-            (await cache.match('./index.html')) ||
+            (await cache.match(request, { ignoreVary: true, ignoreSearch: true })) ||
+            (await cache.match('./index.html', { ignoreVary: true })) ||
             (await cache.match('./')) ||
             new Response('Offline', { status: 503, statusText: 'Offline' })
           );
@@ -131,7 +131,9 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       (async () => {
         const cache = await caches.open(CACHE_NAME);
-        const cached = await cache.match(request);
+        // Module scripts carry an Origin header; dev/preview servers answer with `Vary: Origin`,
+        // so a plain match misses the precached copy offline.
+        const cached = await cache.match(request, { ignoreVary: true, ignoreSearch: true });
         if (cached) return cached;
         const response = await fetch(request);
         if (response && response.ok && response.type === 'basic') {

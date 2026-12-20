@@ -111,8 +111,14 @@ const OVERLAY = `
       window.__zggLast = el;
       return { x: r.left, y: r.top, w: r.width, h: r.height, disabled: !!el.disabled || el.getAttribute('aria-disabled') === 'true' };
     },
-    ring(r) { if (!r) { ring.style.opacity = '0'; return; }
-      Object.assign(ring.style, { left: (r.x - 7) + 'px', top: (r.y - 7) + 'px', width: (r.w + 6) + 'px', height: (r.h + 6) + 'px', opacity: '1' }); },
+    ring(r) { if (!r) { ring.style.opacity = '0'; window.__zggRingEl = null; return; }
+      window.__zggRingEl = window.__zggLast;
+      const place = () => { const el = window.__zggRingEl; if (!el) return;
+        const b = el.getBoundingClientRect();
+        Object.assign(ring.style, { left: (b.left - 7) + 'px', top: (b.top - 7) + 'px', width: (b.width + 6) + 'px', height: (b.height + 6) + 'px' });
+        requestAnimationFrame(place); };
+      ring.style.opacity = '1'; place(); },
+    rect() { const el = window.__zggLast; if (!el) return null; const b = el.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height }; },
     cursor(x, y) { cursor.style.left = x + 'px'; cursor.style.top = y + 'px'; },
     ripple(x, y) { ripple.style.left = x + 'px'; ripple.style.top = y + 'px'; ripple.classList.remove('go'); void ripple.offsetWidth; ripple.classList.add('go'); },
     setValue(v) { const el = window.__zggLast; const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
@@ -175,12 +181,18 @@ class Tab {
   /** Highlight an element (ring + cursor glide), optionally click it. Returns its rect (CSS px). */
   async point(q, { click = true, hold = 900, after = 700 } = {}) {
     const r = await this.locate({ ...q, enabled: click });
-    const cx = r.x + Math.min(r.w / 2, 60 + r.w / 4), cy = r.y + r.h / 2;
+    let cx = r.x + Math.min(r.w / 2, 60 + r.w / 4), cy = r.y + r.h / 2;
     await this.eval(`window.__zgg.ring(${JSON.stringify(r)}); window.__zgg.cursor(${cx}, ${cy})`);
     this.cursor = { x: cx, y: cy };
     this.recorder?.mark(q, r);
     await sleep(hold);
     if (click) {
+      const fresh = await this.eval('window.__zgg.rect()');
+      if (fresh) {
+        const nx = fresh.x + Math.min(fresh.w / 2, 60 + fresh.w / 4), ny = fresh.y + fresh.h / 2;
+        if (Math.abs(nx - cx) > 2 || Math.abs(ny - cy) > 2) { await this.eval(`window.__zgg.cursor(${nx}, ${ny})`); await sleep(350); }
+        cx = nx; cy = ny; this.cursor = { x: cx, y: cy };
+      }
       await this.eval(`window.__zgg.ripple(${cx}, ${cy})`);
       const doClick = async () => {
         await this.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: cx, y: cy });

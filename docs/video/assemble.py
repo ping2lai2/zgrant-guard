@@ -10,7 +10,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 FOOT = os.path.join(HERE, 'footage')
 OUT = os.path.join(HERE, 'out')
 os.makedirs(OUT, exist_ok=True)
-VOICE = 'Eddy (English (US))'
+VOICE = 'Samantha'  # en_US; localized names like 'Eddy (English (US))' silently fall back to the system (Russian) voice
 
 # (source, cut ranges in seconds or None = whole clip, voiceover)
 ROWS = [
@@ -42,7 +42,7 @@ def duration(p):
 segs = []
 for i, (src, cuts, vo) in enumerate(ROWS, 1):
     aiff = os.path.join(OUT, f'vo{i:02d}.aiff')
-    run('say', '-v', VOICE, '-r', '185', '-o', aiff, vo)
+    run('say', '-v', VOICE, '-r', '178', '-o', aiff, vo)
     d_vo = duration(aiff)
     seg = os.path.join(OUT, f'seg{i:02d}.mp4')
     path = os.path.join(HERE, src)
