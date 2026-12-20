@@ -26,6 +26,9 @@ ROWS = [
     ('slides/3-proof.png', None, 'We also ran this end to end on Zcash testnet, with a real shielded payment.'),
     ('slides/4-outro.png', None, 'ZGrant Guard. A Zcash payment that carries its own authorization.'),
 ]
+# Neural voice via edge-tts if available (EDGE_TTS=/path/to/edge-tts), else macOS say.
+EDGE_TTS = os.environ.get('EDGE_TTS')
+EDGE_VOICE = os.environ.get('EDGE_VOICE', 'en-US-AndrewNeural')
 MAX_SPEED = 2.2
 ROW_MAX = {'S8_recipient_memo': 1.0, 'S9_export_verify': 1.25, 'S7a_payment_request': 1.3, 'S7b_record_txid': 1.6}
 PAD = 0.6  # silence after each line
@@ -41,8 +44,12 @@ def duration(p):
 
 segs = []
 for i, (src, cuts, vo) in enumerate(ROWS, 1):
-    aiff = os.path.join(OUT, f'vo{i:02d}.aiff')
-    run('say', '-v', VOICE, '-r', '178', '-o', aiff, vo)
+    aiff = os.path.join(OUT, f'vo{i:02d}.mp3')
+    if EDGE_TTS:
+        run(EDGE_TTS, '--voice', EDGE_VOICE, '--rate', '+4%', '--text', vo, '--write-media', aiff)
+    else:
+        aiff = aiff[:-4] + '.aiff'
+        run('say', '-v', VOICE, '-r', '178', '-o', aiff, vo)
     d_vo = duration(aiff)
     seg = os.path.join(OUT, f'seg{i:02d}.mp4')
     path = os.path.join(HERE, src)
