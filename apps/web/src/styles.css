@@ -1,5 +1,9 @@
-/* Minimal custom styles complementing @mantine/core/styles.css:
- * QR quiet zone, monospace hashes/code blocks, and theme-aware layout accents. */
+/* Custom styles complementing @mantine/core/styles.css:
+ * QR quiet zone, monospace hashes/code blocks, the progress stepper,
+ * role tabs, and theme-aware layout accents. The design language is
+ * Linear / Vercel (Geist-like): calm neutral surfaces, one accent
+ * (#F4B728) reserved for the primary action and the current step,
+ * thin 1px borders, 6–12px radii, muted secondary text. */
 
 html,
 body {
@@ -8,24 +12,9 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-[data-mantine-color-scheme='dark'] body {
-  background-color: #090d16;
-  background-image: radial-gradient(
-    ellipse 85% 45% at 50% -12%,
-    rgba(244, 183, 40, 0.085),
-    transparent 62%
-  );
-  background-repeat: no-repeat;
-}
-
-[data-mantine-color-scheme='light'] body {
-  background-color: #f8fafc;
-  background-image: radial-gradient(
-    ellipse 85% 40% at 50% -12%,
-    rgba(244, 183, 40, 0.14),
-    transparent 60%
-  );
-  background-repeat: no-repeat;
+/* Flat neutral canvas: no gradients, no tinted glow */
+body {
+  background-color: var(--mantine-color-body);
 }
 
 code,
@@ -57,96 +46,116 @@ code,
   background: rgba(245, 158, 11, 0.06);
 }
 
-/* Zcash-amber DEMO banner accent */
+/* Zcash-amber DEMO banner accent (status banner, not an action) */
 .zgg-demo-banner {
-  border-width: 1.5px;
-  border-left-width: 4px;
+  border-width: 1px;
+  border-left-width: 3px;
 }
 
-[data-mantine-color-scheme='dark'] .zgg-demo-banner {
-  border-color: #f4b728;
-  background: linear-gradient(
-    90deg,
-    rgba(244, 183, 40, 0.17) 0%,
-    rgba(244, 183, 40, 0.07) 100%
-  );
+/* Hero: flat card surface, no gradient, no gold border */
+.zgg-hero-card {
+  background: transparent;
 }
 
-[data-mantine-color-scheme='light'] .zgg-demo-banner {
-  border-color: #b7810c;
-  background: linear-gradient(
-    90deg,
-    rgba(244, 183, 40, 0.22) 0%,
-    rgba(255, 248, 225, 0.9) 100%
-  );
-}
-
-/* Hero surface subtle elevation */
-[data-mantine-color-scheme='dark'] .zgg-hero-card {
-  background: linear-gradient(145deg, #131d31 0%, #111827 58%, #181a24 100%);
-  border-color: rgba(244, 183, 40, 0.28);
-}
-
-[data-mantine-color-scheme='light'] .zgg-hero-card {
-  background: linear-gradient(145deg, #ffffff 0%, #fffdf7 60%, #fffbeb 100%);
-  border-color: rgba(183, 129, 12, 0.35);
-}
-
+/* Hero roles: simple horizontal flow of icon + title + one line */
 .zgg-hero-roles {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr);
-  align-items: stretch;
+  align-items: center;
+  gap: 12px;
+}
+
+.zgg-hero-role {
+  display: flex;
+  align-items: flex-start;
   gap: 10px;
+  min-width: 0;
 }
 
 .zgg-hero-arrow {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: var(--mantine-color-zcash-light-color);
-  opacity: 0.8;
+  color: var(--mantine-color-dimmed);
+  opacity: 0.55;
 }
 
-/* Progress stepper (5-column responsive grid) */
+/* ---------- Progress stepper ---------- */
+
 .zgg-stepper-list {
   list-style: none;
   margin: 0;
   padding: 0;
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 10px;
+  gap: 8px;
 }
 
 .zgg-step-item {
   display: flex;
   border-radius: var(--mantine-radius-md);
   border: 1px solid var(--mantine-color-default-border);
-  background: var(--mantine-color-body);
+  background: transparent;
   min-width: 0;
-  transition: border-color 0.14s ease, background-color 0.14s ease;
+  transition: border-color 0.14s ease, background-color 0.14s ease, opacity 0.14s ease;
 }
 
+/* Done: check icon, neutral success, calm surface */
 .zgg-step-item[data-step-state='done'] {
-  background: var(--mantine-color-teal-light);
-  border-color: var(--mantine-color-teal-light-color);
-  color: var(--mantine-color-teal-light-color);
+  background: transparent;
+  border-color: var(--mantine-color-default-border);
+  color: var(--mantine-color-text);
 }
 
+.zgg-step-item[data-step-state='done'] .zgg-step-indicator {
+  background: #059669;
+  border-color: #059669;
+  color: #ffffff;
+}
+
+.zgg-step-item[data-step-state='done']:hover {
+  border-color: rgba(16, 185, 129, 0.55);
+}
+
+/* Current: accent ring + bold label */
 .zgg-step-item[data-step-state='current'] {
   background: var(--mantine-color-zcash-light);
   border-color: #f4b728;
   box-shadow: 0 0 0 1px rgba(244, 183, 40, 0.45);
-  color: var(--mantine-color-zcash-light-color);
+  color: var(--mantine-color-text);
 }
 
+.zgg-step-item[data-step-state='current'] .zgg-step-indicator {
+  background: #f4b728;
+  border-color: #f4b728;
+  color: #09090b;
+}
+
+/* Locked (upcoming): muted, small lock icon, not clickable */
 .zgg-step-item[data-step-state='upcoming'] {
+  background: transparent;
+  border-color: var(--mantine-color-default-border);
+  color: var(--mantine-color-text);
+  opacity: 0.45;
+}
+
+.zgg-step-item[data-step-state='upcoming'] .zgg-step-indicator {
+  background: transparent;
+  border-color: var(--mantine-color-dimmed);
   color: var(--mantine-color-dimmed);
 }
 
+/* Blocked: error state, reachable */
 .zgg-step-item[data-step-state='blocked'] {
   background: var(--mantine-color-red-light);
   border-color: var(--mantine-color-red-light-color);
   color: var(--mantine-color-red-light-color);
+}
+
+.zgg-step-item[data-step-state='blocked'] .zgg-step-indicator {
+  background: #dc2626;
+  border-color: #dc2626;
+  color: #ffffff;
 }
 
 .zgg-step-btn {
@@ -158,6 +167,10 @@ code,
   padding: 10px 11px;
   border-radius: inherit;
   color: inherit;
+}
+
+.zgg-step-btn[aria-disabled='true'] {
+  cursor: not-allowed;
 }
 
 .zgg-step-btn:focus-visible {
@@ -175,37 +188,29 @@ code,
   justify-content: center;
   font-size: 12px;
   font-weight: 800;
-  border: 1.5px solid currentColor;
+  border: 1.5px solid var(--mantine-color-dimmed);
+  color: var(--mantine-color-dimmed);
   margin-top: 1px;
 }
 
-.zgg-step-item[data-step-state='done'] .zgg-step-indicator {
-  background: #059669;
-  border-color: #059669;
-  color: #ffffff;
-}
-
-.zgg-step-item[data-step-state='current'] .zgg-step-indicator {
-  background: #f4b728;
-  border-color: #f4b728;
-  color: #090d16;
-}
-
+.zgg-step-item[data-step-state='current'] .zgg-step-indicator,
+.zgg-step-item[data-step-state='done'] .zgg-step-indicator,
 .zgg-step-item[data-step-state='blocked'] .zgg-step-indicator {
-  background: #dc2626;
-  border-color: #dc2626;
-  color: #ffffff;
+  border: 1.5px solid transparent;
 }
 
+/* Next-step guidance bar: neutral, no accent */
 .zgg-next-step-bar {
-  border-left: 3.5px solid #f4b728;
+  border-left: 3px solid var(--mantine-color-default-border);
+  background: transparent;
 }
 
 .zgg-stepper-blocked .zgg-next-step-bar {
   border-left-color: #ef4444;
 }
 
-/* Role tabs */
+/* ---------- Role tabs ---------- */
+
 .zgg-role-tabs-list {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -218,34 +223,42 @@ code,
   align-items: flex-start;
   gap: 12px;
   padding: 14px 16px;
-  border-radius: var(--mantine-radius-lg);
+  border-radius: var(--mantine-radius-md);
   border: 1px solid var(--mantine-color-default-border);
-  background: var(--mantine-color-dark-7);
+  background: transparent;
   color: var(--mantine-color-text);
   text-align: left;
   cursor: pointer;
-  transition: border-color 0.14s ease, background-color 0.14s ease, box-shadow 0.14s ease;
+  transition: border-color 0.14s ease, background-color 0.14s ease, box-shadow 0.14s ease,
+    opacity 0.14s ease;
 }
 
-[data-mantine-color-scheme='light'] .zgg-role-tab {
-  background: #ffffff;
-}
-
-.zgg-role-tab:hover {
-  border-color: var(--mantine-color-zcash-6);
+.zgg-role-tab:hover:not(:disabled) {
+  border-color: var(--mantine-color-dimmed);
 }
 
 .zgg-role-tab[data-active='true'] {
   border-color: #f4b728;
   box-shadow: 0 0 0 1px rgba(244, 183, 40, 0.4);
+  background: var(--mantine-color-zcash-light);
 }
 
-[data-mantine-color-scheme='dark'] .zgg-role-tab[data-active='true'] {
-  background: linear-gradient(180deg, rgba(244, 183, 40, 0.12) 0%, #111827 100%);
+.zgg-role-tab[data-active='true'] .zgg-role-tab-title {
+  color: var(--mantine-color-text);
 }
 
-[data-mantine-color-scheme='light'] .zgg-role-tab[data-active='true'] {
-  background: linear-gradient(180deg, rgba(244, 183, 40, 0.18) 0%, #ffffff 100%);
+/* Locked tabs: clearly unavailable, not clickable */
+.zgg-role-tab.role-locked,
+.zgg-role-tab.role-locked:hover:not(:disabled) {
+  opacity: 0.45;
+  border-color: var(--mantine-color-default-border);
+  cursor: not-allowed;
+}
+
+.zgg-role-tab-lock {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--mantine-color-dimmed);
 }
 
 /* Key-value definition grid */
@@ -276,6 +289,31 @@ code,
   overflow-wrap: anywhere;
 }
 
+/* Flat list rows (committee members, endorsement rows): dividers instead of
+ * boxes inside boxes */
+.zgg-list-rows {
+  gap: 0;
+}
+
+.zgg-list-rows > .mantine-Paper-root {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 10px 2px;
+  box-shadow: none;
+}
+
+.zgg-list-rows > .mantine-Paper-root + .mantine-Paper-root {
+  border-top: 1px solid var(--mantine-color-default-border);
+}
+
+.zgg-list-rows > .mantine-Paper-root.zgg-member-approved,
+.zgg-list-rows > .mantine-Paper-root.zgg-member-recused {
+  border-radius: var(--mantine-radius-sm);
+  border: 1px solid transparent;
+  margin-top: 6px;
+}
+
 /* Monospace code / JSON / CLI / URI blocks */
 .json-preview,
 .cli-snippet,
@@ -299,15 +337,15 @@ code,
 [data-mantine-color-scheme='dark'] .json-preview,
 [data-mantine-color-scheme='dark'] .cli-snippet,
 [data-mantine-color-scheme='dark'] .uri-box {
-  background: #070b13;
-  color: #cbd5e1;
+  background: #0a0a0b;
+  color: #d4d4d8;
 }
 
 [data-mantine-color-scheme='light'] .json-preview,
 [data-mantine-color-scheme='light'] .cli-snippet,
 [data-mantine-color-scheme='light'] .uri-box {
-  background: #f1f5f9;
-  color: #0f172a;
+  background: #f5f5f5;
+  color: #171717;
 }
 
 /* White quiet zone preserved so Zcash wallets reliably scan the QR code on dark backgrounds */
@@ -316,19 +354,30 @@ code,
   height: 188px;
   flex-shrink: 0;
   background: #ffffff;
-  border: 2px solid rgba(244, 183, 40, 0.55);
+  border: 1px solid var(--mantine-color-default-border);
   border-radius: var(--mantine-radius-md);
   padding: 10px;
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.24);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
 }
 
 .qr-box svg {
   width: 100%;
   height: 100%;
   display: block;
+}
+
+/* Muted, compact table headers; zebra-free rows */
+.zgg-responsive-table thead th {
+  color: var(--mantine-color-dimmed);
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  background: transparent;
+  border-bottom: 1px solid var(--mantine-color-default-border);
 }
 
 /* Pointer cursor on all enabled interactive controls; not-allowed on disabled.
@@ -356,7 +405,7 @@ input[type='radio']:not(:disabled),
 .mantine-Switch-track,
 .mantine-Switch-label,
 .mantine-SegmentedControl-label,
-.zgg-step-btn:not(:disabled) {
+.zgg-step-btn:not(:disabled):not([aria-disabled='true']) {
   cursor: pointer;
 }
 
@@ -378,7 +427,8 @@ textarea:disabled,
 .mantine-Checkbox-input:disabled,
 .mantine-Radio-radio:disabled,
 .mantine-Switch-input:disabled,
-.zgg-step-btn:disabled {
+.zgg-step-btn:disabled,
+.zgg-step-btn[aria-disabled='true'] {
   cursor: not-allowed;
 }
 
@@ -567,9 +617,9 @@ textarea:disabled,
     -webkit-overflow-scrolling: touch;
     gap: 4px;
     padding: 4px;
-    border-radius: var(--mantine-radius-lg);
+    border-radius: var(--mantine-radius-md);
     border: 1px solid var(--mantine-color-default-border);
-    background: var(--mantine-color-dark-8);
+    background: transparent;
     scrollbar-width: none;
   }
 
@@ -577,24 +627,16 @@ textarea:disabled,
     display: none;
   }
 
-  [data-mantine-color-scheme='light'] .zgg-role-tabs-list {
-    background: #e2e8f0;
-  }
-
   .zgg-role-tab {
     flex: 1 0 auto;
     min-height: 44px;
     padding: 6px 8px;
-    border-radius: var(--mantine-radius-md);
+    border-radius: var(--mantine-radius-sm);
     border: 1px solid transparent;
     background: transparent;
     justify-content: center;
     align-items: center;
     text-align: center;
-  }
-
-  [data-mantine-color-scheme='light'] .zgg-role-tab {
-    background: transparent;
   }
 
   .zgg-role-tab[data-active='true'] {
@@ -603,7 +645,7 @@ textarea:disabled,
   }
 
   [data-mantine-color-scheme='dark'] .zgg-role-tab[data-active='true'] {
-    background: #162033;
+    background: #202024;
   }
 
   [data-mantine-color-scheme='light'] .zgg-role-tab[data-active='true'] {
@@ -713,7 +755,7 @@ textarea:disabled,
     padding: 10px 12px;
     border: 1px solid var(--mantine-color-default-border);
     border-radius: var(--mantine-radius-md);
-    background: var(--mantine-color-body);
+    background: transparent;
   }
 
   .zgg-responsive-table tbody td {
