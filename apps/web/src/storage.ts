@@ -38,14 +38,21 @@ export const EMPTY_CORRUPT_DATA: StoredData = {
   head: { seq: -1, hash: '' },
 };
 
+export type StorageFailureKind = 'access' | 'corrupt' | 'head-mismatch' | 'legacy-no-head';
+
 export type LoadResult =
   | { ok: true; data: StoredData; fresh: boolean }
-  | { ok: false; error: string };
+  | { ok: false; kind: StorageFailureKind; error: string };
 
 export interface StorageSnapshot {
   token: string;
   raw: string | null;
   load: LoadResult;
+}
+
+export interface SnapshotIdentity {
+  token: string;
+  raw: string | null;
 }
 
 export type SaveResult =
@@ -54,6 +61,18 @@ export type SaveResult =
   | { ok: false; conflict: false; error: string };
 
 export type ImportPolicyResult = { ok: true } | { ok: false; reason: string };
+
+export interface DemoKeyCandidate {
+  memberId: string;
+  pubkey: Hex;
+}
+
+export interface JournalApprovalPeriodCounts {
+  latestRulesSeq: number;
+  currentPeriodApprovals: number;
+  earlierPeriodApprovals: number;
+  totalApprovals: number;
+}
 
 export function computeJournalHead(journal: JournalEntry[]): JournalHead {
   if (!Array.isArray(journal) || journal.length === 0) {
@@ -159,6 +178,7 @@ export function readStorageSnapshot(storage?: Storage): StorageSnapshot {
       raw: null,
       load: {
         ok: false,
+        kind: 'access',
         error: `Cannot access localStorage: ${err instanceof Error ? err.message : String(err)}`,
       },
     };
@@ -186,7 +206,27 @@ export function readStorageSnapshot(storage?: Storage): StorageSnapshot {
         raw,
         load: {
           ok: false,
+          kind: 'corrupt',
           error: 'Stored zgg:v1 payload is corrupt (expected { journal, decisions, head }).',
+        },
+      };
+    }
+
+    const record = parsed as Record<string, unknown>;
+    const topKeys = Object.keys(record);
+    const hasHeadKey = Object.prototype.hasOwnProperty.call(record, 'head');
+
+    // Detect pre-upgrade zgg:v1 saves ({ journal, decisions } with no head field, R4-2).
+    // Never manufacture a trusted head; keep actions blocked and offer raw backup before reset.
+    if (!hasHeadKey && topKeys.length === 2) {
+      return {
+        token: `LEGACY:${raw}`,
+        raw,
+        load: {
+          ok: false,
+          kind: 'legacy-no-head',
+          error:
+            'Legacy pre-upgrade zgg:v1 storage detected (no saved journal head { seq, hash }). Signing, payout, and bundle export remain blocked because tail integrity cannot be verified without a stored head.',
         },
       };
     }
@@ -203,6 +243,7 @@ export function readStorageSnapshot(storage?: Storage): StorageSnapshot {
         raw,
         load: {
           ok: false,
+          kind: isValidJournalHead(obj.head) ? 'head-mismatch' : 'corrupt',
           error: headCheck.error,
         },
       };
@@ -222,6 +263,7 @@ export function readStorageSnapshot(storage?: Storage): StorageSnapshot {
         raw,
         load: {
           ok: false,
+          kind: 'corrupt',
           error: `Stored zgg:v1 contains non-canonicalizable data: ${
             err instanceof Error ? err.message : String(err)
           }`,
@@ -239,10 +281,70 @@ export function readStorageSnapshot(storage?: Storage): StorageSnapshot {
       raw,
       load: {
         ok: false,
+        kind: 'corrupt',
         error: `Stored zgg:v1 JSON is corrupt: ${err instanceof Error ? err.message : String(err)}`,
       },
     };
   }
+}
+
+export function buildRawBackupFile(
+  raw: string | null,
+  failureKind: StorageFailureKind | null
+): { filename: string; content: string } | null {
+  if (raw === null) return null;
+  const filename =
+    failureKind === 'legacy-no-head'
+      ? 'zgg-v1-legacy-raw-backup.json'
+      : 'zgg-v1-raw-backup.json';
+  return { filename, content: raw };
+}
+
+/**
+ * Verify that a handler's rendered snapshot identity is still current against both
+ * any pending/latest snapshot and live localStorage (R4-3).
+ */
+export function checkRenderedSnapshotFresh(
+  rendered: SnapshotIdentity,
+  latestKnown?: SnapshotIdentity,
+  storage?: Storage
+): { ok: true; snapshot: StorageSnapshot } | { ok: false; snapshot: StorageSnapshot } {
+  const current = readStorageSnapshot(storage);
+  if (
+    latestKnown &&
+    (latestKnown.raw !== rendered.raw || latestKnown.token !== rendered.token)
+  ) {
+    return { ok: false, snapshot: current };
+  }
+  if (current.raw !== rendered.raw || current.token !== rendered.token) {
+    return { ok: false, snapshot: current };
+  }
+  return { ok: true, snapshot: current };
+}
+
+/**
+ * Commit a mutation bound to a specific rendered snapshot (R3-5, R4-3).
+ * Rejects stale handlers if a deferred reload is already queued or if localStorage
+ * no longer matches rendered.raw immediately before writing.
+ */
+export function commitSnapshotMutation(params: {
+  rendered: SnapshotIdentity;
+  latestKnown?: SnapshotIdentity;
+  nextData: StoredData;
+  storage?: Storage;
+}): SaveResult {
+  if (
+    params.latestKnown &&
+    (params.latestKnown.raw !== params.rendered.raw ||
+      params.latestKnown.token !== params.rendered.token)
+  ) {
+    return {
+      ok: false,
+      conflict: true,
+      snapshot: readStorageSnapshot(params.storage),
+    };
+  }
+  return saveStoredData(params.nextData, params.rendered.raw, params.storage);
 }
 
 /**
@@ -535,4 +637,60 @@ export function canDisplayOpenRequest(params: {
       params.openReconcile.ok &&
       params.openReconcile.problems.length === 0
   );
+}
+
+/**
+ * Require a loaded DEMO key fixture AND matching public key against the member
+ * registered in the current rules before allowing signing (R4-4).
+ */
+export function checkMemberDemoKeyMatch(
+  member: { id: string; pubkey: Hex } | undefined,
+  keyFixture: DemoKeyCandidate | undefined
+): { ok: true } | { ok: false; reason: string } {
+  if (!member) {
+    return { ok: false, reason: 'Member is not registered in the current rules.' };
+  }
+  if (!keyFixture) {
+    return { ok: false, reason: `No DEMO key loaded for member "${member.id}".` };
+  }
+  if (keyFixture.pubkey !== member.pubkey) {
+    return {
+      ok: false,
+      reason: `Loaded DEMO key pubkey does not match the public key registered for "${member.id}" in current rules.`,
+    };
+  }
+  return { ok: true };
+}
+
+/**
+ * Count approvals before vs after the latest rules-fixed entry (R4-5).
+ */
+export function countApprovalsByRulesPeriod(journal: JournalEntry[]): JournalApprovalPeriodCounts {
+  let latestRulesIndex = -1;
+  let latestRulesSeq = -1;
+  for (let i = journal.length - 1; i >= 0; i--) {
+    const entry = journal[i];
+    if (entry && entry.type === 'rules-fixed') {
+      latestRulesIndex = i;
+      latestRulesSeq = entry.seq;
+      break;
+    }
+  }
+  let currentPeriodApprovals = 0;
+  let earlierPeriodApprovals = 0;
+  for (let i = 0; i < journal.length; i++) {
+    const entry = journal[i];
+    if (!entry || entry.type !== 'approval') continue;
+    if (i > latestRulesIndex) {
+      currentPeriodApprovals++;
+    } else {
+      earlierPeriodApprovals++;
+    }
+  }
+  return {
+    latestRulesSeq,
+    currentPeriodApprovals,
+    earlierPeriodApprovals,
+    totalApprovals: currentPeriodApprovals + earlierPeriodApprovals,
+  };
 }
