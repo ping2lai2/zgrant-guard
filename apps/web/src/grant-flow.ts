@@ -1,0 +1,736 @@
+import { ed25519 } from '@noble/curves/ed25519.js';
+import {
+  ID_RE,
+  MAX_ZAT,
+  appendEntry,
+  bytesToHexLower,
+  decisionHash,
+  fingerprintOf,
+  formatPaymentMemo,
+  hexToBytes,
+  isHex,
+  parseStrictJson,
+  rulesHash,
+  signDecision,
+  validateDecision,
+  validateRules,
+  verifyApproval,
+  verifyJournal,
+} from './core.ts';
+import type {
+  Approval,
+  Decision,
+  Hex,
+  JournalVerifyResult,
+  Member,
+  PayoutAction,
+  PayoutStatus,
+  Rules,
+} from './core.ts';
+import { DEMO_KEYS } from './demo-fixtures.ts';
+import { canSignSelectedDecision, computeJournalHead } from './storage.ts';
+import type { StoredData } from './storage.ts';
+import { getCurrentPeriodApprovals } from './real-mode.ts';
+
+export const MIN_GRANT_MEMBERS = 1;
+export const MAX_GRANT_MEMBERS = 7;
+export const ZAT_PER_TAZ = 100_000_000n;
+
+export const DEMO_MODE_BANNER_TEXT = 'DEMO mode — public test keys, testnet only';
+export const OWN_KEY_VAULT_WARNING =
+  'A browser is not a key vault. Signing offline with the CLI (`zgg sign`) and pasting the Approval JSON is preferred. Any key entered here stays only in React memory and is never written to storage or the URL.';
+
+const UTF8_ENCODER = new TextEncoder();
+const TAZ_AMOUNT_RE = /^(?:0|[1-9]\d*)(?:\.\d+)?$/;
+const DEMO_PUBKEY_SET: ReadonlySet<Hex> = new Set(Object.values(DEMO_KEYS).map((k) => k.pubkey));
+const PLACEHOLDER_DECISION_HASH: Hex = '0'.repeat(64);
+
+export interface NewGrantMemberInput {
+  id: string;
+  name: string;
+  pubkey: string;
+}
+
+export interface NewGrantRecusalInput {
+  milestoneId: string;
+  memberId: string;
+}
+
+export interface NewGrantInput {
+  grantId: string;
+  milestoneId: string;
+  members: NewGrantMemberInput[];
+  threshold: number;
+  recusals: NewGrantRecusalInput[];
+}
+
+export type TazToZatResult =
+  | { ok: true; amountZat: string }
+  | { ok: false; error: string };
+
+export type CanStartNewGrantResult =
+  | { ok: true }
+  | { ok: false; reason: string };
+
+export type BuildNewGrantRulesResult =
+  | { ok: true; rules: Rules; rulesHash: Hex; milestoneId: string }
+  | { ok: false; errors: string[] };
+
+export type CreateNewGrantDataResult =
+  | {
+      ok: true;
+      data: StoredData;
+      rules: Rules;
+      rulesHash: Hex;
+      milestoneId: string;
+      verify: JournalVerifyResult;
+    }
+  | { ok: false; errors: string[] };
+
+export type BuildFirstDecisionResult =
+  | { ok: true; decision: Decision; decisionHash: Hex }
+  | { ok: false; errors: string[] };
+
+export type ApplyAddFirstDecisionResult =
+  | {
+      ok: true;
+      nextData: StoredData;
+      decision: Decision;
+      decisionHash: Hex;
+      verify: JournalVerifyResult;
+    }
+  | { ok: false; errors: string[] };
+
+export type OwnKeyErrorCode =
+  | 'not-allowed'
+  | 'empty'
+  | 'invalid-key'
+  | 'missing-member'
+  | 'unknown-member'
+  | 'pubkey-mismatch'
+  | 'duplicate'
+  | 'invalid-signature'
+  | 'journal-error';
+
+export type ParseOwnKeyResult =
+  | {
+      ok: true;
+      mode: 'json' | 'hex';
+      memberId: string;
+      secretKeyBytes: Uint8Array;
+      derivedPubkey: Hex;
+    }
+  | {
+      ok: false;
+      code: Extract<OwnKeyErrorCode, 'empty' | 'invalid-key' | 'missing-member'>;
+      reason: string;
+    };
+
+export type VerifyOwnKeyMemberResult =
+  | { ok: true; member: Member }
+  | {
+      ok: false;
+      code: Extract<OwnKeyErrorCode, 'unknown-member' | 'pubkey-mismatch'>;
+      reason: string;
+    };
+
+export type InspectOwnKeyResult =
+  | {
+      ok: true;
+      mode: 'json' | 'hex';
+      member: Member;
+      derivedPubkey: Hex;
+    }
+  | {
+      ok: false;
+      code: Extract<
+        OwnKeyErrorCode,
+        'empty' | 'invalid-key' | 'missing-member' | 'unknown-member' | 'pubkey-mismatch'
+      >;
+      reason: string;
+    };
+
+export type ApplyOwnKeyApprovalResult =
+  | {
+      ok: true;
+      nextData: StoredData;
+      verify: JournalVerifyResult;
+      approval: Approval;
+      member: Member;
+      decisionHash: Hex;
+      isRecused: boolean;
+    }
+  | {
+      ok: false;
+      code: OwnKeyErrorCode;
+      reason: string;
+    };
+
+function shortHex(hex: string): string {
+  if (hex.length <= 18) return hex;
+  return `${hex.slice(0, 10)}…${hex.slice(-8)}`;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    !Array.isArray(value) &&
+    Object.getPrototypeOf(value) === Object.prototype
+  );
+}
+
+function hasExactKeys(obj: Record<string, unknown>, expected: readonly string[]): boolean {
+  const actual = Object.keys(obj);
+  if (actual.length !== expected.length) return false;
+  return expected.every((k) => Object.prototype.hasOwnProperty.call(obj, k));
+}
+
+/**
+ * Exact TAZ decimal string -> canonical positive zatoshi decimal string conversion.
+ * Uses pure string + BigInt arithmetic (never floating point).
+ */
+export function tazToZat(raw: string): TazToZatResult {
+  if (typeof raw !== 'string') {
+    return { ok: false, error: 'Enter an amount in TAZ (e.g. 0.01).' };
+  }
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) {
+    return { ok: false, error: 'Enter an amount in TAZ (e.g. 0.01).' };
+  }
+  if (!TAZ_AMOUNT_RE.test(trimmed)) {
+    return {
+      ok: false,
+      error: 'Invalid TAZ amount. Use a positive decimal number with digits only (e.g. 0.01 or 1.5).',
+    };
+  }
+  const dot = trimmed.indexOf('.');
+  const wholePart = dot === -1 ? trimmed : trimmed.slice(0, dot);
+  const fracPart = dot === -1 ? '' : trimmed.slice(dot + 1);
+  if (fracPart.length > 8) {
+    return {
+      ok: false,
+      error: 'Too many decimal places: TAZ supports at most 8 decimal places (1 zat = 0.00000001 TAZ).',
+    };
+  }
+  const fracPadded = fracPart.padEnd(8, '0');
+  const zat = BigInt(wholePart) * ZAT_PER_TAZ + BigInt(fracPadded);
+  if (zat <= 0n) {
+    return { ok: false, error: 'Amount must be greater than 0 TAZ.' };
+  }
+  if (zat > MAX_ZAT) {
+    return { ok: false, error: 'Amount exceeds the 21,000,000 TAZ maximum.' };
+  }
+  return { ok: true, amountZat: zat.toString() };
+}
+
+/**
+ * Compute payment memo UTF-8 byte length using core's formatPaymentMemo + fingerprintOf
+ * so it automatically stays accurate across contract v1 and v2 without hard-coding prefixes.
+ */
+export function estimatePaymentMemoBytes(
+  grantId: string,
+  milestoneId: string,
+  memoText: string
+): number {
+  const placeholderFingerprint = fingerprintOf(PLACEHOLDER_DECISION_HASH);
+  const sample = formatPaymentMemo(grantId, milestoneId, placeholderFingerprint, memoText);
+  return UTF8_ENCODER.encode(sample).length;
+}
+
+/**
+ * Explicit demo-mode detection: true iff the current rules have at least one member
+ * and every member's public key matches one of the public DEMO fixture pubkeys.
+ */
+export function isDemoModeRules(rules: Rules | null | undefined): boolean {
+  if (!rules || !Array.isArray(rules.members) || rules.members.length === 0) {
+    return false;
+  }
+  return rules.members.every((m) => Boolean(m && typeof m.pubkey === 'string' && DEMO_PUBKEY_SET.has(m.pubkey)));
+}
+
+/** True if at least one member in rules uses a public DEMO fixture pubkey. */
+export function hasAnyDemoPubkey(rules: Rules | null | undefined): boolean {
+  if (!rules || !Array.isArray(rules.members)) return false;
+  return rules.members.some((m) => Boolean(m && typeof m.pubkey === 'string' && DEMO_PUBKEY_SET.has(m.pubkey)));
+}
+
+/** Refuse starting a new grant while the current milestone has an open payment request. */
+export function canStartNewGrant(status: PayoutStatus | undefined): CanStartNewGrantResult {
+  if (status === 'request-open') {
+    return {
+      ok: false,
+      reason:
+        'Cannot start a new grant while the current milestone has an open payment request. Record the txid or cancel the open request first.',
+    };
+  }
+  return { ok: true };
+}
+
+/** Validate a "Start a new grant" form into canonical Rules using core validateRules. */
+export function buildNewGrantRules(input: NewGrantInput): BuildNewGrantRulesResult {
+  const errors: string[] = [];
+  const grantId = typeof input.grantId === 'string' ? input.grantId.trim() : '';
+  const milestoneId = typeof input.milestoneId === 'string' ? input.milestoneId.trim() : '';
+
+  if (!ID_RE.test(milestoneId)) {
+    errors.push('milestoneId: must match [a-z0-9-]{1,32}');
+  }
+
+  const rawMembers = Array.isArray(input.members) ? input.members : [];
+  if (rawMembers.length < MIN_GRANT_MEMBERS || rawMembers.length > MAX_GRANT_MEMBERS) {
+    errors.push(`members: must have between ${MIN_GRANT_MEMBERS} and ${MAX_GRANT_MEMBERS} rows`);
+  }
+
+  const candidate: Rules = {
+    version: 1,
+    grantId,
+    members: rawMembers.map((m) => ({
+      id: typeof m.id === 'string' ? m.id.trim() : '',
+      name: typeof m.name === 'string' ? m.name.trim() : '',
+      pubkey: typeof m.pubkey === 'string' ? m.pubkey.trim() : '',
+    })),
+    threshold: input.threshold,
+    recusals: (Array.isArray(input.recusals) ? input.recusals : []).map((r) => ({
+      milestoneId: typeof r.milestoneId === 'string' ? r.milestoneId.trim() : '',
+      memberId: typeof r.memberId === 'string' ? r.memberId.trim() : '',
+    })),
+  };
+
+  const checked = validateRules(candidate);
+  if (!checked.ok) {
+    errors.push(...checked.errors);
+  }
+
+  if (errors.length > 0 || !checked.ok) {
+    return { ok: false, errors };
+  }
+
+  return {
+    ok: true,
+    rules: checked.value,
+    rulesHash: rulesHash(checked.value),
+    milestoneId,
+  };
+}
+
+/**
+ * Create a fresh StoredData containing only the new grant's first `rules-fixed` entry
+ * and an empty decisions list (caller persists via CAS and then creates the first decision).
+ */
+export function createNewGrantData(
+  input: NewGrantInput,
+  at: string,
+  currentStatus?: PayoutStatus
+): CreateNewGrantDataResult {
+  const gate = canStartNewGrant(currentStatus);
+  if (!gate.ok) {
+    return { ok: false, errors: [gate.reason] };
+  }
+
+  const built = buildNewGrantRules(input);
+  if (!built.ok) {
+    return { ok: false, errors: built.errors };
+  }
+
+  try {
+    const journal = appendEntry([], 'rules-fixed', { rules: built.rules }, at);
+    const verify = verifyJournal(journal, []);
+    if (!verify.ok) {
+      return {
+        ok: false,
+        errors: verify.errors.length > 0 ? verify.errors : ['Journal verification failed.'],
+      };
+    }
+    const head = computeJournalHead(journal);
+    return {
+      ok: true,
+      data: {
+        journal,
+        decisions: [],
+        head,
+      },
+      rules: built.rules,
+      rulesHash: built.rulesHash,
+      milestoneId: built.milestoneId,
+      verify,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      errors: [`Failed to initialize grant journal: ${err instanceof Error ? err.message : String(err)}`],
+    };
+  }
+}
+
+/** Build and validate the first Decision for a grant using TAZ -> zat conversion and core validateDecision. */
+export function buildFirstDecision(params: {
+  rules: Rules;
+  currentRulesHash: Hex;
+  milestoneId: string;
+  recipient: string;
+  amountTaz: string;
+  memo: string;
+}): BuildFirstDecisionResult {
+  const errors: string[] = [];
+
+  const computedRulesHash = rulesHash(params.rules);
+  if (params.currentRulesHash !== computedRulesHash) {
+    errors.push('Current rulesHash does not match the active rules.');
+  }
+
+  const converted = tazToZat(params.amountTaz);
+  if (!converted.ok) {
+    errors.push(converted.error);
+  }
+
+  const candidate: Decision = {
+    v: 1,
+    grantId: params.rules.grantId,
+    milestoneId: typeof params.milestoneId === 'string' ? params.milestoneId.trim() : '',
+    rulesHash: params.currentRulesHash,
+    network: 'test',
+    recipient: typeof params.recipient === 'string' ? params.recipient.trim() : '',
+    amountZat: converted.ok ? converted.amountZat : '1',
+    memo: params.memo,
+  };
+
+  const checked = validateDecision(candidate, params.rules);
+  if (!checked.ok) {
+    for (const err of checked.errors) {
+      if (!converted.ok && err.includes('amountZat')) continue;
+      errors.push(err);
+    }
+  }
+
+  if (errors.length > 0 || !checked.ok || !converted.ok) {
+    return { ok: false, errors };
+  }
+
+  return {
+    ok: true,
+    decision: checked.value,
+    decisionHash: decisionHash(checked.value),
+  };
+}
+
+/** Add the first decision to a newly created grant (when decisions is empty). */
+export function applyAddFirstDecision(params: {
+  journalOk: boolean;
+  rules: Rules;
+  currentRulesHash: Hex;
+  milestoneId: string;
+  recipient: string;
+  amountTaz: string;
+  memo: string;
+  data: StoredData;
+}): ApplyAddFirstDecisionResult {
+  if (!params.journalOk) {
+    return { ok: false, errors: ['Journal is invalid.'] };
+  }
+  if (params.data.decisions.length > 0) {
+    return {
+      ok: false,
+      errors: ['This grant already has an initial decision. Use "Edit a copy" for later versions.'],
+    };
+  }
+
+  const built = buildFirstDecision({
+    rules: params.rules,
+    currentRulesHash: params.currentRulesHash,
+    milestoneId: params.milestoneId,
+    recipient: params.recipient,
+    amountTaz: params.amountTaz,
+    memo: params.memo,
+  });
+  if (!built.ok) return built;
+
+  const nextDecisions = [built.decision];
+  const verify = verifyJournal(params.data.journal, nextDecisions);
+  if (!verify.ok) {
+    return {
+      ok: false,
+      errors: verify.errors.length > 0 ? verify.errors : ['Journal verification failed.'],
+    };
+  }
+
+  return {
+    ok: true,
+    nextData: {
+      journal: params.data.journal,
+      decisions: nextDecisions,
+      head: params.data.head,
+    },
+    decision: built.decision,
+    decisionHash: built.decisionHash,
+    verify,
+  };
+}
+
+/**
+ * Parse a key JSON from `zgg keygen` ({ memberId, secretKey, pubkey }) OR a raw 64-hex secret key
+ * paired with a selected memberId. Never echoes raw secret input in error messages.
+ */
+export function parseOwnKeyInput(params: {
+  rawInput: string;
+  selectedMemberId?: string;
+}): ParseOwnKeyResult {
+  const trimmed = typeof params.rawInput === 'string' ? params.rawInput.trim() : '';
+  if (trimmed.length === 0) {
+    return {
+      ok: false,
+      code: 'empty',
+      reason: 'Paste key JSON from `zgg keygen` ({ memberId, secretKey, pubkey }) or a 64-hex secret key.',
+    };
+  }
+
+  if (trimmed.startsWith('{')) {
+    let parsed: unknown;
+    try {
+      parsed = parseStrictJson(trimmed);
+    } catch {
+      // Never echo raw JSON contents in error messages.
+      return {
+        ok: false,
+        code: 'invalid-key',
+        reason: 'Invalid key JSON. Expected { memberId, secretKey, pubkey } from `zgg keygen`.',
+      };
+    }
+
+    if (!isPlainObject(parsed) || !hasExactKeys(parsed, ['memberId', 'secretKey', 'pubkey'])) {
+      return {
+        ok: false,
+        code: 'invalid-key',
+        reason: 'Key JSON must be an object with exact keys: memberId, secretKey, pubkey.',
+      };
+    }
+
+    const { memberId, secretKey, pubkey } = parsed;
+    if (typeof memberId !== 'string' || !ID_RE.test(memberId)) {
+      return {
+        ok: false,
+        code: 'invalid-key',
+        reason: 'Key JSON memberId must match [a-z0-9-]{1,32}.',
+      };
+    }
+    if (!isHex(secretKey, 32)) {
+      return {
+        ok: false,
+        code: 'invalid-key',
+        reason: 'Key JSON secretKey must be 64 lowercase hexadecimal characters.',
+      };
+    }
+    if (!isHex(pubkey, 32)) {
+      return {
+        ok: false,
+        code: 'invalid-key',
+        reason: 'Key JSON pubkey must be 64 lowercase hexadecimal characters.',
+      };
+    }
+
+    const secretKeyBytes = hexToBytes(secretKey);
+    const derivedPubkey = bytesToHexLower(ed25519.getPublicKey(secretKeyBytes));
+    if (derivedPubkey !== pubkey) {
+      secretKeyBytes.fill(0);
+      return {
+        ok: false,
+        code: 'invalid-key',
+        reason: 'Key JSON pubkey does not match the public key derived from secretKey.',
+      };
+    }
+
+    return {
+      ok: true,
+      mode: 'json',
+      memberId,
+      secretKeyBytes,
+      derivedPubkey,
+    };
+  }
+
+  // Raw 64-hex secret key mode
+  if (!isHex(trimmed, 32)) {
+    return {
+      ok: false,
+      code: 'invalid-key',
+      reason: 'Enter either key JSON from `zgg keygen` or a 64-character lowercase hex secret key.',
+    };
+  }
+
+  const memberId = typeof params.selectedMemberId === 'string' ? params.selectedMemberId.trim() : '';
+  if (!memberId || !ID_RE.test(memberId)) {
+    return {
+      ok: false,
+      code: 'missing-member',
+      reason: 'Select a committee member for this secret key.',
+    };
+  }
+
+  const secretKeyBytes = hexToBytes(trimmed);
+  const derivedPubkey = bytesToHexLower(ed25519.getPublicKey(secretKeyBytes));
+  return {
+    ok: true,
+    mode: 'hex',
+    memberId,
+    secretKeyBytes,
+    derivedPubkey,
+  };
+}
+
+/** Verify that the derived public key equals the registered public key of memberId in currentRules. */
+export function verifyOwnKeyMatchesMember(params: {
+  memberId: string;
+  derivedPubkey: Hex;
+  currentRules: Rules;
+}): VerifyOwnKeyMemberResult {
+  const member = params.currentRules.members.find((m) => m.id === params.memberId);
+  if (!member) {
+    return {
+      ok: false,
+      code: 'unknown-member',
+      reason: `Member "${params.memberId}" is not registered in the current rules.`,
+    };
+  }
+  if (params.derivedPubkey !== member.pubkey) {
+    return {
+      ok: false,
+      code: 'pubkey-mismatch',
+      reason: `Derived public key (${shortHex(params.derivedPubkey)}) does not match the registered public key for "${member.id}" (${shortHex(member.pubkey)}).`,
+    };
+  }
+  return { ok: true, member };
+}
+
+/** Inspect an in-memory own-key input against currentRules without signing or retaining secret bytes. */
+export function inspectOwnKey(params: {
+  rawInput: string;
+  selectedMemberId?: string;
+  currentRules: Rules;
+}): InspectOwnKeyResult {
+  const parsed = parseOwnKeyInput({
+    rawInput: params.rawInput,
+    selectedMemberId: params.selectedMemberId,
+  });
+  if (!parsed.ok) return parsed;
+  try {
+    const matched = verifyOwnKeyMatchesMember({
+      memberId: parsed.memberId,
+      derivedPubkey: parsed.derivedPubkey,
+      currentRules: params.currentRules,
+    });
+    if (!matched.ok) return matched;
+    return {
+      ok: true,
+      mode: parsed.mode,
+      member: matched.member,
+      derivedPubkey: parsed.derivedPubkey,
+    };
+  } finally {
+    parsed.secretKeyBytes.fill(0);
+  }
+}
+
+/**
+ * Sign the selected decision using a key held only in memory, applying the same checks
+ * as DEMO sign buttons and external approvals, and returning the next StoredData
+ * (never touching storage itself).
+ */
+export function applyOwnKeyApproval(params: {
+  rawInput: string;
+  selectedMemberId?: string;
+  journalOk: boolean;
+  allowed?: readonly PayoutAction[];
+  currentRules: Rules;
+  currentRulesHash: Hex;
+  decision?: Decision;
+  data: StoredData;
+  at: string;
+}): ApplyOwnKeyApprovalResult {
+  const signGate = canSignSelectedDecision({
+    journalOk: params.journalOk,
+    allowed: params.allowed,
+    decision: params.decision,
+    currentRulesHash: params.currentRulesHash,
+  });
+  if (!signGate.ok || !params.decision) {
+    return {
+      ok: false,
+      code: 'not-allowed',
+      reason: signGate.ok ? 'No decision is selected.' : signGate.reason,
+    };
+  }
+
+  const parsed = parseOwnKeyInput({
+    rawInput: params.rawInput,
+    selectedMemberId: params.selectedMemberId,
+  });
+  if (!parsed.ok) return parsed;
+
+  try {
+    const matched = verifyOwnKeyMatchesMember({
+      memberId: parsed.memberId,
+      derivedPubkey: parsed.derivedPubkey,
+      currentRules: params.currentRules,
+    });
+    if (!matched.ok) return matched;
+
+    const dHash = decisionHash(params.decision);
+    const currentApprovals = getCurrentPeriodApprovals(params.data.journal);
+    const isDuplicate = currentApprovals.some(
+      (a) => a.memberId === matched.member.id && a.decisionHash === dHash
+    );
+    if (isDuplicate) {
+      return {
+        ok: false,
+        code: 'duplicate',
+        reason: `Duplicate approval refused: "${matched.member.id}" has already approved decision ${shortHex(dHash)} in the current rules period.`,
+      };
+    }
+
+    const approval = signDecision(dHash, matched.member.id, parsed.secretKeyBytes);
+    if (!verifyApproval(approval, params.currentRules)) {
+      return {
+        ok: false,
+        code: 'invalid-signature',
+        reason: `Refused to sign: generated signature did not verify against registered public key for "${matched.member.id}".`,
+      };
+    }
+
+    const nextJournal = appendEntry(params.data.journal, 'approval', approval, params.at);
+    const verify = verifyJournal(nextJournal, params.data.decisions);
+    if (!verify.ok) {
+      return {
+        ok: false,
+        code: 'journal-error',
+        reason: `Approval rejected by journal verification: ${verify.errors.join('; ')}`,
+      };
+    }
+
+    const head = computeJournalHead(nextJournal);
+    const isRecused = params.currentRules.recusals.some(
+      (r) => r.milestoneId === params.decision!.milestoneId && r.memberId === matched.member.id
+    );
+
+    return {
+      ok: true,
+      nextData: {
+        journal: nextJournal,
+        decisions: params.data.decisions,
+        head,
+      },
+      verify,
+      approval,
+      member: matched.member,
+      decisionHash: dHash,
+      isRecused,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      code: 'journal-error',
+      reason: `Failed to sign with key: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  } finally {
+    parsed.secretKeyBytes.fill(0);
+  }
+}
