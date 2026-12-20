@@ -198,6 +198,7 @@ import {
   saveIntroCollapsed,
 } from './ui-prefs.ts';
 import type { RoleTab } from './ui-prefs.ts';
+import { syncThemeColorMeta } from './pwa.ts';
 
 function shortHash(hex: string): string {
   if (hex.length <= 18) return hex;
@@ -471,6 +472,10 @@ function ThemeToggle({ t }: { t: AppTranslate }) {
   const computedColorScheme = useComputedColorScheme('dark', { getInitialValueInEffect: true });
   const isDark = computedColorScheme === 'dark';
   const label = isDark ? t('theme.switchToLight') : t('theme.switchToDark');
+
+  useEffect(() => {
+    syncThemeColorMeta(isDark ? 'dark' : 'light');
+  }, [isDark]);
 
   return (
     <ActionIcon
