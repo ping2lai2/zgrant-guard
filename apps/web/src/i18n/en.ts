@@ -41,6 +41,10 @@ export const en = {
   // language switcher
   'lang.switcherAria': 'Language',
 
+  // theme toggle
+  'theme.switchToLight': 'Switch to light theme',
+  'theme.switchToDark': 'Switch to dark theme',
+
   // payout status labels
   'status.corruptJournal': 'Corrupt journal',
   'status.legacyStorage': 'Legacy storage (no head)',

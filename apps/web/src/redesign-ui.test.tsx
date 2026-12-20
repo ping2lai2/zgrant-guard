@@ -6,11 +6,14 @@ import { DEMO_DECISION, DEMO_KEYS } from './demo-fixtures.ts';
 import { STORAGE_KEY, computeJournalHead, createInitialDemoData, saveStoredData } from './storage.ts';
 import type { StoredData } from './storage.ts';
 import {
+  UI_COLOR_SCHEME_KEY,
   UI_INTRO_COLLAPSED_KEY,
   getRecommendedRole,
   getRoleForStep,
   readIntroCollapsed,
+  readStoredColorScheme,
   saveIntroCollapsed,
+  saveStoredColorScheme,
 } from './ui-prefs.ts';
 import { formatTaz, tazToZat, zatToTaz } from './grant-flow.ts';
 import { App } from './App.tsx';
@@ -81,15 +84,27 @@ afterEach(() => {
 });
 
 describe('Redesign UI: hero, role tabs, Advanced area, and copy', () => {
-  it('stores intro collapse state in its own UI localStorage key separate from zgg:v1', () => {
+  it('stores intro collapse and color scheme in dedicated UI localStorage keys separate from zgg:v1', () => {
     const store = createMemoryStorage();
     expect(UI_INTRO_COLLAPSED_KEY).not.toBe(STORAGE_KEY);
+    expect(UI_COLOR_SCHEME_KEY).not.toBe(STORAGE_KEY);
+    expect(UI_COLOR_SCHEME_KEY).not.toBe(UI_INTRO_COLLAPSED_KEY);
     expect(readIntroCollapsed(store)).toBe(false);
     saveIntroCollapsed(true, store);
     expect(readIntroCollapsed(store)).toBe(true);
     expect(store.getItem(STORAGE_KEY)).toBeNull();
     saveIntroCollapsed(false, store);
     expect(readIntroCollapsed(store)).toBe(false);
+
+    expect(readStoredColorScheme(store)).toBe('auto');
+    saveStoredColorScheme('light', store);
+    expect(readStoredColorScheme(store)).toBe('light');
+    saveStoredColorScheme('dark', store);
+    expect(readStoredColorScheme(store)).toBe('dark');
+    expect(store.getItem(STORAGE_KEY)).toBeNull();
+
+    const html = renderApp(createInitialDemoData());
+    expect(html).toContain('data-testid="theme-toggle"');
   });
 
   it('renders expanded intro hero by default and collapsed summary when persisted', () => {

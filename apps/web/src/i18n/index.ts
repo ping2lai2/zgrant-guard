@@ -15,8 +15,15 @@ export type Lang = 'en' | 'ru' | 'kk';
 
 export const SUPPORTED_LANGS: readonly Lang[] = ['en', 'ru', 'kk'];
 
-/** Autonyms for the language switcher (EN | RU | ҚАЗ). */
+/** Short autonyms (kept for backwards compatibility). */
 export const LANG_LABELS: Record<Lang, string> = { en: 'EN', ru: 'RU', kk: 'ҚАЗ' };
+
+/** Full autonyms displayed in the language dropdown. */
+export const LANG_AUTONYMS: Record<Lang, string> = {
+  en: 'English',
+  ru: 'Русский',
+  kk: 'Қазақша',
+};
 
 /** Own storage key; never nested inside the grant journal/head keys. */
 export const UI_LANG_STORAGE_KEY = 'zgg:ui-lang';

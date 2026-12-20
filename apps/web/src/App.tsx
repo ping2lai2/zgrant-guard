@@ -1,6 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
 import {
+  ActionIcon,
+  MantineProvider,
+  Select,
+  useComputedColorScheme,
+  useMantineColorScheme,
+} from '@mantine/core';
+import { zggTheme } from './theme.ts';
+import {
   MAX_MEMO_BYTES,
   appendEntry,
   buildRequest,
@@ -126,9 +134,10 @@ import {
 import type { ReadableError } from './ux-errors.ts';
 import {
   DICTIONARIES,
-  LANG_LABELS,
+  LANG_AUTONYMS,
   SUPPORTED_LANGS,
   applyHtmlLang,
+  isLang,
   readStoredLang,
   saveStoredLang,
   translate,
@@ -142,16 +151,20 @@ import {
   CheckCircleIcon,
   ChevronDownIcon,
   CommitteeIcon,
+  GlobeIcon,
   InfoCircleIcon,
   LockIcon,
+  MoonIcon,
   PlayIcon,
   ShieldIcon,
   SlidersIcon,
+  SunIcon,
   TerminalIcon,
   TreasurerIcon,
   XCircleIcon,
 } from './Icons.tsx';
 import {
+  createSafeColorSchemeManager,
   getRecommendedRole,
   getRoleForStep,
   readIntroCollapsed,
@@ -401,21 +414,47 @@ function LangSwitcher({
   onSelect: (next: Lang) => void;
   ariaLabel: string;
 }) {
+  const options = useMemo(
+    () => SUPPORTED_LANGS.map((l) => ({ value: l, label: LANG_AUTONYMS[l] })),
+    []
+  );
   return (
-    <div className="lang-switcher" role="group" aria-label={ariaLabel}>
-      {SUPPORTED_LANGS.map((l) => (
-        <button
-          key={l}
-          type="button"
-          className={`btn btn-sm lang-btn ${lang === l ? 'btn-toggle-active' : 'btn-secondary'}`}
-          aria-pressed={lang === l}
-          data-testid={`lang-${l}`}
-          onClick={() => onSelect(l)}
-        >
-          {LANG_LABELS[l]}
-        </button>
-      ))}
-    </div>
+    <Select
+      size="xs"
+      w={132}
+      value={lang}
+      onChange={(val) => {
+        if (val && isLang(val)) onSelect(val);
+      }}
+      data={options}
+      allowDeselect={false}
+      searchable={false}
+      checkIconPosition="right"
+      leftSection={<GlobeIcon size={14} />}
+      aria-label={ariaLabel}
+      data-testid="lang-select"
+      comboboxProps={{ shadow: 'md' }}
+    />
+  );
+}
+
+function ThemeToggle({ t }: { t: AppTranslate }) {
+  const { setColorScheme } = useMantineColorScheme();
+  const computedColorScheme = useComputedColorScheme('dark', { getInitialValueInEffect: true });
+  const isDark = computedColorScheme === 'dark';
+  const label = isDark ? t('theme.switchToLight') : t('theme.switchToDark');
+
+  return (
+    <ActionIcon
+      variant="default"
+      size="md"
+      aria-label={label}
+      title={label}
+      data-testid="theme-toggle"
+      onClick={() => setColorScheme(isDark ? 'light' : 'dark')}
+    >
+      {isDark ? <SunIcon size={16} /> : <MoonIcon size={16} />}
+    </ActionIcon>
   );
 }
 
@@ -434,7 +473,25 @@ function StatusToneIcon({ tone }: { tone: string }) {
   }
 }
 
+function getSafeRootElement(): HTMLElement | undefined {
+  return typeof document !== 'undefined' ? document.documentElement : undefined;
+}
+
 export function App() {
+  const colorSchemeManager = useMemo(() => createSafeColorSchemeManager(), []);
+  return (
+    <MantineProvider
+      theme={zggTheme}
+      defaultColorScheme="auto"
+      colorSchemeManager={colorSchemeManager}
+      getRootElement={getSafeRootElement}
+    >
+      <AppContent />
+    </MantineProvider>
+  );
+}
+
+function AppContent() {
   const { t, lang, setLang } = useI18n();
   const dict = DICTIONARIES[lang];
 
@@ -2504,7 +2561,10 @@ export function App() {
           </div>
 
           <div className="header-right">
-            <LangSwitcher lang={lang} onSelect={setLang} ariaLabel={t('lang.switcherAria')} />
+            <div className="header-top-controls">
+              <LangSwitcher lang={lang} onSelect={setLang} ariaLabel={t('lang.switcherAria')} />
+              <ThemeToggle t={t} />
+            </div>
             <div className="status-cluster">
               <span
                 className={`status-badge ${isLegacyStorage ? 'tone-warn' : 'tone-danger'}`}
@@ -2678,6 +2738,7 @@ export function App() {
         <div className="header-right">
           <div className="header-top-controls">
             <LangSwitcher lang={lang} onSelect={setLang} ariaLabel={t('lang.switcherAria')} />
+            <ThemeToggle t={t} />
             {!confirmReset ? (
               <button
                 type="button"

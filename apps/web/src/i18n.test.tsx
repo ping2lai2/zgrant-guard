@@ -27,6 +27,7 @@ import { ru } from './i18n/ru.ts';
 import { kk } from './i18n/kk.ts';
 import {
   DICTIONARIES,
+  LANG_AUTONYMS,
   UI_LANG_STORAGE_KEY,
   applyHtmlLang,
   isLang,
@@ -248,14 +249,21 @@ describe('i18n dictionaries: typed keys, completeness, interpolation, plurals', 
     expect(formatTxidError('Enter a txid first', kk).message).toContain('txid');
   });
 
-  it('the language switcher renders EN | RU | ҚАЗ and marks the active language', () => {
+  it('the language dropdown renders English / Русский / Қазақша and shows the active language', () => {
     const initial = createInitialDemoData();
-    const html = renderAppWithStorage(seedStoredData(initial, 'kk'));
-    expect(html).toContain('data-testid="lang-en"');
-    expect(html).toContain('data-testid="lang-ru"');
-    expect(html).toContain('data-testid="lang-kk"');
-    expect(html).toContain('>ҚАЗ</button>');
-    expect(html).toContain('aria-pressed="true"');
+    expect(LANG_AUTONYMS).toEqual({ en: 'English', ru: 'Русский', kk: 'Қазақша' });
+
+    const enHtml = renderAppWithStorage(seedStoredData(initial, 'en'));
+    expect(enHtml).toContain('data-testid="lang-select"');
+    expect(enHtml).toContain('aria-label="Language"');
+    expect(enHtml).toContain('value="English"');
+
+    const ruHtml = renderAppWithStorage(seedStoredData(initial, 'ru'));
+    expect(ruHtml).toContain('value="Русский"');
+
+    const kkHtml = renderAppWithStorage(seedStoredData(initial, 'kk'));
+    expect(kkHtml).toContain('data-testid="lang-select"');
+    expect(kkHtml).toContain('value="Қазақша"');
   });
 });
 

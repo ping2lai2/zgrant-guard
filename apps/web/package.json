@@ -9,6 +9,8 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@mantine/core": "^9.9.1",
+    "@mantine/hooks": "^9.9.1",
     "@zgg/core": "workspace:*",
     "@zgg/zip321": "workspace:*",
     "qrcode-generator": "2.0.4",

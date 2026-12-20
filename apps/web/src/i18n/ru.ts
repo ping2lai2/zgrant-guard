@@ -44,6 +44,10 @@ export const ru: Dictionary = {
   // language switcher
   'lang.switcherAria': 'Язык',
 
+  // theme toggle
+  'theme.switchToLight': 'Переключить на светлую тему',
+  'theme.switchToDark': 'Переключить на тёмную тему',
+
   // payout status labels
   'status.corruptJournal': 'Журнал повреждён',
   'status.legacyStorage': 'Старое хранилище (без заголовка)',
