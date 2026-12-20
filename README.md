@@ -147,6 +147,7 @@ Everything a reviewer needs is in this README. The team's internal hackathon wor
 ## Provenance
 
 - Built during the hackathon weekend. The `packages/zip321` parser is copied from our own *Zcash Checkout Inspector*, written the same weekend. It vendors the MIT-licensed UA decoder from `Mgarpy/shielded-zec-checkout` (see `packages/zip321/vendor/mgarpy/NOTICE`), loaded through a generated ESM wrapper so it also runs in the browser.
+- UI: React + [Mantine](https://mantine.dev) (dark and light themes), EN/RU/KZ interface.
 - Dependencies: `@noble/curves` / `@noble/hashes` 2.5.1, `canonicalize` 5.1.0, React, Vite, `qrcode-generator` (local QR, no external services).
 
 ## Team and AI usage
