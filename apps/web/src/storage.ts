@@ -1,14 +1,42 @@
-import { appendEntry, canonicalJson, parseStrictJson } from './core.ts';
-import type { Decision, JournalEntry } from './core.ts';
+import {
+  appendEntry,
+  canonicalJson,
+  entryHash,
+  exportBundle,
+  isHex,
+  parseStrictJson,
+  reconcile,
+} from './core.ts';
+import type {
+  Bundle,
+  Decision,
+  Hex,
+  JournalEntry,
+  PayoutAction,
+  PayoutStatus,
+  ReconcileResult,
+} from './core.ts';
 import { DEMO_DECISION, DEMO_RULES } from './demo-fixtures.ts';
 
 export const STORAGE_KEY = 'zgg:v1';
 export const EMPTY_SNAPSHOT_TOKEN = 'EMPTY';
 
+export interface JournalHead {
+  seq: number;
+  hash: Hex;
+}
+
 export interface StoredData {
   journal: JournalEntry[];
   decisions: Decision[];
+  head: JournalHead;
 }
+
+export const EMPTY_CORRUPT_DATA: StoredData = {
+  journal: [],
+  decisions: [],
+  head: { seq: -1, hash: '' },
+};
 
 export type LoadResult =
   | { ok: true; data: StoredData; fresh: boolean }
@@ -16,7 +44,91 @@ export type LoadResult =
 
 export interface StorageSnapshot {
   token: string;
+  raw: string | null;
   load: LoadResult;
+}
+
+export type SaveResult =
+  | { ok: true; token: string; raw: string }
+  | { ok: false; conflict: true; snapshot: StorageSnapshot }
+  | { ok: false; conflict: false; error: string };
+
+export type ImportPolicyResult = { ok: true } | { ok: false; reason: string };
+
+export function computeJournalHead(journal: JournalEntry[]): JournalHead {
+  if (!Array.isArray(journal) || journal.length === 0) {
+    throw new TypeError('Cannot compute head for an empty journal');
+  }
+  const last = journal[journal.length - 1]!;
+  return { seq: last.seq, hash: entryHash(last) };
+}
+
+export function isValidJournalHead(value: unknown): value is JournalHead {
+  if (
+    typeof value !== 'object' ||
+    value === null ||
+    Array.isArray(value) ||
+    Object.getPrototypeOf(value) !== Object.prototype
+  ) {
+    return false;
+  }
+  const obj = value as Record<string, unknown>;
+  const keys = Object.keys(obj);
+  if (
+    keys.length !== 2 ||
+    !Object.prototype.hasOwnProperty.call(obj, 'seq') ||
+    !Object.prototype.hasOwnProperty.call(obj, 'hash')
+  ) {
+    return false;
+  }
+  if (typeof obj.seq !== 'number' || !Number.isSafeInteger(obj.seq) || obj.seq < 0) {
+    return false;
+  }
+  return isHex(obj.hash, 32);
+}
+
+export function verifyHeadMatchesJournal(
+  journal: JournalEntry[],
+  head: unknown
+): { ok: true; head: JournalHead } | { ok: false; error: string } {
+  if (!isValidJournalHead(head)) {
+    return {
+      ok: false,
+      error:
+        'Stored journal head is missing or invalid (expected { seq: integer >= 0, hash: 64 lowercase hex }).',
+    };
+  }
+  if (!Array.isArray(journal) || journal.length === 0) {
+    return {
+      ok: false,
+      error: `Stored journal is empty but head expects seq ${head.seq} (${head.hash.slice(0, 10)}…).`,
+    };
+  }
+  const last = journal[journal.length - 1];
+  if (typeof last !== 'object' || last === null || Array.isArray(last)) {
+    return {
+      ok: false,
+      error: 'Last journal entry is malformed and cannot match stored head.',
+    };
+  }
+  let actualHash: Hex;
+  try {
+    actualHash = entryHash(last);
+  } catch (err) {
+    return {
+      ok: false,
+      error: `Cannot hash last journal entry to verify head: ${
+        err instanceof Error ? err.message : String(err)
+      }`,
+    };
+  }
+  if (last.seq !== head.seq || actualHash !== head.hash) {
+    return {
+      ok: false,
+      error: `Stored journal head mismatch (tail truncated or modified): stored head seq ${head.seq} (${head.hash.slice(0, 10)}…) does not match last entry seq ${String(last.seq)} (${actualHash.slice(0, 10)}…).`,
+    };
+  }
+  return { ok: true, head: { seq: head.seq, hash: head.hash } };
 }
 
 export function createInitialDemoData(): StoredData {
@@ -24,20 +136,27 @@ export function createInitialDemoData(): StoredData {
   return {
     journal,
     decisions: [DEMO_DECISION],
+    head: computeJournalHead(journal),
   };
 }
 
 export function computeSnapshotToken(data: StoredData): string {
-  return `CANON:${canonicalJson({ journal: data.journal, decisions: data.decisions })}`;
+  return `CANON:${canonicalJson({
+    journal: data.journal,
+    decisions: data.decisions,
+    head: data.head,
+  })}`;
 }
 
-export function readStorageSnapshot(): StorageSnapshot {
+export function readStorageSnapshot(storage?: Storage): StorageSnapshot {
   let raw: string | null;
   try {
-    raw = window.localStorage.getItem(STORAGE_KEY);
+    const store = storage ?? window.localStorage;
+    raw = store.getItem(STORAGE_KEY);
   } catch (err) {
     return {
       token: 'ERROR',
+      raw: null,
       load: {
         ok: false,
         error: `Cannot access localStorage: ${err instanceof Error ? err.message : String(err)}`,
@@ -48,6 +167,7 @@ export function readStorageSnapshot(): StorageSnapshot {
   if (raw === null) {
     return {
       token: EMPTY_SNAPSHOT_TOKEN,
+      raw: null,
       load: { ok: true, data: createInitialDemoData(), fresh: true },
     };
   }
@@ -63,33 +183,60 @@ export function readStorageSnapshot(): StorageSnapshot {
     ) {
       return {
         token: `CORRUPT:${raw}`,
+        raw,
         load: {
           ok: false,
-          error: 'Stored zgg:v1 payload is corrupt (expected { journal, decisions } arrays).',
+          error: 'Stored zgg:v1 payload is corrupt (expected { journal, decisions, head }).',
         },
       };
     }
-    const obj = parsed as { journal: JournalEntry[]; decisions: Decision[] };
-    const data: StoredData = { journal: obj.journal, decisions: obj.decisions };
+
+    const obj = parsed as {
+      journal: JournalEntry[];
+      decisions: Decision[];
+      head?: unknown;
+    };
+    const headCheck = verifyHeadMatchesJournal(obj.journal, obj.head);
+    if (!headCheck.ok) {
+      return {
+        token: `CORRUPT:${raw}`,
+        raw,
+        load: {
+          ok: false,
+          error: headCheck.error,
+        },
+      };
+    }
+
+    const data: StoredData = {
+      journal: obj.journal,
+      decisions: obj.decisions,
+      head: headCheck.head,
+    };
     let token: string;
     try {
       token = computeSnapshotToken(data);
     } catch (err) {
       return {
         token: `CORRUPT:${raw}`,
+        raw,
         load: {
           ok: false,
-          error: `Stored zgg:v1 contains non-canonicalizable data: ${err instanceof Error ? err.message : String(err)}`,
+          error: `Stored zgg:v1 contains non-canonicalizable data: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
         },
       };
     }
     return {
       token,
+      raw,
       load: { ok: true, data, fresh: false },
     };
   } catch (err) {
     return {
       token: `CORRUPT:${raw}`,
+      raw,
       load: {
         ok: false,
         error: `Stored zgg:v1 JSON is corrupt: ${err instanceof Error ? err.message : String(err)}`,
@@ -98,18 +245,67 @@ export function readStorageSnapshot(): StorageSnapshot {
   }
 }
 
-export function saveStoredData(data: StoredData): { ok: true; token: string } | { ok: false; error: string } {
+/**
+ * Single compare-and-set persist path (R3-4, R3-5).
+ * Validates head against the journal, then re-checks the stored raw value
+ * immediately before writing to localStorage.
+ */
+export function saveStoredData(
+  data: StoredData,
+  expectedRaw: string | null,
+  storage?: Storage
+): SaveResult {
+  const headCheck = verifyHeadMatchesJournal(data.journal, data.head);
+  if (!headCheck.ok) {
+    return {
+      ok: false,
+      conflict: false,
+      error: `Refused to persist journal: ${headCheck.error}`,
+    };
+  }
+
+  let token: string;
+  let serialized: string;
   try {
-    const token = computeSnapshotToken(data);
-    window.localStorage.setItem(
-      STORAGE_KEY,
-      JSON.stringify({ journal: data.journal, decisions: data.decisions })
-    );
-    return { ok: true, token };
+    const normalized: StoredData = {
+      journal: data.journal,
+      decisions: data.decisions,
+      head: headCheck.head,
+    };
+    token = computeSnapshotToken(normalized);
+    serialized = JSON.stringify({
+      journal: normalized.journal,
+      decisions: normalized.decisions,
+      head: normalized.head,
+    });
   } catch (err) {
     return {
       ok: false,
-      error: `Failed to write localStorage (${STORAGE_KEY}): ${err instanceof Error ? err.message : String(err)}`,
+      conflict: false,
+      error: `Failed to serialize journal: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+
+  try {
+    const store = storage ?? window.localStorage;
+    // Re-check freshness immediately before the localStorage write.
+    const currentRaw = store.getItem(STORAGE_KEY);
+    if (currentRaw !== expectedRaw) {
+      return {
+        ok: false,
+        conflict: true,
+        snapshot: readStorageSnapshot(store),
+      };
+    }
+    store.setItem(STORAGE_KEY, serialized);
+    return { ok: true, token, raw: serialized };
+  } catch (err) {
+    return {
+      ok: false,
+      conflict: false,
+      error: `Failed to write localStorage (${STORAGE_KEY}): ${
+        err instanceof Error ? err.message : String(err)
+      }`,
     };
   }
 }
@@ -118,7 +314,12 @@ export function isStrictExtension(local: StoredData, imported: StoredData): bool
   if (imported.journal.length <= local.journal.length) return false;
   try {
     for (let i = 0; i < local.journal.length; i++) {
-      if (canonicalJson(imported.journal[i]) !== canonicalJson(local.journal[i])) {
+      const localEntry = local.journal[i]!;
+      const importedEntry = imported.journal[i]!;
+      if (entryHash(importedEntry) !== entryHash(localEntry)) {
+        return false;
+      }
+      if (canonicalJson(importedEntry) !== canonicalJson(localEntry)) {
         return false;
       }
     }
@@ -132,4 +333,206 @@ export function isStrictExtension(local: StoredData, imported: StoredData): bool
   } catch {
     return false;
   }
+}
+
+/**
+ * Local-journal import policy (R3-3):
+ * Once the local journal has any approval or payment request (or is closed),
+ * an import is accepted only if the imported journal strictly extends the local
+ * journal (same prefix entries and hashes) and the local milestone is not closed.
+ * Explicit "Reset demo" is the only way to discard local history.
+ */
+export function checkImportPolicy(
+  localData: StoredData,
+  localStatus: PayoutStatus,
+  importedData: StoredData
+): ImportPolicyResult {
+  if (localStatus === 'closed') {
+    return {
+      ok: false,
+      reason:
+        'Import refused: local milestone is closed and cannot be overwritten. Use Reset demo to discard local history.',
+    };
+  }
+
+  const hasApprovalLocally = localData.journal.some(
+    (entry) => entry && entry.type === 'approval'
+  );
+  const everRequestedLocally = localData.journal.some(
+    (entry) => entry && entry.type === 'request-opened'
+  );
+
+  const canReplace =
+    localStatus !== 'sent-claimed' &&
+    localStatus !== 'request-open' &&
+    !everRequestedLocally &&
+    !hasApprovalLocally;
+
+  if (canReplace) {
+    return { ok: true };
+  }
+
+  if (isStrictExtension(localData, importedData)) {
+    return { ok: true };
+  }
+
+  if (localStatus === 'sent-claimed') {
+    return {
+      ok: false,
+      reason:
+        'Import refused: local status is sent-claimed; only an extension of the local journal is allowed. Use Reset demo to discard local history.',
+    };
+  }
+  if (localStatus === 'request-open') {
+    return {
+      ok: false,
+      reason:
+        'Import refused: local status is request-open (needs reconciliation); only an extension of the local journal is allowed. Use Reset demo to discard local history.',
+    };
+  }
+  if (everRequestedLocally) {
+    return {
+      ok: false,
+      reason:
+        'Import refused: a payment request was already opened locally; only an extension of the local journal is allowed. Use Reset demo to discard local history.',
+    };
+  }
+  return {
+    ok: false,
+    reason:
+      'Import refused: local journal already has recorded approvals; only an extension of the local journal (same prefix and hashes) is allowed. Use Reset demo to discard local history.',
+  };
+}
+
+/** Strict UTF-8 decoding with fatal=true (R3-8). */
+export function decodeUtf8Strict(
+  buffer: ArrayBuffer | Uint8Array
+): { ok: true; text: string } | { ok: false; error: string } {
+  try {
+    const decoder = new TextDecoder('utf-8', { fatal: true });
+    const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
+    return { ok: true, text: decoder.decode(bytes) };
+  } catch (err) {
+    return {
+      ok: false,
+      error: `Malformed UTF-8 file: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+}
+
+/** Export bundle using the stored, verified journal head (R3-4). */
+export function buildVerifiedExportBundle(
+  data: StoredData
+): { ok: true; bundle: Bundle } | { ok: false; error: string } {
+  const headCheck = verifyHeadMatchesJournal(data.journal, data.head);
+  if (!headCheck.ok) {
+    return { ok: false, error: `Export refused: ${headCheck.error}` };
+  }
+  try {
+    const exported = exportBundle(data.journal, data.decisions);
+    if (
+      exported.head.seq !== headCheck.head.seq ||
+      exported.head.hash !== headCheck.head.hash
+    ) {
+      return {
+        ok: false,
+        error: 'Export refused: stored journal head does not match exported bundle head.',
+      };
+    }
+    return {
+      ok: true,
+      bundle: {
+        v: exported.v,
+        decisions: exported.decisions,
+        journal: exported.journal,
+        head: { seq: headCheck.head.seq, hash: headCheck.head.hash },
+      },
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: `Export failed: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+}
+
+/** Signing gate enforcing rulesHash match against current journal rules (R3-7). */
+export function canSignSelectedDecision(params: {
+  journalOk: boolean;
+  allowed?: readonly PayoutAction[];
+  decision?: Decision;
+  currentRulesHash: Hex;
+}): { ok: true } | { ok: false; reason: string } {
+  if (!params.journalOk) {
+    return { ok: false, reason: 'Journal is invalid.' };
+  }
+  if (!params.allowed?.includes('approve')) {
+    return { ok: false, reason: 'Approvals are not allowed in the current payout status.' };
+  }
+  if (!params.decision) {
+    return { ok: false, reason: 'No decision is selected.' };
+  }
+  if (!params.currentRulesHash) {
+    return { ok: false, reason: 'Current rulesHash is unavailable.' };
+  }
+  if (params.decision.rulesHash !== params.currentRulesHash) {
+    return {
+      ok: false,
+      reason:
+        'Selected decision rulesHash does not match the current rules; create a copy bound to the current rules before signing.',
+    };
+  }
+  return { ok: true };
+}
+
+/** Build a modified decision copy bound to the current rulesHash (R3-7). */
+export function buildCopyDecision(
+  original: Decision,
+  currentRulesHash: Hex,
+  patch: { recipient: string; amountZat: string; memo: string }
+): Decision {
+  return {
+    ...original,
+    rulesHash: currentRulesHash,
+    recipient: patch.recipient,
+    amountZat: patch.amountZat,
+    memo: patch.memo,
+  };
+}
+
+/** Require reconcile(uri, decision).ok with zero issues before writing request-opened (R3-6). */
+export function checkOpenRequestReconcile(
+  uri: string,
+  decision: Decision
+): { ok: true; result: ReconcileResult } | { ok: false; result: ReconcileResult; error: string } {
+  const result = reconcile(uri, decision);
+  if (!result.ok || result.problems.length > 0) {
+    const details =
+      result.problems.length > 0 ? result.problems.join(', ') : 'reconciliation returned ok=false';
+    return {
+      ok: false,
+      result,
+      error: `Refused to open payment request — ZIP-321 reconciliation failed: ${details}`,
+    };
+  }
+  return { ok: true, result };
+}
+
+/** Require reconcile.ok with zero issues before showing payment link and QR (R3-6). */
+export function canDisplayOpenRequest(params: {
+  openedInThisSession: boolean;
+  status?: PayoutStatus;
+  openRequest?: { decisionHash: Hex; uri: string };
+  openRequestDecision?: Decision;
+  openReconcile: ReconcileResult | null;
+}): boolean {
+  return Boolean(
+    params.openedInThisSession &&
+      params.status === 'request-open' &&
+      params.openRequest &&
+      params.openRequestDecision &&
+      params.openReconcile &&
+      params.openReconcile.ok &&
+      params.openReconcile.problems.length === 0
+  );
 }
