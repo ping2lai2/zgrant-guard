@@ -54,7 +54,7 @@ corepack pnpm dev
 | 3.2 | **Sign as Dana** | «Quorum reached», статус Approved |
 | 3.3 | **Edit a copy** → другой адрес (например, из `fixtures/demo/decision.tampered.json`) → сохранить | У копии 0 голосов, таблица разницы показывает поле `recipient` |
 | 3.4 | **Back to original** | Снова «Approved» |
-| 3.5 | **Open payment request** | Появляются ссылка `zcash:`, QR и блок «All checks passed» по пяти пунктам; memo начинается с `ZGG1;g=demo-grant;m=m1;d=` |
+| 3.5 | **Open payment request** | Появляются ссылка `zcash:`, QR и блок «All checks passed» по пяти пунктам; memo начинается с `ZGG2;g=demo-grant;m=m1;d=` и содержит 64 hex-символа хеша |
 | 3.6 | Перезагрузить страницу | «Needs reconciliation»; кнопки нового запроса нет |
 | 3.7 | Ввести txid, поставить галочку **demo txid**, нажать «Mark as sent», затем **Close milestone** | Статус Closed, txid помечен demo |
 | 3.8 | Перезагрузить страницу | Closed; новый запрос невозможен |
@@ -65,7 +65,7 @@ corepack pnpm dev
 ## 4. Кошелёк testnet (W0/W1, 5–15 мин)
 
 1. Zingo PC 3.1.1-210 → testnet-кошелёк → Ctrl+Shift+P (Pay URI) → вставить ссылку из шага 3.5.
-   Ожидается: экран Send с суммой 0.01 и memo `ZGG1;…`.
+   Ожидается: экран Send с суммой 0.01 и memo `ZGG2;g=demo-grant;m=m1;d=<64 hex>…`.
 2. Необязательно, если есть TAZ (кран https://faucet.testnet.valargroup.dev): отправьте платёж на свой второй testnet-кошелёк. Решение для этого должно быть сделано с адресом этого кошелька. Скопируйте memo у получателя и вставьте его в «Verify memo».
    Ожидается: «matches».
 

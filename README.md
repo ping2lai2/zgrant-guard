@@ -2,13 +2,13 @@
 
 **Zcash Build Weekend · Category IV — Governance & Coordination · testnet only**
 
-The treasurer's wallet shows **exactly** the payment that was approved by the people **who had the right to vote**. A 2-of-3 grant committee signs the amount, recipient and memo. A member with a declared conflict of interest is not counted. The payment itself carries a **fingerprint of the decision in its encrypted memo** (`ZGG1;g=<grant>;m=<milestone>;d=<128-bit decision hash>`), so the payout can be matched to the decision by anyone holding the viewing key.
+The treasurer's wallet shows **exactly** the payment that was approved by the people **who had the right to vote**. A 2-of-3 grant committee signs the amount, recipient and memo. A member with a declared conflict of interest is not counted. The payment itself carries a **fingerprint of the decision in its encrypted memo** (`ZGG2;g=<grant>;m=<milestone>;d=<full 256-bit decision hash, 64 hex>`), so the payout can be matched to the decision by anyone holding the viewing key.
 
 > Question it answers: *who, and on what terms, authorized paying exactly this amount to exactly this recipient?*
 
 ## How Zcash is used
 
-1. **Decision fingerprint in the shielded memo.** The ZIP-321 request built from the approved decision puts `ZGG1;…;d=<hash>` into the memo. The recipient, or an auditor with a viewing key, sees in the payment itself which decision authorized it. Encrypted memos readable only with a viewing key exist only in Zcash.
+1. **Decision fingerprint in the shielded memo.** The ZIP-321 request built from the approved decision puts `ZGG2;…;d=<64-hex decision hash>` into the memo. The recipient, or an auditor with a viewing key, sees in the payment itself which decision authorized it. Encrypted memos readable only with a viewing key exist only in Zcash.
 2. **Strict ZIP-321 with independent parsing.** The request is generated, then parsed back by an independent strict parser and reconciled field by field: exactly one payment, only `address`/`amount`/`memo`, exact zatoshi amount, exact memo bytes. Anything extra is rejected.
 3. **Testnet unified addresses with an Orchard receiver**, checked with a real UA decoder. Sapling-only, transparent, TEX and mainnet recipients are refused before voting, since NU8 testnet no longer accepts new Sapling payments. The memo is capped at **511 UTF-8 bytes** including the header, because Zingo caps memos at 511.
 4. **Wallet memo check.** Paste the memo from the recipient's wallet and Guard tells you whether it matches the approved decision. This **does not prove receipt of funds.**
@@ -26,10 +26,12 @@ node cli/zgg.ts verify fixtures/demo/bundle.valid.json   # exit 0 (call node dir
 
 ### Demo script (web UI)
 
+**Reset demo** starts with the rules already endorsed by all three DEMO members (status *Voting*); in real mode the committee endorses the rules first (see below).
+
 1. Sign as **Aliya** and **Boris**. Aliya is recused on milestone `m1`, so the result is **"1 of 2 — payout stopped"**.
 2. Sign as **Dana** → **Quorum reached**.
 3. **Edit a copy** and change the recipient. The copy has **0 votes**, and the diff shows `recipient`. Go back to the original.
-4. **Open payment request**: a `zcash:` link and QR appear, and the ZIP-321 reconciliation shows all checks green. Open the link in a testnet wallet (target: Zingo PC 3.1.1-210, *Pay URI*, Ctrl+Shift+P): amount 0.01 TAZ and memo `ZGG1;…`. *Status: the wallet step is a manual check (see the manual test plan); it is not covered by automated tests.*
+4. **Open payment request**: a `zcash:` link and QR appear, and the ZIP-321 reconciliation shows all checks green. Open the link in a testnet wallet (target: Zingo PC 3.1.1-210, *Pay URI*, Ctrl+Shift+P): amount 0.01 TAZ and memo `ZGG2;g=demo-grant;m=m1;d=…`. *Status: the wallet step is a manual check (see the manual test plan); it is not covered by automated tests.*
 5. Reload the page → **"Needs reconciliation"**: enter a txid or cancel with a reason. A second request is impossible.
 6. Enter a txid (tick **demo txid** if no real payment was made) → **Close milestone**. Reload → closed.
 7. Paste the memo from the wallet into **Verify memo** → "Memo matches the approved decision".
@@ -43,8 +45,11 @@ Reset with **Reset demo** (top right). Step-by-step manual checks are in Russian
 zgg verify <bundle.json> [--expect-rules <64hex>]   exit 0 ok · 1 check failed · 2 corrupt/usage
 zgg init --rules <rules.json> --decision <decision.json> [--decision ...] --out <bundle.json>
                                                     new bundle: rules fixed in the journal, decisions attached
-zgg add-approval <bundle.json> <approval.json>... --out <new.json>
-                                                    append signatures made on other machines (checked against current rules)
+zgg add-approval <bundle.json> <signature.json>... --out <new.json>
+                                                    append rules endorsements and approvals made on other machines
+                                                    (endorsements are applied first; votes for stale rules are refused)
+zgg rules-hash <rules.json>                        prints the rulesHash to put into decision.json and publish
+zgg sign-rules <rules.json> --key <key.json>       prints a rules endorsement (RulesSignature) for this member
 zgg sign <decision.json> --key <key.json>          prints an Approval for this member
 zgg keygen <memberId>                              new ed25519 key (keep secretKey private)
 zgg demo-keys                                      lists the public DEMO keys
@@ -52,18 +57,26 @@ zgg demo-keys                                      lists the public DEMO keys
 
 ### Real mode (no DEMO keys)
 
-Each member keeps their own key; nobody shares a secret.
+Each member keeps their own key; nobody shares a secret. `zgg` below is shorthand for `node cli/zgg.ts`.
 
 ```sh
-zgg keygen aliya > aliya.key.json            # on Aliya's machine; publish only "pubkey"
-# coordinator writes rules.json (members' pubkeys, threshold, recusals) and decision.json
+# 1. each member, on their own machine; publish only "pubkey"
+zgg keygen aliya > aliya.key.json
+# 2. coordinator writes rules.json (members' pubkeys, threshold 2, recusals),
+#    gets its hash and puts it into decision.json as "rulesHash", then creates the bundle
+zgg rules-hash rules.json            # prints the 64-hex rulesHash
 zgg init --rules rules.json --decision decision.json --out bundle.json
-zgg sign decision.json --key aliya.key.json > aliya.approval.json   # each member, own machine
-zgg add-approval bundle.json boris.approval.json dana.approval.json --out bundle.2.json
-node cli/zgg.ts verify bundle.2.json --expect-rules <published rulesHash>   # exit 0 approval-only
+# publish that rulesHash somewhere independent (grant page, chat) before voting
+# 3. each voting member, own machine: endorse the rules, then sign the decision
+zgg sign-rules rules.json --key boris.key.json > boris.rules.json
+zgg sign decision.json    --key boris.key.json > boris.approval.json
+#    (same for dana)
+# 4. coordinator collects the files; endorsements are applied before votes
+zgg add-approval bundle.json boris.rules.json dana.rules.json boris.approval.json dana.approval.json --out bundle.2.json
+zgg verify bundle.2.json --expect-rules "$PUBLISHED_RULES_HASH"   # exit 0, approval-only
 ```
 
-The bundle can then be imported into the web UI to open the payment request. In the UI, **Add external approval** accepts the same Approval JSON, and **Declare recusal** fixes new rules (votes of the previous period stop counting; with two of three recused the UI shows *Quorum unreachable — threshold is never lowered*). A non-demo txid must be a 64-character hex Zcash txid.
+Votes count only after at least *threshold* members have endorsed the current rules (`rules-pending` until then; see `fixtures/demo/bundle.rules-pending.json`). The bundle can then be imported into the web UI to open the payment request. In the UI, **Add external signature** accepts the same Approval or rules-endorsement JSON, **Sign with my key** signs in the browser with a key held only in memory, and **Start a new grant** creates your own committee and decision. **Declare recusal** fixes new rules: members must endorse the new rules and re-approve; to rebind the decision to the new rules use **Edit a copy**. With two of three recused the UI shows *Quorum unreachable — threshold is never lowered*. A non-demo txid must be a 64-character hex Zcash txid.
 
 Without `--expect-rules` the result is marked *internal consistency only*: compare the printed `rulesHash` with the published one.
 
@@ -73,25 +86,26 @@ Without `--expect-rules` the result is marked *internal consistency only*: compa
 | `fixtures/demo/bundle.approval-only.json` | 0 `approval-only` |
 | `fixtures/demo/bundle.tampered.json` (request pays another address) | 1 |
 | `fixtures/demo/bundle.broken.json` (last journal entry edited) | 2 |
+| `fixtures/demo/bundle.rules-pending.json` (rules not yet endorsed) | 1 `rules-pending` |
 
 ## Model
 
-- **Rules**: members, ed25519 public keys, threshold 2, recusals. `rulesHash = sha256(JCS(rules))`, fixed in the journal before voting. Changing a recusal produces new rules, and old votes no longer count: only approvals recorded after the latest `rules-fixed` entry are counted, even if earlier rules are restored. Committee keys must be canonical, non-small-order ed25519 points; signatures are verified in strict (non-ZIP-215) mode.
+- **Rules**: members, ed25519 public keys, threshold 2, recusals. `rulesHash = sha256(JCS(rules))`, fixed in the journal before voting and endorsed by at least *threshold* members: each signs UTF-8 `zgg:rules:v1:` ‖ the 32 raw `rulesHash` bytes (domain-separated from decision signatures). Changing a recusal produces new rules, and old votes no longer count: only approvals recorded after the latest `rules-fixed` entry are counted, even if earlier rules are restored. Committee keys must be canonical, non-small-order ed25519 points; signatures are verified in strict (non-ZIP-215) mode.
 - **Decision**: `{grantId, milestoneId, rulesHash, network:"test", recipient, amountZat, memo}`. `decisionHash = sha256(JCS(decision))` per RFC 8785. Members sign the 32 raw hash bytes.
 - **Quorum**: a signature is checked with the key registered for that member. Duplicates count once. Recused votes are shown but not counted. Votes are grouped by decision version. Quorum for two versions → **conflict, stop**. Fewer eligible members than the threshold → **unreachable**; the threshold is never lowered. A vote for a version missing from the bundle → blocked.
-- **Journal**: append-only and hash-chained (`seq`, `prevHash`). Rules, votes and requests come **only** from the journal. Payout status is derived from it: `approved → request-open → sent (claimed) → closed`. A request is written to the journal **before** the link/QR is shown.
+- **Journal**: append-only and hash-chained (`seq`, `prevHash`). Rules, votes and requests come **only** from the journal. Payout status is derived from it: `rules-pending → voting → approved → request-open → sent (claimed) → closed`. A request is written to the journal **before** the link/QR is shown.
 
 Everything a reviewer needs is in this README. The team's internal hackathon working notes are in Russian: architecture ([ARCHITECTURE.md](ARCHITECTURE.md)), decision log ([DECISIONS.md](DECISIONS.md)), schedule and task board ([PLAN.md](PLAN.md), [TASKS.md](TASKS.md)).
 
 ## Trust boundaries (honest limits)
 
-- Rules are fixed by whoever keeps the journal; the committee does not sign them in this MVP. A substituted committee could "approve" its own bundle, so pin the published `rulesHash` with `--expect-rules`.
+- The committee endorses the rules, but the endorsing keys are listed in those same rules: a fully substituted committee could endorse and approve its own bundle. Pin the independently published `rulesHash` with `--expect-rules`.
 - Rollback or full rewrite of the local journal is not detected without an external record of the head hash.
 - Hidden relationships and collusion are not detected.
 - A committee signature is **not** a transaction signature. Guard checks the *payment request*, not the built transaction (PCZT-level checks are out of scope).
 - The journal is local: sending outside Guard, or repeating the request from another device, is not controlled.
 - Several browser tabs are guarded by a compare-and-set check immediately before every write, plus reload on change. `localStorage` has no cross-tab lock, so two tabs writing in the same instant are not strictly serialized. Use one tab.
-- The 16-byte memo fingerprint only *identifies* the decision; authority is proven by the full bundle.
+- The memo carries the full 32-byte decision hash, which *identifies* the decision; authority is proven by the full bundle. `ZGG1` (v1, truncated hash) memos are rejected as malformed.
 - A matching memo does not prove funds arrived. "Received" requires the txid, amount and confirmations seen in the recipient's wallet.
 - Committee keys are unrelated to wallet keys. **DEMO keys in `fixtures/demo` are public test fixtures, never use them for anything real.** All data is fictional, testnet only.
 
