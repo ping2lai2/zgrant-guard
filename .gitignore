@@ -25,3 +25,6 @@ tmp/
 
 # IDE
 .idea/
+
+# Grant server storage (contains capability tokens)
+data/

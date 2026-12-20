@@ -1,5 +1,37 @@
 # Новый грант от начала до конца: пошагово для каждой роли
 
+## Основной сценарий (с сервером гранта): 10 минут
+
+Грант живёт на сервере-ретрансляторе. Каждый открывает его по своей ссылке, а страницы у всех обновляются сами. Секретные ключи на сервер не уходят никогда.
+
+**Запуск** (два терминала):
+```sh
+cd ~/orca/projects/zgrant-guard && git pull && corepack pnpm install
+corepack pnpm server     # терминал 1: сервер http://127.0.0.1:8787
+corepack pnpm dev        # терминал 2: веб, адрес покажет Vite (обычно http://127.0.0.1:5173)
+```
+Для теста хватит **окон инкогнито или вкладок**: ключ живёт в памяти вкладки. Одна вкладка = один человек. Вкладку члена комиссии не перезагружай, иначе придётся загружать файл ключа.
+
+| # | Кто | Что сделать | Что увидеть |
+|---|---|---|---|
+| 1 | Координатор (вкладка 1) | Главная → **Create a grant**. Grant ID `zcg-2026-01`; участники `boris/Boris`, `dana/Dana`, `aliya/Aliya`; порог 2; **+ Add recusal** → `m1` / `aliya`; получатель — тестнет-UA, сумма `0.01`, memo `Milestone 1 payout` → **Create grant & get invite links** | Три личные ссылки-приглашения, ссылка координатора, общая ссылка на грант, «0 of 3 keys registered» |
+| 2 | Борис (вкладка 2) | Открыть свою ссылку-приглашение → **Create my key** | «Done. You will sign here…», скачан `boris.zgg-key.json`. У координатора через ~3 с: Boris — **Key set** |
+| 3 | Дана (вкладка 3), Алия (вкладка 4) | То же самое по своим ссылкам | У координатора «3 of 3 keys registered» |
+| 4 | Координатор | **Fix rules & start voting** | «Rules fixed and voting started. The grant is now active.» |
+| 5 | Борис | **Open grant page** → **Endorse rules as boris** | «Endorsed current rules…», у всех: Rules endorsed 1 of 3 |
+| 6 | Дана | **Open grant page** → **Endorse rules as dana** → **Approve this decision as dana** | Правила одобрены (2 of 3) → голос 1 of 2 |
+| 7 | Борис | (страница обновилась сама) **Approve this decision as boris** | **Votes 2 of 2, Quorum reached** |
+| 8 | Алия (по желанию) | **Approve this decision as aliya** | «Member is recused on m1 (recorded, not counted)»: счёт не меняется |
+| 9 | Казначей (любая вкладка) | Общая ссылка на грант → карточка **Treasurer** → **Open payment request** | ZIP-321-ссылка + QR. Оплатить в Zingo (или отметить **demo txid**) |
+| 10 | Казначей | Вставить txid → **Mark as sent** → **Close milestone** | Статус **Closed** |
+| 11 | Аудитор | **Export bundle.json** → `node cli/zgg.ts verify ~/Downloads/<файл>.json; echo $?` | `0` и три зелёные причины |
+
+Проверено 20.12 22:30 в браузере: шаги 1–10 + `zgg verify` дали exit 0.
+
+---
+
+## Офлайн-вариант без сервера (ссылки «Send to next person»)
+
 Версия интерфейса: `main` после 21:15 (экран «What do you want to do?», ключи в браузере). Терминал нужен только аудитору.
 
 ---

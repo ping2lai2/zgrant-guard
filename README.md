@@ -53,7 +53,24 @@ corepack pnpm dev             # web UI at http://127.0.0.1:5173
 node cli/zgg.ts verify fixtures/demo/bundle.valid.json   # exit 0 (call node directly: pnpm may rewrite exit codes)
 ```
 
-### Demo script (web UI)
+### Multi-user flow with the grant server (recommended)
+
+```sh
+corepack pnpm server          # grant relay at http://127.0.0.1:8787 (stores grants in ./data)
+corepack pnpm dev             # web UI; /api is proxied to the server
+```
+
+1. Open the web UI → **Create a grant**: grant ID, committee members (ID + display name only), threshold, recusals, the first payout (testnet UA, amount, memo). No keys are entered here.
+2. Guard shows one **personal invite link per member**, a private **coordinator link** and the shared **grant link**. Send each member their invite link.
+3. Each member opens the invite → **Create my key** (Ed25519 in the browser; the key file is downloaded, only the public key goes to the server). The coordinator sees keys arrive live.
+4. When all keys are registered the coordinator clicks **Fix rules & start voting**.
+5. Each member opens the grant link with their key loaded → **Endorse rules** → **Approve this decision**. Every signature is appended to the shared journal; everyone's page updates live. Recused members' approvals are recorded but not counted.
+6. Treasurer opens the grant link → **Treasurer** → **Open payment request** (ZIP-321 link + QR) → pays → enters the txid → **Close milestone**.
+7. Anyone can **Export bundle.json** and run `node cli/zgg.ts verify bundle.json` → exit 0.
+
+The server is a dumb append-only relay (API: [`docs/server-api.md`](docs/server-api.md)): it never holds secret keys, accepts a journal update only if it strictly extends the stored journal and passes the same integrity checks, and the bundle stays verifiable offline without it. Invite and coordinator links carry capability tokens; treat them as private.
+
+### Demo script (web UI, offline, public DEMO keys)
 
 **Reset demo** starts with the rules already endorsed by all three DEMO members (status *Voting*); in real mode the committee endorses the rules first (see below).
 
@@ -142,17 +159,17 @@ Everything a reviewer needs is in this README. The team's internal hackathon wor
 - Several browser tabs are guarded by a compare-and-set check immediately before every write, plus reload on change. `localStorage` has no cross-tab lock, so two tabs writing in the same instant are not strictly serialized. Use one tab.
 - The memo carries the full 32-byte decision hash, which *identifies* the decision; authority is proven by the full bundle. `ZGG1` (v1, truncated hash) memos are rejected as malformed.
 - A matching memo does not prove funds arrived. "Received" requires the txid, amount and confirmations seen in the recipient's wallet.
-- Multiple people coordinate by passing files: each member signs in their own browser or with `zgg sign`, and the coordinator collects signatures (*Add external signature*, `zgg add-approval`) or imports a bundle that extends the local journal. There is no shared server-side journal; two coordinators working on the same grant in parallel produce diverging journals, which Guard refuses to merge rather than guessing.
+- With the grant server, members sign on their own devices and the server relays the signed journal; it can withhold or roll back updates (it cannot forge signatures), so the final bundle is still checked offline with `zgg verify` and the published `rulesHash`. Without the server, people coordinate by passing files or *Send to next person* links; two coordinators working in parallel produce diverging journals, which Guard refuses to merge rather than guessing.
 - Committee keys can be created in the browser (*My committee key*); the key file is downloaded and kept by the member. *Remember on this device* (off by default) stores it unencrypted in that browser's local storage — fine for testnet, not a key vault.
 - Committee keys are unrelated to wallet keys. **DEMO keys in `fixtures/demo` are public test fixtures, never use them for anything real.** All data is fictional, testnet only.
 
 ## Roadmap
 
-1. **Invite links instead of files**: the coordinator sends a member a link to the decision; the member opens it, reads it in plain language and approves with their key; the signature comes back as a link or QR.
+1. **Done in this build: invite links + shared relay** (see *Multi-user flow*). Next: anchor the journal head on-chain or in a public log so a server rollback is detectable.
 2. **Mobile approver**: installable app (PWA first) with push "your signature is needed" and the key kept in the phone's secure storage (passkey / Secure Enclave / Keystore).
 3. **Automatic payment check with a viewing key**: given the recipient's UFVK, Guard finds the payment on-chain and checks amount, memo and confirmations itself, so the txid is no longer only the treasurer's statement.
 4. **Rules endorsement and first approval in one action**; grant templates for repeated milestones.
-5. **Optional shared journal** (signed, append-only) for committees across devices, still verifiable offline with `zgg verify`.
+5. **Hosted relay** with accounts-free capability links and rate limits (the current relay is a single-process testnet prototype).
 
 ## Provenance
 
