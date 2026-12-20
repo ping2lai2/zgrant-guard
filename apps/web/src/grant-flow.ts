@@ -24,9 +24,11 @@ import type {
   Approval,
   Decision,
   Hex,
+  JournalEntry,
   JournalVerifyResult,
   Member,
   PayoutAction,
+  PayoutState,
   PayoutStatus,
   Rules,
   RulesSignature,
@@ -36,9 +38,13 @@ import {
   canEndorseCurrentRules,
   canSignSelectedDecision,
   computeJournalHead,
+  hasUnclaimedOpenRequest,
 } from './storage.ts';
 import type { StoredData } from './storage.ts';
-import { getCurrentPeriodApprovals, getCurrentPeriodEndorsements } from './real-mode.ts';
+import {
+  getCurrentPeriodEndorsements,
+  hasCountedVoteInCurrentPeriod,
+} from './real-mode.ts';
 
 export const MIN_GRANT_MEMBERS = 1;
 export const MAX_GRANT_MEMBERS = 7;
@@ -114,6 +120,7 @@ export type OwnKeyErrorCode =
   | 'empty'
   | 'invalid-key'
   | 'missing-member'
+  | 'member-mismatch'
   | 'unknown-member'
   | 'pubkey-mismatch'
   | 'duplicate'
@@ -130,7 +137,7 @@ export type ParseOwnKeyResult =
     }
   | {
       ok: false;
-      code: Extract<OwnKeyErrorCode, 'empty' | 'invalid-key' | 'missing-member'>;
+      code: Extract<OwnKeyErrorCode, 'empty' | 'invalid-key' | 'missing-member' | 'member-mismatch'>;
       reason: string;
     };
 
@@ -153,7 +160,7 @@ export type InspectOwnKeyResult =
       ok: false;
       code: Extract<
         OwnKeyErrorCode,
-        'empty' | 'invalid-key' | 'missing-member' | 'unknown-member' | 'pubkey-mismatch'
+        'empty' | 'invalid-key' | 'missing-member' | 'member-mismatch' | 'unknown-member' | 'pubkey-mismatch'
       >;
       reason: string;
     };
@@ -302,9 +309,30 @@ export function hasAnyDemoPubkey(rules: Rules | null | undefined): boolean {
   return rules.members.some((m) => Boolean(m && typeof m.pubkey === 'string' && DEMO_PUBKEY_SET.has(m.pubkey)));
 }
 
-/** Refuse starting a new grant while the current milestone has an open payment request. */
-export function canStartNewGrant(status: PayoutStatus | undefined): CanStartNewGrantResult {
-  if (status === 'request-open') {
+/**
+ * Refuse starting a new grant while the current milestone has an open payment request
+ * without a recorded payment claim, including in blocked states (R6-8).
+ */
+export function canStartNewGrant(
+  status: PayoutStatus | undefined,
+  options?: {
+    openRequest?: PayoutState['openRequest'];
+    claim?: PayoutState['claim'];
+    journal?: JournalEntry[];
+  }
+): CanStartNewGrantResult {
+  const hasOutstandingRequest =
+    status === 'request-open' ||
+    Boolean(options?.openRequest && !options?.claim) ||
+    Boolean(options?.journal && hasUnclaimedOpenRequest(options.journal));
+  if (hasOutstandingRequest) {
+    if (status === 'blocked') {
+      return {
+        ok: false,
+        reason:
+          'Cannot start a new grant while an open payment request has no payment claim (journal is blocked). Export bundle.json first to preserve the record.',
+      };
+    }
     return {
       ok: false,
       reason:
@@ -368,9 +396,14 @@ export function buildNewGrantRules(input: NewGrantInput): BuildNewGrantRulesResu
 export function createNewGrantData(
   input: NewGrantInput,
   at: string,
-  currentStatus?: PayoutStatus
+  currentStatus?: PayoutStatus,
+  currentContext?: {
+    openRequest?: PayoutState['openRequest'];
+    claim?: PayoutState['claim'];
+    journal?: JournalEntry[];
+  }
 ): CreateNewGrantDataResult {
-  const gate = canStartNewGrant(currentStatus);
+  const gate = canStartNewGrant(currentStatus, currentContext);
   if (!gate.ok) {
     return { ok: false, errors: [gate.reason] };
   }
@@ -515,23 +548,84 @@ export function applyAddFirstDecision(params: {
 }
 
 /**
+ * R6-11: Build the post-creation notice for the first decision strictly from actual
+ * journal verification status and allowed actions (never claiming members can sign when blocked/unreachable).
+ */
+export function formatFirstDecisionNotice(params: {
+  decisionHash: Hex;
+  amountZat: string;
+  verify: JournalVerifyResult;
+}): { tone: 'success' | 'warn' | 'info'; text: string } {
+  const dShort = shortHex(params.decisionHash);
+  const st = params.verify.state;
+  const allowed = st?.allowed ?? [];
+  if (!params.verify.ok || !st || st.status === 'blocked' || allowed.length === 0) {
+    if (st?.verdict.status === 'unreachable') {
+      const eligible = st.verdict.eligibleMembers.length;
+      return {
+        tone: 'warn',
+        text: `Created first decision ${dShort} (${params.amountZat} zat). Quorum is unreachable on this milestone (${eligible} eligible for threshold ${st.verdict.threshold}) — signing is blocked.`,
+      };
+    }
+    return {
+      tone: 'warn',
+      text: `Created first decision ${dShort} (${params.amountZat} zat). Payout is currently blocked — no signing actions are allowed.`,
+    };
+  }
+  if (allowed.includes('endorse-rules') || st.status === 'rules-pending') {
+    return {
+      tone: 'success',
+      text: `Created first decision ${dShort} (${params.amountZat} zat). Committee members must endorse the rules before approvals count.`,
+    };
+  }
+  if (allowed.includes('approve')) {
+    return {
+      tone: 'success',
+      text: `Created first decision ${dShort} (${params.amountZat} zat). Committee members can now sign.`,
+    };
+  }
+  return {
+    tone: 'info',
+    text: `Created first decision ${dShort} (${params.amountZat} zat). Current status: ${st.status}.`,
+  };
+}
+
+/**
  * Parse a key JSON from `zgg keygen` ({ memberId, secretKey, pubkey }) OR a raw 64-hex secret key
  * paired with a selected memberId. Never echoes raw secret input in error messages.
+ * When `mode` is supplied ('json' | 'hex'), strictly enforces that format (R6-7).
  */
 export function parseOwnKeyInput(params: {
   rawInput: string;
   selectedMemberId?: string;
+  mode?: 'json' | 'hex';
 }): ParseOwnKeyResult {
   const trimmed = typeof params.rawInput === 'string' ? params.rawInput.trim() : '';
   if (trimmed.length === 0) {
     return {
       ok: false,
       code: 'empty',
-      reason: 'Paste key JSON from `zgg keygen` ({ memberId, secretKey, pubkey }) or a 64-hex secret key.',
+      reason:
+        params.mode === 'hex'
+          ? 'Paste a 64-character lowercase hex ed25519 secret key.'
+          : params.mode === 'json'
+            ? 'Paste key JSON from `zgg keygen` ({ memberId, secretKey, pubkey }).'
+            : 'Paste key JSON from `zgg keygen` ({ memberId, secretKey, pubkey }) or a 64-hex secret key.',
     };
   }
 
-  if (trimmed.startsWith('{')) {
+  const expectsJson = params.mode === 'json' || (params.mode === undefined && trimmed.startsWith('{'));
+
+  if (expectsJson) {
+    if (!trimmed.startsWith('{')) {
+      return {
+        ok: false,
+        code: 'invalid-key',
+        reason:
+          'Key JSON mode expects { memberId, secretKey, pubkey } from `zgg keygen`. Switch to "64-hex secret key + member" for raw hex keys.',
+      };
+    }
+
     let parsed: unknown;
     try {
       parsed = parseStrictJson(trimmed);
@@ -560,6 +654,16 @@ export function parseOwnKeyInput(params: {
         reason: 'Key JSON memberId must match [a-z0-9-]{1,32}.',
       };
     }
+
+    const selected = typeof params.selectedMemberId === 'string' ? params.selectedMemberId.trim() : '';
+    if (selected.length > 0 && selected !== memberId) {
+      return {
+        ok: false,
+        code: 'member-mismatch',
+        reason: `Key JSON belongs to member "${memberId}", which does not match the selected member "${selected}".`,
+      };
+    }
+
     if (!isHex(secretKey, 32)) {
       return {
         ok: false,
@@ -595,12 +699,23 @@ export function parseOwnKeyInput(params: {
     };
   }
 
-  // Raw 64-hex secret key mode
+  // Raw 64-hex secret key mode (refuses JSON when hex mode is explicitly selected, R6-7)
+  if (params.mode === 'hex' && trimmed.startsWith('{')) {
+    return {
+      ok: false,
+      code: 'invalid-key',
+      reason:
+        'Hex mode expects a 64-character lowercase hex secret key, not JSON. Switch to "Key JSON (zgg keygen)" to paste key JSON.',
+    };
+  }
   if (!isHex(trimmed, 32)) {
     return {
       ok: false,
       code: 'invalid-key',
-      reason: 'Enter either key JSON from `zgg keygen` or a 64-character lowercase hex secret key.',
+      reason:
+        params.mode === 'hex'
+          ? 'Enter a 64-character lowercase hex ed25519 secret key.'
+          : 'Enter either key JSON from `zgg keygen` or a 64-character lowercase hex secret key.',
     };
   }
 
@@ -652,11 +767,13 @@ export function verifyOwnKeyMatchesMember(params: {
 export function inspectOwnKey(params: {
   rawInput: string;
   selectedMemberId?: string;
+  mode?: 'json' | 'hex';
   currentRules: Rules;
 }): InspectOwnKeyResult {
   const parsed = parseOwnKeyInput({
     rawInput: params.rawInput,
     selectedMemberId: params.selectedMemberId,
+    mode: params.mode,
   });
   if (!parsed.ok) return parsed;
   try {
@@ -685,6 +802,7 @@ export function inspectOwnKey(params: {
 export function applyOwnKeyApproval(params: {
   rawInput: string;
   selectedMemberId?: string;
+  mode?: 'json' | 'hex';
   journalOk: boolean;
   allowed?: readonly PayoutAction[];
   currentRules: Rules;
@@ -710,6 +828,7 @@ export function applyOwnKeyApproval(params: {
   const parsed = parseOwnKeyInput({
     rawInput: params.rawInput,
     selectedMemberId: params.selectedMemberId,
+    mode: params.mode,
   });
   if (!parsed.ok) return parsed;
 
@@ -722,15 +841,18 @@ export function applyOwnKeyApproval(params: {
     if (!matched.ok) return matched;
 
     const dHash = decisionHash(params.decision);
-    const currentApprovals = getCurrentPeriodApprovals(params.data.journal);
-    const isDuplicate = currentApprovals.some(
-      (a) => a.memberId === matched.member.id && a.decisionHash === dHash
-    );
-    if (isDuplicate) {
+    const alreadyCounted = hasCountedVoteInCurrentPeriod({
+      journal: params.data.journal,
+      decisions: params.data.decisions,
+      currentRules: params.currentRules,
+      memberId: matched.member.id,
+      decisionHash: dHash,
+    });
+    if (alreadyCounted) {
       return {
         ok: false,
         code: 'duplicate',
-        reason: `Duplicate approval refused: "${matched.member.id}" has already approved decision ${shortHex(dHash)} in the current rules period.`,
+        reason: `Duplicate approval refused: "${matched.member.id}" already has a counted vote for decision ${shortHex(dHash)} in the current rules period.`,
       };
     }
 
@@ -789,6 +911,7 @@ export function applyOwnKeyApproval(params: {
 export function applyOwnKeyRulesEndorsement(params: {
   rawInput: string;
   selectedMemberId?: string;
+  mode?: 'json' | 'hex';
   journalOk: boolean;
   allowed?: readonly PayoutAction[];
   currentRules: Rules;
@@ -808,6 +931,7 @@ export function applyOwnKeyRulesEndorsement(params: {
   const parsed = parseOwnKeyInput({
     rawInput: params.rawInput,
     selectedMemberId: params.selectedMemberId,
+    mode: params.mode,
   });
   if (!parsed.ok) return parsed;
 
