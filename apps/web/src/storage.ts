@@ -22,6 +22,9 @@ import type {
   ReconcileResult,
 } from './core.ts';
 import { DEMO_DECISION, DEMO_KEYS, DEMO_RULES } from './demo-fixtures.ts';
+import { en } from './i18n/en.ts';
+import type { Dictionary } from './i18n/en.ts';
+import { translate } from './i18n/index.ts';
 
 export const STORAGE_KEY = 'zgg:v1';
 export const EMPTY_SNAPSHOT_TOKEN = 'EMPTY';
@@ -677,58 +680,62 @@ export function buildVerifiedExportBundle(
 }
 
 /** Signing gate enforcing rulesHash match against current journal rules (R3-7). */
-export function canSignSelectedDecision(params: {
-  journalOk: boolean;
-  allowed?: readonly PayoutAction[];
-  decision?: Decision;
-  currentRulesHash: Hex;
-}): { ok: true } | { ok: false; reason: string } {
+export function canSignSelectedDecision(
+  params: {
+    journalOk: boolean;
+    allowed?: readonly PayoutAction[];
+    decision?: Decision;
+    currentRulesHash: Hex;
+  },
+  dict: Dictionary = en
+): { ok: true } | { ok: false; reason: string } {
   if (!params.journalOk) {
-    return { ok: false, reason: 'Journal is invalid.' };
+    return { ok: false, reason: translate(dict, 'common.journalInvalid') };
   }
   if (!params.allowed?.includes('approve')) {
     if (params.allowed?.includes('endorse-rules')) {
       return {
         ok: false,
-        reason:
-          'Rules are awaiting committee signatures; endorse the rules before approving decisions.',
+        reason: translate(dict, 'signGate.endorseFirst'),
       };
     }
-    return { ok: false, reason: 'Approvals are not allowed in the current payout status.' };
+    return { ok: false, reason: translate(dict, 'signGate.notAllowed') };
   }
   if (!params.decision) {
-    return { ok: false, reason: 'No decision is selected.' };
+    return { ok: false, reason: translate(dict, 'signGate.noDecision') };
   }
   if (!params.currentRulesHash) {
-    return { ok: false, reason: 'Current rulesHash is unavailable.' };
+    return { ok: false, reason: translate(dict, 'signGate.noRulesHash') };
   }
   if (params.decision.rulesHash !== params.currentRulesHash) {
     return {
       ok: false,
-      reason:
-        'Selected decision rulesHash does not match the current rules; use "Edit a copy" to create a decision bound to the current rules before signing.',
+      reason: translate(dict, 'signGate.rulesMismatch'),
     };
   }
   return { ok: true };
 }
 
 /** Endorsement gate for contract v2 (K1): rules-signatures allowed while status is rules-pending. */
-export function canEndorseCurrentRules(params: {
-  journalOk: boolean;
-  allowed?: readonly PayoutAction[];
-  currentRulesHash: Hex;
-}): { ok: true } | { ok: false; reason: string } {
+export function canEndorseCurrentRules(
+  params: {
+    journalOk: boolean;
+    allowed?: readonly PayoutAction[];
+    currentRulesHash: Hex;
+  },
+  dict: Dictionary = en
+): { ok: true } | { ok: false; reason: string } {
   if (!params.journalOk) {
-    return { ok: false, reason: 'Journal is invalid.' };
+    return { ok: false, reason: translate(dict, 'common.journalInvalid') };
   }
   if (!params.allowed?.includes('endorse-rules')) {
     return {
       ok: false,
-      reason: 'Rules endorsements are not allowed in the current payout status.',
+      reason: translate(dict, 'endorseGate.notAllowed'),
     };
   }
   if (!params.currentRulesHash) {
-    return { ok: false, reason: 'Current rulesHash is unavailable.' };
+    return { ok: false, reason: translate(dict, 'signGate.noRulesHash') };
   }
   return { ok: true };
 }
@@ -791,18 +798,19 @@ export function canDisplayOpenRequest(params: {
  */
 export function checkMemberDemoKeyMatch(
   member: { id: string; pubkey: Hex } | undefined,
-  keyFixture: DemoKeyCandidate | undefined
+  keyFixture: DemoKeyCandidate | undefined,
+  dict: Dictionary = en
 ): { ok: true } | { ok: false; reason: string } {
   if (!member) {
-    return { ok: false, reason: 'Member is not registered in the current rules.' };
+    return { ok: false, reason: translate(dict, 'demoKey.notRegistered') };
   }
   if (!keyFixture) {
-    return { ok: false, reason: `No DEMO key loaded for member "${member.id}".` };
+    return { ok: false, reason: translate(dict, 'demoKey.missing', { member: member.id }) };
   }
   if (keyFixture.pubkey !== member.pubkey) {
     return {
       ok: false,
-      reason: `Loaded DEMO key pubkey does not match the public key registered for "${member.id}" in current rules.`,
+      reason: translate(dict, 'demoKey.mismatch', { member: member.id }),
     };
   }
   return { ok: true };

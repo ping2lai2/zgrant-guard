@@ -7,6 +7,9 @@ import type {
   Verdict,
 } from './core.ts';
 import type { CurrentPeriodEndorsements } from './real-mode.ts';
+import { en } from './i18n/en.ts';
+import type { Dictionary } from './i18n/en.ts';
+import { translate } from './i18n/index.ts';
 
 export type StepId = 'rules' | 'votes' | 'request' | 'sent' | 'closed';
 export type StepState = 'done' | 'current' | 'upcoming' | 'blocked';
@@ -49,22 +52,29 @@ function memberShortName(name: string): string {
 export function formatRulesEndorsedLabel(
   endorsedCount: number,
   totalMembers: number,
-  threshold: number
+  threshold: number,
+  dict: Dictionary = en
 ): string {
-  const noun = totalMembers === 1 ? 'member' : 'members';
-  return `${endorsedCount} of ${totalMembers} ${noun} endorsed · ${threshold} required`;
+  return translate(dict, 'summary.endorsedLabel', {
+    count: endorsedCount,
+    total: totalMembers,
+    threshold,
+  });
 }
 
 /**
  * UX-3: Plain-language committee summary always kept visible above collapsed technical details.
  * Example: "2 of 3 approved · Aliya recused · threshold 2"
  */
-export function formatCommitteePlainSummary(params: {
-  rules: Rules;
-  verdict?: Verdict;
-  milestoneId: string;
-  activeDecisionHash?: Hex;
-}): string {
+export function formatCommitteePlainSummary(
+  params: {
+    rules: Rules;
+    verdict?: Verdict;
+    milestoneId: string;
+    activeDecisionHash?: Hex;
+  },
+  dict: Dictionary = en
+): string {
   const totalMembers = params.rules.members.length;
   const threshold = params.verdict?.threshold ?? params.rules.threshold;
   let approvedCount = 0;
@@ -91,11 +101,11 @@ export function formatCommitteePlainSummary(params: {
       return member ? memberShortName(member.name) : r.memberId;
     });
 
-  const parts = [`${approvedCount} of ${totalMembers} approved`];
+  const parts = [translate(dict, 'summary.approved', { count: approvedCount, total: totalMembers })];
   if (recusedNames.length > 0) {
-    parts.push(`${recusedNames.join(', ')} recused`);
+    parts.push(translate(dict, 'summary.recused', { names: recusedNames.join(', ') }));
   }
-  parts.push(`threshold ${threshold}`);
+  parts.push(translate(dict, 'summary.threshold', { threshold }));
   return parts.join(' · ');
 }
 
@@ -117,33 +127,60 @@ function getCountedVoteProgress(verdict?: Verdict, thresholdFallback = 2): {
  * UX-1: Derive the 5-step progress stepper and exact "Next step: ..." guidance line
  * directly from core PayoutStatus, Verdict, endorsement state, and reconciliation state.
  */
-export function buildFlowStepper(params: {
-  journalVerify: JournalVerifyResult;
-  rules: Rules;
-  milestoneId: string;
-  endorsements: CurrentPeriodEndorsements | null;
-  openedInThisSession: boolean;
-  openReconcile: ReconcileResult | null;
-  isDemoMode: boolean;
-  needsFirstDecision: boolean;
-  activeRulesMismatch: boolean;
-  activeDecisionHash?: Hex;
-}): FlowStepperModel {
+export function buildFlowStepper(
+  params: {
+    journalVerify: JournalVerifyResult;
+    rules: Rules;
+    milestoneId: string;
+    endorsements: CurrentPeriodEndorsements | null;
+    openedInThisSession: boolean;
+    openReconcile: ReconcileResult | null;
+    isDemoMode: boolean;
+    needsFirstDecision: boolean;
+    activeRulesMismatch: boolean;
+    activeDecisionHash?: Hex;
+  },
+  dict: Dictionary = en
+): FlowStepperModel {
+  const t = (key: Parameters<typeof translate>[1], args?: Parameters<typeof translate>[2]) =>
+    translate(dict, key, args);
+  const prefix = t('next.prefix');
+  const action = {
+    endorseAs: (name: string) => t('action.endorseAs', { name }),
+    signAs: (name: string) => t('action.signAs', { name }),
+    addFirstDecision: t('action.addFirstDecision'),
+    signWithMyKey: t('action.signWithMyKey'),
+    addExternalSignature: t('action.addExternalSignature'),
+    editCopy: t('action.editCopy'),
+    openPaymentRequest: t('action.openPaymentRequest'),
+    cancelRequest: t('action.cancelRequest'),
+    markSent: t('action.markSent'),
+    closeMilestone: t('action.closeMilestone'),
+    exportBundle: t('action.exportBundle'),
+    resetDemo: t('action.resetDemo'),
+    startNewGrant: t('action.startNewGrant'),
+    openWallet: t('action.openWallet'),
+    copyUri: t('action.copyUri'),
+  };
+
   const state = params.journalVerify.ok ? params.journalVerify.state : undefined;
   const status: PayoutStatus | undefined = state?.status;
   const verdict = state?.verdict;
   const { counted, threshold } = getCountedVoteProgress(verdict, params.rules.threshold);
   const endorsedCount = params.endorsements?.endorsedCount ?? 0;
   const endorseThreshold = params.endorsements?.threshold ?? params.rules.threshold;
-  const rulesLabel = 'Rules endorsed';
-  const votesLabel = `Votes (${counted} of ${threshold})`;
+  const rulesLabel = t('stepper.rulesLabel');
+  const votesLabel = t('stepper.votesLabel', { count: counted, threshold });
 
-  const makeSteps = (states: Record<StepId, StepState>, details?: Partial<Record<StepId, string>>): StepperItem[] => [
+  const makeSteps = (
+    states: Record<StepId, StepState>,
+    details?: Partial<Record<StepId, string>>
+  ): StepperItem[] => [
     { id: 'rules', label: rulesLabel, detail: details?.rules, state: states.rules },
     { id: 'votes', label: votesLabel, detail: details?.votes, state: states.votes },
-    { id: 'request', label: 'Payment request', detail: details?.request, state: states.request },
-    { id: 'sent', label: 'Sent', detail: details?.sent, state: states.sent },
-    { id: 'closed', label: 'Closed', detail: details?.closed, state: states.closed },
+    { id: 'request', label: t('stepper.requestLabel'), detail: details?.request, state: states.request },
+    { id: 'sent', label: t('stepper.sentLabel'), detail: details?.sent, state: states.sent },
+    { id: 'closed', label: t('stepper.closedLabel'), detail: details?.closed, state: states.closed },
   ];
 
   // Corrupt journal (verifyJournal ok=false)
@@ -158,9 +195,9 @@ export function buildFlowStepper(params: {
         closed: 'upcoming',
       }),
       currentStepId: null,
-      blockedReason: `Journal integrity error: ${reason}`,
+      blockedReason: t('next.corruptReason', { reason }),
       needsReconciliation: false,
-      nextStepText: 'Next step: Download a raw backup if needed, then click Reset demo to restore a clean journal.',
+      nextStepText: prefix + t('next.corrupt', { reset: action.resetDemo }),
     };
   }
 
@@ -176,20 +213,17 @@ export function buildFlowStepper(params: {
             sent: 'upcoming',
             closed: 'upcoming',
           },
-          { votes: 'Conflict' }
+          { votes: t('stepper.detail.conflict') }
         ),
         currentStepId: null,
-        blockedReason:
-          'Conflict: two different decision versions both reached quorum — payout stopped.',
+        blockedReason: t('next.conflictReason'),
         needsReconciliation: false,
-        nextStepText:
-          'Next step: Payout is blocked by conflicting quorums. Click Export bundle.json to preserve evidence, or Reset demo to start over.',
+        nextStepText: prefix + t('next.conflict', { export: action.exportBundle, reset: action.resetDemo }),
       };
     }
 
     if (verdict?.status === 'unreachable') {
       const eligible = verdict.eligibleMembers.length;
-      const memberWord = eligible === 1 ? 'member' : 'members';
       return {
         steps: makeSteps(
           {
@@ -199,13 +233,16 @@ export function buildFlowStepper(params: {
             sent: 'upcoming',
             closed: 'upcoming',
           },
-          { votes: 'Unreachable' }
+          { votes: t('stepper.detail.unreachable') }
         ),
         currentStepId: null,
-        blockedReason: `Quorum unreachable: only ${eligible} eligible ${memberWord} left for threshold ${verdict.threshold} (threshold is never lowered).`,
+        blockedReason: t('next.unreachableReason', {
+          count: eligible,
+          threshold: verdict.threshold,
+        }),
         needsReconciliation: false,
         nextStepText:
-          'Next step: Quorum cannot be reached under these rules. Click Export bundle.json to keep the record, or Start a new grant / Reset demo.',
+          prefix + t('next.unreachable', { export: action.exportBundle, startNew: action.startNewGrant, reset: action.resetDemo }),
       };
     }
 
@@ -221,14 +258,14 @@ export function buildFlowStepper(params: {
           sent: 'upcoming',
           closed: 'upcoming',
         },
-        hasOpenReq ? { request: 'Blocked' } : undefined
+        hasOpenReq ? { request: t('stepper.detail.blocked') } : undefined
       ),
       currentStepId: null,
-      blockedReason: `Blocked (tampered or invalid journal): ${firstErr}`,
+      blockedReason: t('next.tamperedReason', { error: firstErr }),
       needsReconciliation: false,
       nextStepText: hasOpenReq && !state.claim
-        ? 'Next step: An open payment request is blocked without a claim. Click Export bundle.json to preserve the record before resetting.'
-        : 'Next step: Payout is blocked by a verification failure. Click Export bundle.json to inspect, or Reset demo to start fresh.',
+        ? prefix + t('next.tamperedOpenReq', { export: action.exportBundle })
+        : prefix + t('next.tampered', { export: action.exportBundle, reset: action.resetDemo }),
     };
   }
 
@@ -237,18 +274,39 @@ export function buildFlowStepper(params: {
     const remaining = Math.max(1, endorseThreshold - endorsedCount);
     const unendorsedDemo = params.endorsements?.perMember
       .filter((m) => !m.endorsed)
-      .map((m) => `Endorse rules as ${memberShortName(m.member.name)}`);
+      .map((m) => action.endorseAs(memberShortName(m.member.name)));
 
     let nextStepText: string;
     if (params.needsFirstDecision) {
       nextStepText = params.isDemoMode && unendorsedDemo && unendorsedDemo.length > 0
-        ? `Next step: Click ${unendorsedDemo[0]} (${remaining} more needed) and click Add first decision below.`
-        : `Next step: Endorse the rules with Sign with my key (${remaining} more needed) and click Add first decision below.`;
+        ? prefix + t('next.rulesPendingFirstDecisionDemo', {
+            button: unendorsedDemo[0],
+            count: remaining,
+            action: action.addFirstDecision,
+          })
+        : prefix + t('next.rulesPendingFirstDecision', {
+            action: action.signWithMyKey,
+            count: remaining,
+            addAction: action.addFirstDecision,
+          });
     } else if (params.isDemoMode && unendorsedDemo && unendorsedDemo.length > 0) {
-      const btnHint = unendorsedDemo.slice(0, 2).join(' or ');
-      nextStepText = `Next step: Click ${btnHint} (${remaining} more ${remaining === 1 ? 'signature' : 'signatures'} needed to open voting).`;
+      const btnHint = unendorsedDemo.slice(0, 2).join(t('next.or'));
+      nextStepText =
+        prefix +
+        t('next.rulesPendingDemo', {
+          buttons: btnHint,
+          count: remaining,
+          word: t('common.signatureWord', { count: remaining }),
+        });
     } else {
-      nextStepText = `Next step: Open Sign with my key or Add external signature to endorse the rules (${remaining} more ${remaining === 1 ? 'signature' : 'signatures'} needed).`;
+      nextStepText =
+        prefix +
+        t('next.rulesPending', {
+          actionA: action.signWithMyKey,
+          actionB: action.addExternalSignature,
+          count: remaining,
+          word: t('common.signatureWord', { count: remaining }),
+        });
     }
 
     return {
@@ -260,7 +318,7 @@ export function buildFlowStepper(params: {
           sent: 'upcoming',
           closed: 'upcoming',
         },
-        { rules: `${endorsedCount} of ${endorseThreshold}` }
+        { rules: t('stepper.countOf', { count: endorsedCount, threshold: endorseThreshold }) }
       ),
       currentStepId: 'rules',
       blockedReason: null,
@@ -292,19 +350,30 @@ export function buildFlowStepper(params: {
 
     let nextStepText: string;
     if (params.needsFirstDecision) {
-      nextStepText =
-        'Next step: Fill out the payout fields below and click Add first decision.';
+      nextStepText = prefix + t('next.votingFirstDecision', { action: action.addFirstDecision });
     } else if (params.activeRulesMismatch) {
-      nextStepText =
-        'Next step: Click Edit a copy to bind a decision to the current rules before signing.';
+      nextStepText = prefix + t('next.votingMismatch', { action: action.editCopy });
     } else if (params.isDemoMode && eligibleUnvoted.length > 0) {
       const buttons = eligibleUnvoted
         .slice(0, 2)
-        .map((m) => `Sign as ${memberShortName(m.name)}`)
-        .join(' or ');
-      nextStepText = `Next step: Click ${buttons} (${remaining} more ${remaining === 1 ? 'approval' : 'approvals'} needed for quorum).`;
+        .map((m) => action.signAs(memberShortName(m.name)))
+        .join(t('next.or'));
+      nextStepText =
+        prefix +
+        t('next.votingDemo', {
+          buttons,
+          count: remaining,
+          word: t('common.approvalWord', { count: remaining }),
+        });
     } else {
-      nextStepText = `Next step: Collect ${remaining} more ${remaining === 1 ? 'approval' : 'approvals'} using Sign with my key or Add external signature.`;
+      nextStepText =
+        prefix +
+        t('next.voting', {
+          count: remaining,
+          word: t('common.approvalWord', { count: remaining }),
+          actionA: action.signWithMyKey,
+          actionB: action.addExternalSignature,
+        });
     }
 
     return {
@@ -316,7 +385,7 @@ export function buildFlowStepper(params: {
           sent: 'upcoming',
           closed: 'upcoming',
         },
-        { rules: `${endorsedCount} endorsed` }
+        { rules: t('stepper.endorsedDetail', { count: endorsedCount }) }
       ),
       currentStepId: 'votes',
       blockedReason: null,
@@ -336,13 +405,14 @@ export function buildFlowStepper(params: {
           sent: 'upcoming',
           closed: 'upcoming',
         },
-        { votes: 'Quorum reached', request: 'Ready' }
+        { votes: t('stepper.detail.quorumReached'), request: t('stepper.detail.ready') }
       ),
       currentStepId: 'request',
       blockedReason: null,
       needsReconciliation: false,
       nextStepText:
-        'Next step: Click Open payment request in Section 2 (Treasurer) to generate the verified ZIP-321 link and QR.',
+        prefix +
+        t('next.approved', { action: action.openPaymentRequest, section: t('next.treasurerSection') }),
     };
   }
 
@@ -358,13 +428,13 @@ export function buildFlowStepper(params: {
             sent: 'upcoming',
             closed: 'upcoming',
           },
-          { request: 'Check failed' }
+          { request: t('stepper.detail.checkFailed') }
         ),
         currentStepId: null,
-        blockedReason: `Payment request failed ZIP-321 verification (${params.openReconcile.problems.join(', ')}) — link and QR hidden.`,
+        blockedReason: t('next.requestFailedReason', { problems: params.openReconcile.problems.join(', ') }),
         needsReconciliation: false,
         nextStepText:
-          'Next step: Enter a reason and click Cancel request in Section 2 (Treasurer).',
+          prefix + t('next.requestFailed', { action: action.cancelRequest, section: t('next.treasurerSection') }),
       };
     }
 
@@ -379,16 +449,23 @@ export function buildFlowStepper(params: {
           closed: 'upcoming',
         },
         {
-          request: needsReconciliation ? 'Needs reconciliation' : 'Open',
-          sent: needsReconciliation ? 'Confirm txid or cancel' : 'Awaiting txid',
+          request: needsReconciliation ? t('stepper.detail.needsReconciliation') : t('stepper.detail.open'),
+          sent: needsReconciliation ? t('stepper.detail.confirmTxidOrCancel') : t('stepper.detail.awaitingTxid'),
         }
       ),
       currentStepId: 'sent',
       blockedReason: null,
       needsReconciliation,
       nextStepText: needsReconciliation
-        ? 'Next step: Needs reconciliation — enter the txid and click Mark as sent (paid-claimed), or enter a reason and click Cancel request.'
-        : 'Next step: Pay via Open in Zcash wallet (zcash:) or Copy URI, then enter the txid (or tick demo txid) and click Mark as sent (paid-claimed).',
+        ? prefix +
+          t('next.reconcile', { action: action.markSent, cancelAction: action.cancelRequest })
+        : prefix +
+          t('next.pay', {
+            walletAction: action.openWallet,
+            copyAction: action.copyUri,
+            demoLabel: t('treasurer.demoTxidShort'),
+            action: action.markSent,
+          }),
     };
   }
 
@@ -403,12 +480,13 @@ export function buildFlowStepper(params: {
           sent: 'done',
           closed: 'current',
         },
-        { sent: state.claim?.demo ? 'Demo txid' : 'Claimed' }
+        { sent: state.claim?.demo ? t('stepper.detail.demoTxid') : t('stepper.detail.claimed') }
       ),
       currentStepId: 'closed',
       blockedReason: null,
       needsReconciliation: false,
-      nextStepText: 'Next step: Click Close milestone in Section 2 (Treasurer) to finalize the payout.',
+      nextStepText:
+        prefix + t('next.sent', { action: action.closeMilestone, section: t('next.treasurerSection') }),
     };
   }
 
@@ -422,13 +500,13 @@ export function buildFlowStepper(params: {
         sent: 'done',
         closed: 'done',
       },
-      { closed: 'Finalized' }
+      { closed: t('stepper.detail.finalized') }
     ),
     currentStepId: null,
     blockedReason: null,
     needsReconciliation: false,
     nextStepText:
-      'Next step: Milestone closed. Click Export bundle.json to save proof for CLI verification, or check a wallet memo in Section 3.',
+      prefix + t('next.closed', { action: action.exportBundle, section: t('next.verifySection') }),
   };
 }
 
@@ -471,91 +549,109 @@ export function getPrimaryAction(params: {
 }
 
 /** UX-2: Human-readable disabled reason for "Open payment request". */
-export function getOpenRequestDisabledReason(params: {
-  journalVerify: JournalVerifyResult;
-  endorsements: CurrentPeriodEndorsements | null;
-  needsFirstDecision: boolean;
-  canOpenRequest: boolean;
-}): string | null {
+export function getOpenRequestDisabledReason(
+  params: {
+    journalVerify: JournalVerifyResult;
+    endorsements: CurrentPeriodEndorsements | null;
+    needsFirstDecision: boolean;
+    canOpenRequest: boolean;
+  },
+  dict: Dictionary = en
+): string | null {
+  const t = (key: Parameters<typeof translate>[1], args?: Parameters<typeof translate>[2]) =>
+    translate(dict, key, args);
   if (params.canOpenRequest) return null;
-  if (!params.journalVerify.ok) return 'Journal integrity error — actions are locked.';
+  if (!params.journalVerify.ok) return t('openReqErr.journalError');
   const state = params.journalVerify.state;
   const status = state?.status;
   const verdict = state?.verdict;
   if (status === 'rules-pending') {
     const c = params.endorsements?.endorsedCount ?? 0;
-    const t = params.endorsements?.threshold ?? verdict?.threshold ?? 2;
-    return `Rules not yet endorsed by the committee (${c} of ${t} required).`;
+    const th = params.endorsements?.threshold ?? verdict?.threshold ?? 2;
+    return t('openReqErr.rulesPending', { count: c, threshold: th });
   }
   if (status === 'blocked') {
     if (verdict?.status === 'conflict') {
-      return 'Blocked: conflicting decisions both reached quorum.';
+      return t('openReqErr.conflict');
     }
     if (verdict?.status === 'unreachable') {
-      return 'Blocked: quorum unreachable — threshold is never lowered.';
+      return t('openReqErr.unreachable');
     }
-    return 'Blocked: journal verification reported an error.';
+    return t('openReqErr.blocked');
   }
   if (params.needsFirstDecision) {
-    return 'Add the first payout decision before voting.';
+    return t('openReqErr.needsDecision');
   }
   if (status === 'voting') {
-    const { counted, threshold } = getCountedVoteProgress(verdict, 2);
-    const remaining = Math.max(1, threshold - counted);
-    return `Needs ${remaining} more ${remaining === 1 ? 'approval' : 'approvals'} (${counted} of ${threshold}).`;
+    const { counted: c, threshold: th } = getCountedVoteProgress(verdict, 2);
+    const remaining = Math.max(1, th - c);
+    return t('openReqErr.needsApprovals', {
+      count: remaining,
+      word: t('common.approvalWord', { count: remaining }),
+      current: c,
+      threshold: th,
+    });
   }
-  if (status === 'request-open') return 'A payment request is already open.';
-  if (status === 'sent-claimed') return 'Payment has already been marked as sent.';
-  if (status === 'closed') return 'Milestone is closed.';
-  return 'Waiting for committee quorum.';
+  if (status === 'request-open') return t('openReqErr.alreadyOpen');
+  if (status === 'sent-claimed') return t('openReqErr.sent');
+  if (status === 'closed') return t('openReqErr.closed');
+  return t('openReqErr.waiting');
 }
 
 /** UX-2: Human-readable disabled reason for committee signing actions. */
-export function getCommitteeSignDisabledReason(params: {
-  journalOk: boolean;
-  status?: PayoutStatus;
-  verdictStatus?: Verdict['status'];
-  activeRulesMismatch: boolean;
-  needsFirstDecision: boolean;
-  endorsements: CurrentPeriodEndorsements | null;
-  canApprove: boolean;
-}): string | null {
+export function getCommitteeSignDisabledReason(
+  params: {
+    journalOk: boolean;
+    status?: PayoutStatus;
+    verdictStatus?: Verdict['status'];
+    activeRulesMismatch: boolean;
+    needsFirstDecision: boolean;
+    endorsements: CurrentPeriodEndorsements | null;
+    canApprove: boolean;
+  },
+  dict: Dictionary = en
+): string | null {
+  const t = (key: Parameters<typeof translate>[1], args?: Parameters<typeof translate>[2]) =>
+    translate(dict, key, args);
   if (params.canApprove) return null;
-  if (!params.journalOk) return 'Journal integrity error — signing is locked.';
+  if (!params.journalOk) return t('signErr.journal');
   if (params.status === 'rules-pending') {
     const c = params.endorsements?.endorsedCount ?? 0;
-    const t = params.endorsements?.threshold ?? 2;
-    return `Rules not yet endorsed by the committee (${c} of ${t} required).`;
+    const th = params.endorsements?.threshold ?? 2;
+    return t('openReqErr.rulesPending', { count: c, threshold: th });
   }
   if (params.needsFirstDecision) {
-    return 'Add the first decision below before signing.';
+    return t('signErr.needsDecision');
   }
   if (params.activeRulesMismatch) {
-    return 'Selected decision uses old rules — click Edit a copy first.';
+    return t('signErr.oldRules', { action: t('action.editCopy') });
   }
-  if (params.status === 'request-open') return 'Signing is locked while a payment request is open.';
-  if (params.status === 'sent-claimed') return 'Signing is locked after payment is marked as sent.';
-  if (params.status === 'closed') return 'Milestone is closed — no further approvals allowed.';
+  if (params.status === 'request-open') return t('signErr.requestOpen');
+  if (params.status === 'sent-claimed') return t('signErr.sent');
+  if (params.status === 'closed') return t('signErr.closed');
   if (params.status === 'blocked') {
     if (params.verdictStatus === 'unreachable') {
-      return 'Quorum unreachable — threshold is never lowered.';
+      return t('signErr.unreachable');
     }
     if (params.verdictStatus === 'conflict') {
-      return 'Conflicting quorums detected — signing is blocked.';
+      return t('signErr.conflict');
     }
-    return 'Signing is blocked due to a journal verification error.';
+    return t('signErr.blocked');
   }
-  return 'Signing is unavailable in the current state.';
+  return t('signErr.unavailable');
 }
 
 /** UX-2: Human-readable disabled reason for "Edit a copy". */
-export function getEditCopyDisabledReason(params: {
-  canEditCopy: boolean;
-  status?: PayoutStatus;
-}): string | null {
+export function getEditCopyDisabledReason(
+  params: {
+    canEditCopy: boolean;
+    status?: PayoutStatus;
+  },
+  dict: Dictionary = en
+): string | null {
   if (params.canEditCopy) return null;
-  if (params.status === 'request-open') return 'Locked while a payment request is open.';
-  if (params.status === 'sent-claimed') return 'Locked after payment has been marked as sent.';
-  if (params.status === 'closed') return 'Milestone is closed — decisions are immutable.';
-  return 'Editing a copy is unavailable in the current state.';
+  if (params.status === 'request-open') return translate(dict, 'editCopyErr.requestOpen');
+  if (params.status === 'sent-claimed') return translate(dict, 'editCopyErr.sent');
+  if (params.status === 'closed') return translate(dict, 'editCopyErr.closed');
+  return translate(dict, 'editCopyErr.unavailable');
 }

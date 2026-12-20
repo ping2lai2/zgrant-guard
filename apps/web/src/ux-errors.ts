@@ -5,6 +5,9 @@ import type {
   ExternalRulesSignatureErrorCode,
 } from './real-mode.ts';
 import type { OwnKeyErrorCode } from './grant-flow.ts';
+import { en } from './i18n/en.ts';
+import type { Dictionary } from './i18n/en.ts';
+import { translate } from './i18n/index.ts';
 
 export interface ReadableError {
   message: string;
@@ -29,66 +32,58 @@ export type ImportErrorKind =
  */
 export function formatImportError(
   kind: ImportErrorKind,
-  technicalDetail: string
+  technicalDetail: string,
+  dict: Dictionary = en
 ): ReadableError {
   switch (kind) {
     case 'invalid-utf8':
       return {
-        message:
-          'This file is not valid UTF-8 text — choose a bundle.json exported by ZGrant Guard or re-export it.',
+        message: translate(dict, 'importErr.invalidUtf8'),
         technical: `code: import.invalid-utf8 · ${technicalDetail}`,
       };
     case 'corrupt-bundle':
       return {
-        message:
-          'This file is not a valid ZGrant Guard bundle or has been corrupted — export a fresh bundle.json or check it with zgg verify.',
+        message: translate(dict, 'importErr.corruptBundle'),
         technical: `code: import.corrupt-bundle (exit 2) · ${technicalDetail}`,
       };
     case 'head-mismatch':
       return {
-        message:
-          'This bundle appears truncated or edited (its saved head does not match the last journal entry) — import an unmodified bundle.json.',
+        message: translate(dict, 'importErr.headMismatch'),
         technical: `code: import.head-mismatch · ${technicalDetail}`,
       };
     case 'invalid-journal':
       return {
-        message:
-          'The journal inside this bundle failed structural verification — check the file with zgg verify or export a new bundle.',
+        message: translate(dict, 'importErr.invalidJournal'),
         technical: `code: import.invalid-journal · ${technicalDetail}`,
       };
     case 'local-corrupt':
       return {
-        message:
-          'Cannot import while local browser storage is corrupted — click Reset demo first, then import the file again.',
+        message: translate(dict, 'importErr.localCorrupt'),
         technical: `code: import.local-corrupt · ${technicalDetail}`,
       };
     case 'local-closed':
       return {
-        message:
-          'This milestone is already closed and cannot be overwritten — use Reset demo or Start a new grant to work on another bundle.',
+        message: translate(dict, 'importErr.localClosed'),
         technical: `code: import.local-closed · ${technicalDetail}`,
       };
     case 'not-extension':
       return {
-        message:
-          'This file is not an extension of your local journal — import a newer export from this journal, or use Edit a copy or Reset demo.',
+        message: translate(dict, 'importErr.notExtension'),
         technical: `code: import.not-extension · ${technicalDetail}`,
       };
     case 'requires-confirmation':
       return {
-        message:
-          'This file does not include your local rules endorsements — export bundle.json first, then confirm replacement if you want to discard them.',
+        message: translate(dict, 'importErr.requiresConfirmation'),
         technical: `code: import.endorsements-discard · ${technicalDetail}`,
       };
     case 'read-failed':
       return {
-        message: 'Could not read the selected file — try choosing the bundle.json file again.',
+        message: translate(dict, 'importErr.readFailed'),
         technical: `code: import.read-failed · ${technicalDetail}`,
       };
     default:
       return {
-        message:
-          'Could not import this file — make sure it is a valid bundle.json exported by ZGrant Guard.',
+        message: translate(dict, 'importErr.unexpected'),
         technical: `code: import.unexpected · ${technicalDetail}`,
       };
   }
@@ -97,93 +92,83 @@ export function formatImportError(
 /**
  * UX-4: Map external Approval / RulesSignature paste error codes to human guidance + technical code.
  */
-export function formatExternalSignatureError(params: {
-  kind: 'rules-signature' | 'approval' | 'unknown';
-  code: ExternalRulesSignatureErrorCode | ExternalApprovalErrorCode;
-  reason: string;
-}): ReadableError {
+export function formatExternalSignatureError(
+  params: {
+    kind: 'rules-signature' | 'approval' | 'unknown';
+    code: ExternalRulesSignatureErrorCode | ExternalApprovalErrorCode;
+    reason: string;
+  },
+  dict: Dictionary = en
+): ReadableError {
   const prefix = params.kind === 'rules-signature' ? 'rules-sig' : params.kind === 'approval' ? 'approval' : 'sig';
   const tech = `code: ${prefix}.${params.code} · ${params.reason}`;
 
   switch (params.code) {
     case 'empty':
       return {
-        message:
-          'Nothing was pasted — copy the JSON output from zgg sign or zgg sign-rules and paste it here.',
+        message: translate(dict, 'extSigErr.empty'),
         technical: tech,
       };
     case 'invalid-json':
       return {
-        message:
-          'That text is not valid JSON — paste only the { ... } block printed by zgg sign or zgg sign-rules.',
+        message: translate(dict, 'extSigErr.invalidJson'),
         technical: tech,
       };
     case 'invalid-shape':
       return {
-        message:
-          'Missing or unexpected JSON fields — paste { memberId, decisionHash, sig } from zgg sign or { memberId, rulesHash, sig } from zgg sign-rules.',
+        message: translate(dict, 'extSigErr.invalidShape'),
         technical: tech,
       };
     case 'not-allowed':
       if (params.kind === 'approval' && /rules await/i.test(params.reason)) {
         return {
-          message:
-            'Committee rules are not endorsed yet — paste a RulesSignature JSON from zgg sign-rules first.',
+          message: translate(dict, 'extSigErr.rulesNotEndorsed'),
           technical: tech,
         };
       }
       if (params.kind === 'rules-signature' && /already endorsed/i.test(params.reason)) {
         return {
-          message:
-            'Rules are already endorsed — paste a decision Approval JSON from zgg sign instead.',
+          message: translate(dict, 'extSigErr.alreadyEndorsed'),
           technical: tech,
         };
       }
       return {
-        message:
-          'Signatures cannot be added in the current state — check the Next step line above.',
+        message: translate(dict, 'extSigErr.notAllowed'),
         technical: tech,
       };
     case 'foreign-rules':
       return {
-        message:
-          'This rules signature is for a different rules version — ask the member to re-run zgg sign-rules on the current rules.',
+        message: translate(dict, 'extSigErr.foreignRules'),
         technical: tech,
       };
     case 'unknown-member':
       return {
-        message:
-          'That member ID is not listed in the current committee — check the member ID in the active rules.',
+        message: translate(dict, 'extSigErr.unknownMember'),
         technical: tech,
       };
     case 'unknown-decision':
       return {
-        message:
-          'This approval is for a decision that is not in this bundle — import the matching bundle or create the exact decision first.',
+        message: translate(dict, 'extSigErr.unknownDecision'),
         technical: tech,
       };
     case 'stale-rules':
       return {
-        message:
-          'This approval targets an older rules version — click Edit a copy to create a decision under the current rules, then re-sign.',
+        message: translate(dict, 'extSigErr.staleRules'),
         technical: tech,
       };
     case 'invalid-signature':
       return {
-        message:
-          'The signature does not verify against this member’s registered public key — check that they signed with the right key and file.',
+        message: translate(dict, 'extSigErr.invalidSignature'),
         technical: tech,
       };
     case 'duplicate':
       return {
-        message:
-          'This member’s signature is already counted — ask another committee member to sign.',
+        message: translate(dict, 'extSigErr.duplicate'),
         technical: tech,
       };
     case 'journal-error':
       return {
-        message:
-          'Could not record this signature in the journal — check the technical details or reload the page.',
+        message: translate(dict, 'extSigErr.journalError'),
         technical: tech,
       };
   }
@@ -192,168 +177,285 @@ export function formatExternalSignatureError(params: {
 /**
  * UX-4: Map Sign-with-my-key errors to human guidance + technical code (never echoing secret input).
  */
-export function formatOwnKeyError(code: OwnKeyErrorCode, reason: string): ReadableError {
+export function formatOwnKeyError(
+  code: OwnKeyErrorCode,
+  reason: string,
+  dict: Dictionary = en
+): ReadableError {
   const tech = `code: own-key.${code} · ${reason}`;
   switch (code) {
     case 'empty':
       return {
-        message: 'Paste your key first before signing.',
+        message: translate(dict, 'ownKeyErr.empty'),
         technical: tech,
       };
     case 'invalid-key':
       return {
-        message:
-          'Key format does not match the selected mode — check whether you selected Key JSON or 64-hex secret key.',
+        message: translate(dict, 'ownKeyErr.invalidKey'),
         technical: tech,
       };
     case 'missing-member':
       return {
-        message: 'Select which committee member owns this 64-hex secret key.',
+        message: translate(dict, 'ownKeyErr.missingMember'),
         technical: tech,
       };
     case 'member-mismatch':
       return {
-        message:
-          'This key belongs to a different member than the one selected — choose the matching member or clear the key field.',
+        message: translate(dict, 'ownKeyErr.memberMismatch'),
         technical: tech,
       };
     case 'unknown-member':
       return {
-        message: 'This key’s member ID is not registered in the current committee rules.',
+        message: translate(dict, 'ownKeyErr.unknownMember'),
         technical: tech,
       };
     case 'pubkey-mismatch':
       return {
-        message:
-          'This secret key does not match the member’s registered public key — verify you pasted the right key.',
+        message: translate(dict, 'ownKeyErr.pubkeyMismatch'),
         technical: tech,
       };
     case 'duplicate':
       return {
-        message: 'This member has already signed — ask a different committee member to sign.',
+        message: translate(dict, 'ownKeyErr.duplicate'),
         technical: tech,
       };
     case 'not-allowed':
       return {
-        message: 'Signing is not available in the current state — check the Next step line above.',
+        message: translate(dict, 'ownKeyErr.notAllowed'),
         technical: tech,
       };
     case 'invalid-signature':
     case 'journal-error':
       return {
-        message: 'Could not save the signature to the journal — check the technical details below.',
+        message: translate(dict, 'ownKeyErr.saveFailed'),
         technical: tech,
       };
   }
 }
 
+/**
+ * Map the in-memory key inspection reason (shown directly in the key status bar)
+ * to a translated message; the technical reason stays as-is.
+ */
+export function formatOwnKeyInspectionError(
+  code: OwnKeyErrorCode,
+  reason: string,
+  dict: Dictionary = en
+): ReadableError {
+  const tech = `code: own-key-inspect.${code} · ${reason}`;
+  switch (code) {
+    case 'empty':
+      return { message: translate(dict, 'ownKeyErr.empty'), technical: tech };
+    case 'invalid-key':
+      return { message: translate(dict, 'ownKeyErr.invalidKey'), technical: tech };
+    case 'missing-member':
+      return { message: translate(dict, 'ownKeyErr.missingMember'), technical: tech };
+    case 'member-mismatch':
+      return { message: translate(dict, 'ownKeyErr.memberMismatch'), technical: tech };
+    case 'unknown-member':
+      return { message: translate(dict, 'ownKeyErr.unknownMember'), technical: tech };
+    case 'pubkey-mismatch':
+      return { message: translate(dict, 'ownKeyErr.pubkeyMismatch'), technical: tech };
+    default:
+      return { message: translate(dict, 'ownKeyInspect.generic'), technical: tech };
+  }
+}
+
+/**
+ * Map DEMO rules-endorsement failures (applyDemoRulesEndorsement codes) to a
+ * translated notice; the technical reason stays as-is in the code line.
+ */
+export function formatDemoEndorsementError(
+  code:
+    | 'demo-disabled'
+    | 'not-allowed'
+    | 'unknown-member'
+    | 'key-mismatch'
+    | 'duplicate'
+    | 'invalid-signature'
+    | 'journal-error',
+  reason: string,
+  dict: Dictionary = en
+): ReadableError {
+  const tech = `code: demo-endorse.${code} · ${reason}`;
+  switch (code) {
+    case 'demo-disabled':
+      return { message: translate(dict, 'demoEndorseErr.demoDisabled'), technical: tech };
+    case 'key-mismatch':
+    case 'unknown-member':
+      return { message: translate(dict, 'demoEndorseErr.keyMismatch'), technical: tech };
+    case 'duplicate':
+      return { message: translate(dict, 'demoEndorseErr.duplicate'), technical: tech };
+    case 'not-allowed':
+      return { message: translate(dict, 'demoEndorseErr.notAllowed'), technical: tech };
+    default:
+      return { message: translate(dict, 'demoEndorseErr.generic'), technical: tech };
+  }
+}
+
 /** UX-4: Map txid validation errors to human guidance + technical code. */
-export function formatTxidError(rawError: string): ReadableError {
+export function formatTxidError(rawError: string, dict: Dictionary = en): ReadableError {
   if (/Enter a txid/i.test(rawError)) {
     return {
-      message:
-        'Enter a transaction ID before marking as sent — paste a 64-character testnet txid, or tick "demo txid" if no real payment was made.',
+      message: translate(dict, 'txidErr.empty'),
       technical: `code: txid.empty · ${rawError}`,
     };
   }
   if (/at most \d+ characters/i.test(rawError)) {
     return {
-      message: 'Demo txid is too long — use a shorter identifier (up to 128 characters).',
+      message: translate(dict, 'txidErr.demoTooLong'),
       technical: `code: txid.demo-too-long · ${rawError}`,
     };
   }
   if (/64 hexadecimal/i.test(rawError)) {
     return {
-      message:
-        'Not a valid 64-character Zcash txid — paste 64 hex characters (0–9, a–f), or tick "demo txid" for a simulated demo payment.',
+      message: translate(dict, 'txidErr.invalid'),
       technical: `code: txid.invalid-format · ${rawError}`,
     };
   }
   return {
-    message: 'Could not record this transaction ID — check the value and try again.',
+    message: translate(dict, 'txidErr.rejected'),
     technical: `code: txid.rejected · ${rawError}`,
   };
+}
+
+/** Map tazToZat conversion errors (shown under the Amount field) to a translated message. */
+export function formatTazError(rawError: string, dict: Dictionary = en): ReadableError {
+  const tech = `code: amount.invalid · ${rawError}`;
+  if (/decimal places/i.test(rawError)) {
+    return { message: translate(dict, 'tazErr.decimals'), technical: tech };
+  }
+  if (/greater than 0/i.test(rawError)) {
+    return { message: translate(dict, 'tazErr.zero'), technical: tech };
+  }
+  if (/21,000,000/i.test(rawError)) {
+    return { message: translate(dict, 'tazErr.max'), technical: tech };
+  }
+  if (/Invalid TAZ amount/i.test(rawError)) {
+    return { message: translate(dict, 'tazErr.invalid'), technical: tech };
+  }
+  return { message: translate(dict, 'tazErr.empty'), technical: tech };
+}
+
+/**
+ * Map core validateRules / buildNewGrantRules errors (shown in the new-grant
+ * wizard) to translated human messages; unmapped technical errors stay as-is.
+ */
+export function formatRulesValidationError(rawError: string, dict: Dictionary = en): ReadableError {
+  const tech = `code: rules.invalid · ${rawError}`;
+  if (/recusals must be an array|not an object/i.test(rawError)) {
+    return { message: translate(dict, 'rulesErr.generic'), technical: tech };
+  }
+  if (/recusal.*milestoneId|milestoneId.*invalid|recusals.*milestoneId/i.test(rawError)) {
+    return { message: translate(dict, 'rulesErr.recusalMilestone'), technical: tech };
+  }
+  if (/unknown memberId/i.test(rawError)) {
+    return { message: translate(dict, 'rulesErr.recusalMember'), technical: tech };
+  }
+  if (/duplicate recusal/i.test(rawError)) {
+    return { message: translate(dict, 'rulesErr.duplicateRecusal'), technical: tech };
+  }
+  if (/invalid milestoneId/i.test(rawError)) {
+    return { message: translate(dict, 'rulesErr.milestoneId'), technical: tech };
+  }
+  if (/invalid grantId/i.test(rawError)) {
+    return { message: translate(dict, 'rulesErr.grantId'), technical: tech };
+  }
+  if (/invalid id/i.test(rawError)) {
+    return { message: translate(dict, 'rulesErr.memberId'), technical: tech };
+  }
+  if (/invalid name/i.test(rawError)) {
+    return { message: translate(dict, 'rulesErr.memberName'), technical: tech };
+  }
+  if (/duplicate public key/i.test(rawError)) {
+    return { message: translate(dict, 'rulesErr.duplicatePubkey'), technical: tech };
+  }
+  if (/invalid ed25519 public key/i.test(rawError)) {
+    return { message: translate(dict, 'rulesErr.pubkey'), technical: tech };
+  }
+  if (/threshold must be an integer/i.test(rawError)) {
+    return { message: translate(dict, 'rulesErr.threshold'), technical: tech };
+  }
+  if (/members must be an array|must have between/i.test(rawError)) {
+    return { message: translate(dict, 'rulesErr.memberCount'), technical: tech };
+  }
+  return { message: rawError, technical: tech };
 }
 
 /** UX-4: Map WalletMemoResult (non-match states) to human guidance + technical code. */
 export function formatMemoCheckFeedback(
   result: WalletMemoResult,
-  expectedDecisionHash?: Hex
+  expectedDecisionHash?: Hex,
+  dict: Dictionary = en
 ): { title: string; guidance: string; technical: string } {
   switch (result.status) {
     case 'matches':
       return {
-        title: 'Memo matches the approved decision',
-        guidance:
-          'Note: this does not prove that funds were received. Confirm the txid, amount, and confirmations directly in the recipient’s wallet.',
+        title: translate(dict, 'verify.matchesTitle'),
+        guidance: translate(dict, 'verify.matchesGuidance'),
         technical: `code: memo.matches · d=${result.header?.fingerprint ?? expectedDecisionHash ?? '—'}`,
       };
     case 'fingerprint-mismatch':
       return {
-        title: 'This memo belongs to a different decision',
-        guidance:
-          'Check that the wallet paid the approved payment request for this milestone and did not use an edited copy or another grant.',
+        title: translate(dict, 'verify.fingerprintMismatchTitle'),
+        guidance: translate(dict, 'verify.fingerprintMismatchGuidance'),
         technical: `code: memo.fingerprint-mismatch · expected=${expectedDecisionHash ? fingerprintOf(expectedDecisionHash) : '—'} · got=${result.header?.fingerprint ?? '—'}`,
       };
     case 'text-mismatch':
       return {
-        title: 'Decision ID matches, but the memo text was changed',
-        guidance:
-          'The ZGG2 fingerprint matches this decision, but the text below line 1 differs. Confirm the discrepancy with the treasurer.',
+        title: translate(dict, 'verify.textMismatchTitle'),
+        guidance: translate(dict, 'verify.textMismatchGuidance'),
         technical: `code: memo.text-mismatch · d=${result.header?.fingerprint ?? '—'}`,
       };
     case 'malformed':
       return {
-        title: 'No valid ZGrant Guard header found in this memo',
-        guidance:
-          'Copy the entire memo from the recipient’s wallet, including line 1 starting with ZGG2;g=… (older ZGG1 memos are not accepted).',
+        title: translate(dict, 'verify.malformedTitle'),
+        guidance: translate(dict, 'verify.malformedGuidance'),
         technical: `code: memo.malformed · expected=${formatPaymentMemo('<grant>', '<milestone>', '<64-hex-decisionHash>', '').trimEnd()}`,
       };
   }
 }
 
 /** UX-4: Map validateDecision / edit-copy validation errors to human guidance + technical code. */
-export function formatDecisionValidationError(rawError: string): ReadableError {
+export function formatDecisionValidationError(rawError: string, dict: Dictionary = en): ReadableError {
   if (/recipient must be a testnet unified address/i.test(rawError)) {
     return {
-      message:
-        'Recipient must be a Zcash testnet Unified Address (utest1…) with an Orchard receiver — mainnet, Sapling-only, transparent, and TEX addresses are refused.',
+      message: translate(dict, 'decisionErr.invalidRecipient'),
       technical: `code: decision.invalid-recipient · ${rawError}`,
     };
   }
   if (/amountZat/i.test(rawError) || /Invalid TAZ amount/i.test(rawError) || /decimal places/i.test(rawError) || /greater than 0/i.test(rawError) || /21,000,000/i.test(rawError)) {
     return {
-      message:
-        'Amount is invalid — enter a positive zatoshi/TAZ amount within the 21,000,000 TAZ limit (no leading zeros or symbols).',
+      message: translate(dict, 'decisionErr.invalidAmount'),
       technical: `code: decision.invalid-amount · ${rawError}`,
     };
   }
   if (/payment memo exceeds/i.test(rawError)) {
     return {
-      message: `Memo is too long — shorten the text so the full ZGG2 header + memo stays within ${MAX_MEMO_BYTES} UTF-8 bytes.`,
+      message: translate(dict, 'decisionErr.memoTooLong', { max: MAX_MEMO_BYTES }),
       technical: `code: decision.memo-too-long · ${rawError}`,
     };
   }
   if (/invalid milestoneId/i.test(rawError)) {
     return {
-      message: 'Milestone ID must use only lowercase letters, numbers, and hyphens (1–32 chars, e.g. m1).',
+      message: translate(dict, 'decisionErr.invalidMilestone'),
       technical: `code: decision.invalid-milestone · ${rawError}`,
     };
   }
   if (/grantId/i.test(rawError)) {
     return {
-      message: 'Grant ID does not match the active rules — reset the form or start a new grant.',
+      message: translate(dict, 'decisionErr.invalidGrant'),
       technical: `code: decision.invalid-grant · ${rawError}`,
     };
   }
   if (/rulesHash/i.test(rawError)) {
     return {
-      message: 'Rules reference is invalid — cancel and click Edit a copy again to bind to the current rules.',
+      message: translate(dict, 'decisionErr.invalidRulesHash'),
       technical: `code: decision.invalid-rules-hash · ${rawError}`,
     };
   }
   return {
-    message: 'Could not validate this decision — check recipient, amount, and memo.',
+    message: translate(dict, 'decisionErr.generic'),
     technical: `code: decision.invalid · ${rawError}`,
   };
 }

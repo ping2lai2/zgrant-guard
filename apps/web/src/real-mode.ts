@@ -33,13 +33,15 @@ import {
   computeJournalHead,
 } from './storage.ts';
 import type { DemoKeyCandidate, StoredData } from './storage.ts';
+import { en } from './i18n/en.ts';
+import type { Dictionary } from './i18n/en.ts';
+import { translate } from './i18n/index.ts';
 
 export const REAL_TXID_RE = /^[0-9a-f]{64}$/;
 export const MAX_DEMO_TXID_LENGTH = 128;
 
 export const MEMO_PII_WARNING =
   'Memo is visible to the recipient and anyone with the viewing key; avoid personal data.';
-
 export type ExternalApprovalErrorCode =
   | 'not-allowed'
   | 'empty'
@@ -319,11 +321,14 @@ export function hasCountedVoteInCurrentPeriod(params: {
  * - `excludedRecords`: premature (recorded before rules reached endorsement threshold),
  *   rejected, duplicate, rules-mismatch, or unknown-decision approvals, each with a clear reason.
  */
-export function classifyCurrentPeriodApprovals(params: {
-  journal: JournalEntry[];
-  currentRules: Rules;
-  verdict?: Verdict;
-}): ClassifiedCurrentPeriodApprovals {
+export function classifyCurrentPeriodApprovals(
+  params: {
+    journal: JournalEntry[];
+    currentRules: Rules;
+    verdict?: Verdict;
+  },
+  dict: Dictionary = en
+): ClassifiedCurrentPeriodApprovals {
   let latestRulesIndex = -1;
   for (let i = params.journal.length - 1; i >= 0; i--) {
     if (params.journal[i]?.type === 'rules-fixed') {
@@ -355,8 +360,7 @@ export function classifyCurrentPeriodApprovals(params: {
           memberId: entry.payload.memberId,
           decisionHash: entry.payload.decisionHash,
           kind: 'premature',
-          reason:
-            'Recorded before committee rules reached endorsement threshold — not counted; member must sign again.',
+          reason: translate(dict, 'excluded.premature'),
         });
       } else {
         const vote = params.verdict?.perVote[verdictIdx];
@@ -366,12 +370,10 @@ export function classifyCurrentPeriodApprovals(params: {
           activeVotes.push(vote);
         } else {
           const reasonByKind: Record<Exclude<ExcludedApprovalKind, 'premature'>, string> = {
-            rejected:
-              'Signature failed verification or member key is unknown — not counted; a valid signature can be submitted.',
-            duplicate: 'Duplicate vote for a decision this member already approved — ignored.',
-            'rules-mismatch':
-              'Decision is bound to an older rules version — not counted under current rules.',
-            'unknown-decision': 'References a decision not present in this bundle — not counted.',
+            rejected: translate(dict, 'excluded.rejected'),
+            duplicate: translate(dict, 'excluded.duplicate'),
+            'rules-mismatch': translate(dict, 'excluded.rulesMismatch'),
+            'unknown-decision': translate(dict, 'excluded.unknownDecision'),
           };
           excludedRecords.push({
             seq: entry.seq,
@@ -453,22 +455,39 @@ export function getCurrentPeriodEndorsements(
 }
 
 /** Exact status banner text while status is rules-pending. */
-export function formatRulesPendingText(endorsedCount: number, threshold: number): string {
-  return `Rules awaiting committee signatures: ${endorsedCount} of ${threshold}`;
+export function formatRulesPendingText(
+  endorsedCount: number,
+  threshold: number,
+  dict: Dictionary = en
+): string {
+  return translate(dict, 'status.rulesPendingFull', { count: endorsedCount, threshold });
 }
 
 /** User-facing notice after declaring a recusal (which fixes new rules and requires re-endorsement + re-approval). */
-export function formatRecusalNotice(params: {
-  memberLabel: string;
-  milestoneId: string;
-  rulesHash: Hex;
-  threshold: number;
-  unreachable: boolean;
-}): string {
+export function formatRecusalNotice(
+  params: {
+    memberLabel: string;
+    milestoneId: string;
+    rulesHash: Hex;
+    threshold: number;
+    unreachable: boolean;
+  },
+  dict: Dictionary = en
+): string {
   if (params.unreachable) {
-    return `Recusal recorded for ${params.memberLabel} on ${params.milestoneId} (new rulesHash ${shortHex(params.rulesHash)}). Quorum is now unreachable — threshold is never lowered.`;
+    return translate(dict, 'recusalNotice.unreachable', {
+      name: params.memberLabel,
+      milestone: params.milestoneId,
+      hash: shortHex(params.rulesHash),
+    });
   }
-  return `Recusal recorded for ${params.memberLabel} on ${params.milestoneId} (new rulesHash ${shortHex(params.rulesHash)}). Committee members must re-sign the rules (${params.threshold} signatures required) and re-approve — use "Edit a copy" to bind a decision to the current rules.`;
+  return translate(dict, 'recusalNotice.normal', {
+    name: params.memberLabel,
+    milestone: params.milestoneId,
+    hash: shortHex(params.rulesHash),
+    count: params.threshold,
+    word: translate(dict, 'common.signatureWord', { count: params.threshold }),
+  });
 }
 
 /**
@@ -1035,28 +1054,31 @@ export function applyExternalApproval(params: {
  * Check whether declaring a recusal is permitted:
  * only before any request-opened for the milestone and not when closed.
  */
-export function canDeclareRecusal(params: {
-  journalOk: boolean;
-  status?: PayoutStatus;
-  journal: JournalEntry[];
-  currentRules: Rules;
-  milestoneId: string;
-  hasDecisions?: boolean;
-}): CanDeclareRecusalResult {
+export function canDeclareRecusal(
+  params: {
+    journalOk: boolean;
+    status?: PayoutStatus;
+    journal: JournalEntry[];
+    currentRules: Rules;
+    milestoneId: string;
+    hasDecisions?: boolean;
+  },
+  dict: Dictionary = en
+): CanDeclareRecusalResult {
   if (!params.journalOk) {
-    return { ok: false, reason: 'Journal is invalid.' };
+    return { ok: false, reason: translate(dict, 'common.journalInvalid') };
   }
   if (params.hasDecisions === false) {
     return {
       ok: false,
-      reason: 'Add the first decision to lock the milestone ID before declaring a recusal.',
+      reason: translate(dict, 'recusalGate.needDecision'),
     };
   }
   if (
     params.status === 'closed' ||
     params.journal.some((entry) => entry && entry.type === 'closed')
   ) {
-    return { ok: false, reason: 'Cannot declare recusal when the milestone is closed.' };
+    return { ok: false, reason: translate(dict, 'recusalGate.closed') };
   }
   if (
     params.status === 'request-open' ||
@@ -1065,11 +1087,11 @@ export function canDeclareRecusal(params: {
   ) {
     return {
       ok: false,
-      reason: 'Cannot declare recusal after a payment request has been opened for this milestone.',
+      reason: translate(dict, 'recusalGate.requestOpen'),
     };
   }
   if (!ID_RE.test(params.milestoneId)) {
-    return { ok: false, reason: 'Invalid milestoneId.' };
+    return { ok: false, reason: translate(dict, 'recusalGate.invalidMilestone') };
   }
 
   const recusedIds = new Set(
@@ -1081,7 +1103,7 @@ export function canDeclareRecusal(params: {
   if (eligibleForRecusal.length === 0) {
     return {
       ok: false,
-      reason: `All committee members are already recused on milestone "${params.milestoneId}".`,
+      reason: translate(dict, 'recusalGate.allRecused', { milestone: params.milestoneId }),
     };
   }
   return { ok: true, eligibleForRecusal };
@@ -1248,7 +1270,7 @@ function containsPhoneNumber(text: string): boolean {
  * Non-blocking PII heuristic for the memo field in "Edit a copy":
  * warns on email addresses, phone numbers of 7+ digits, or URLs with query strings.
  */
-export function detectMemoPii(memo: string): MemoPiiResult {
+export function detectMemoPii(memo: string, dict: Dictionary = en): MemoPiiResult {
   if (typeof memo !== 'string' || memo.trim().length === 0) {
     return { hasWarning: false, kinds: [], message: null };
   }
@@ -1262,39 +1284,41 @@ export function detectMemoPii(memo: string): MemoPiiResult {
   return {
     hasWarning: true,
     kinds,
-    message: MEMO_PII_WARNING,
+    message: translate(dict, 'pii.warning'),
   };
 }
 
 /** Map core Verdict (and optional rules-pending status) to the Committee UI verdict display text and tone. */
 export function formatVerdictDisplay(
   verdict: Verdict | undefined,
-  options?: { status?: PayoutStatus; endorsedCount?: number; threshold?: number }
+  options?: { status?: PayoutStatus; endorsedCount?: number; threshold?: number },
+  dict: Dictionary = en
 ): { text: string; tone: 'success' | 'warn' | 'danger' } {
   if (!verdict) {
-    return { text: 'Journal invalid — verdict unavailable', tone: 'danger' };
+    return { text: translate(dict, 'verdict.invalid'), tone: 'danger' };
   }
   if (options?.status === 'rules-pending') {
     return {
       text: formatRulesPendingText(
         options.endorsedCount ?? 0,
-        options.threshold ?? verdict.threshold
+        options.threshold ?? verdict.threshold,
+        dict
       ),
       tone: 'warn',
     };
   }
   if (verdict.status === 'approved') {
-    return { text: 'Quorum reached', tone: 'success' };
+    return { text: translate(dict, 'verdict.quorumReached'), tone: 'success' };
   }
   if (verdict.status === 'conflict') {
-    return { text: 'Conflict of decisions — payout stopped', tone: 'danger' };
+    return { text: translate(dict, 'verdict.conflict'), tone: 'danger' };
   }
   if (verdict.status === 'unreachable') {
-    return { text: 'Quorum unreachable — threshold is never lowered', tone: 'danger' };
+    return { text: translate(dict, 'verdict.unreachable'), tone: 'danger' };
   }
   const maxCounted = verdict.tallies.reduce((acc, t) => Math.max(acc, t.counted), 0);
   return {
-    text: `${maxCounted} of ${verdict.threshold} — payout stopped`,
+    text: translate(dict, 'verdict.stopped', { count: maxCounted, threshold: verdict.threshold }),
     tone: 'warn',
   };
 }
