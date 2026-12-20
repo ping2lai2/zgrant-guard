@@ -1,5 +1,5 @@
 import { MAX_MEMO_BYTES, fingerprintOf, formatPaymentMemo } from './core.ts';
-import type { Hex, WalletMemoResult } from './core.ts';
+import type { Hex, PayoutStatus, WalletMemoResult } from './core.ts';
 import type {
   ExternalApprovalErrorCode,
   ExternalRulesSignatureErrorCode,
@@ -33,7 +33,8 @@ export type ImportErrorKind =
 export function formatImportError(
   kind: ImportErrorKind,
   technicalDetail: string,
-  dict: Dictionary = en
+  dict: Dictionary = en,
+  options?: { localStatus?: PayoutStatus }
 ): ReadableError {
   switch (kind) {
     case 'invalid-utf8':
@@ -67,6 +68,14 @@ export function formatImportError(
         technical: `code: import.local-closed · ${technicalDetail}`,
       };
     case 'not-extension':
+      // R7-6: while a payment request is open or claimed, only a strict extension
+      // can be imported — never recommend the disabled "Edit a copy".
+      if (options?.localStatus === 'request-open' || options?.localStatus === 'sent-claimed') {
+        return {
+          message: translate(dict, 'importErr.notExtensionRequest'),
+          technical: `code: import.not-extension · ${technicalDetail}`,
+        };
+      }
       return {
         message: translate(dict, 'importErr.notExtension'),
         technical: `code: import.not-extension · ${technicalDetail}`,

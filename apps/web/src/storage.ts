@@ -10,6 +10,7 @@ import {
   reconcile,
   rulesHash,
   signRules,
+  verifyJournal,
   verifyRulesSignature,
 } from './core.ts';
 import type {
@@ -20,6 +21,7 @@ import type {
   PayoutAction,
   PayoutStatus,
   ReconcileResult,
+  Rules,
 } from './core.ts';
 import { DEMO_DECISION, DEMO_KEYS, DEMO_RULES } from './demo-fixtures.ts';
 import { en } from './i18n/en.ts';
@@ -28,6 +30,8 @@ import { translate } from './i18n/index.ts';
 
 export const STORAGE_KEY = 'zgg:v1';
 export const EMPTY_SNAPSHOT_TOKEN = 'EMPTY';
+/** UI-only draft key: never part of the journal payload or bundle format (R6-11). */
+export const MILESTONE_DRAFT_KEY = 'zgg:v1:milestone-draft';
 
 export interface JournalHead {
   seq: number;
@@ -625,6 +629,117 @@ export function checkImportPolicy(
     reason:
       'Import refused: local journal already has recorded approvals; only an extension of the local journal (same prefix and hashes) is allowed. Use Reset demo to discard local history.',
   };
+}
+
+export type PendingImportConfirmResult =
+  | { action: 'apply' }
+  | { action: 'stale' }
+  | {
+      action: 'refuse';
+      code: 'local-corrupt' | 'closed' | 'not-extension';
+      reason: string;
+    };
+
+/**
+ * R7-1: Re-check a pending import replacement at confirmation time.
+ * The prompt is bound to the snapshot identity captured when it was shown. If the
+ * stored snapshot changed in the meantime (any successful mutation), the confirmation
+ * is stale and the import must not be applied. With an unchanged snapshot the import
+ * policy is re-run against the current local data; the original `requires-confirmation`
+ * outcome is exactly what the explicit Replace click approves.
+ */
+export function evaluatePendingImportConfirmation(params: {
+  current: StorageSnapshot;
+  bound: SnapshotIdentity;
+  importedData: StoredData;
+}): PendingImportConfirmResult {
+  const { current, bound, importedData } = params;
+  if (current.token !== bound.token || current.raw !== bound.raw) {
+    return { action: 'stale' };
+  }
+  if (!current.load.ok) {
+    return { action: 'refuse', code: 'local-corrupt', reason: current.load.error };
+  }
+  const localVerify = verifyJournal(current.load.data.journal, current.load.data.decisions);
+  if (!localVerify.ok || !localVerify.state) {
+    return {
+      action: 'refuse',
+      code: 'local-corrupt',
+      reason: localVerify.errors.join('; '),
+    };
+  }
+  const policy = checkImportPolicy(current.load.data, localVerify.state.status, importedData);
+  if (policy.ok) return { action: 'apply' };
+  // Unchanged snapshot reproduces the original requires-confirmation outcome; the
+  // explicit Replace click approves exactly that policy result.
+  if (policy.requiresConfirmation) return { action: 'apply' };
+  if (policy.code === 'closed' || policy.code === 'not-extension') {
+    return { action: 'refuse', code: policy.code, reason: policy.reason };
+  }
+  return { action: 'refuse', code: 'not-extension', reason: policy.reason };
+}
+
+export interface MilestoneDraft {
+  rulesHash: Hex;
+  milestoneId: string;
+}
+
+/**
+ * R6-11: Read the persisted first-decision milestone draft for a grant with zero
+ * decisions. The draft is bound to the current rulesHash so a stale draft from a
+ * different grant is never applied. Returns null when there is no usable draft.
+ */
+export function readMilestoneDraft(
+  rules: Rules | null | undefined,
+  decisions: Decision[],
+  storage?: Storage
+): string | null {
+  if (!rules || (Array.isArray(decisions) && decisions.length > 0)) return null;
+  let rh: Hex;
+  try {
+    rh = rulesHash(rules);
+  } catch {
+    return null;
+  }
+  try {
+    const store = storage ?? window.localStorage;
+    const raw = store.getItem(MILESTONE_DRAFT_KEY);
+    if (!raw) return null;
+    const parsed = parseStrictJson(raw) as Partial<MilestoneDraft>;
+    if (
+      typeof parsed !== 'object' ||
+      parsed === null ||
+      typeof parsed.rulesHash !== 'string' ||
+      typeof parsed.milestoneId !== 'string'
+    ) {
+      return null;
+    }
+    if (parsed.rulesHash !== rh) return null;
+    return parsed.milestoneId;
+  } catch {
+    return null;
+  }
+}
+
+/** R6-11: Persist the first-decision milestone draft (best-effort UI state). */
+export function saveMilestoneDraft(rulesHashValue: Hex, milestoneId: string, storage?: Storage): void {
+  try {
+    (storage ?? window.localStorage).setItem(
+      MILESTONE_DRAFT_KEY,
+      JSON.stringify({ rulesHash: rulesHashValue, milestoneId })
+    );
+  } catch {
+    // Best-effort draft persistence; never affects the journal.
+  }
+}
+
+/** R6-11: Clear the milestone draft once the first decision locks the milestone. */
+export function clearMilestoneDraft(storage?: Storage): void {
+  try {
+    (storage ?? window.localStorage).removeItem(MILESTONE_DRAFT_KEY);
+  } catch {
+    // Best-effort draft persistence; never affects the journal.
+  }
 }
 
 /** Strict UTF-8 decoding with fatal=true (R3-8). */

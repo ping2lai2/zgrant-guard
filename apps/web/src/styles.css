@@ -477,6 +477,13 @@ code,
   font-size: 13px;
 }
 
+/* R7-2: equivocation warning keeps the warning palette but is not a blocking error */
+.stepper-alert-warn {
+  background: var(--warn-bg);
+  border: 1px solid var(--warn-border);
+  color: var(--warn-text);
+}
+
 .next-step-bar {
   background: var(--surface-subtle);
   border: 1px solid var(--border);
@@ -551,6 +558,12 @@ code,
   outline: 2px solid var(--primary);
   outline-offset: 2px;
   border-radius: 4px;
+}
+
+/* R7-8: `.action-disclosure` clips overflow, so the focus ring must be drawn
+   INSIDE the summary to stay visible for keyboard users. */
+.action-disclosure > summary:focus-visible {
+  outline-offset: -3px;
 }
 
 .tech-details-body {
@@ -1177,6 +1190,26 @@ code,
   gap: 3px;
   font-size: 12.5px;
   margin-top: 2px;
+}
+
+/* R7-5: read-only identity of the outstanding payment during reconciliation */
+.open-request-summary {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.open-request-summary .callout {
+  margin-top: 2px;
+}
+
+.edit-copy-source {
+  margin-left: 8px;
+  font-weight: 600;
 }
 
 .recovery-card {
