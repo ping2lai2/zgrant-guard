@@ -736,6 +736,23 @@ export function CreateGrantPage({
     return unsubscribe;
   }, [api, draftState?.grantId, draftState?.status, onNavigate]);
 
+  // Key registration does not bump the server revision, so also poll the draft
+  // every few seconds until it is activated (members' keys then appear live).
+  useEffect(() => {
+    if (!draftState || draftState.status !== 'draft') return;
+    const gid = draftState.grantId;
+    const timer = setInterval(() => {
+      api
+        .getGrant(gid)
+        .then((fresh) => {
+          setDraftState(fresh);
+          if (fresh.status === 'active') onNavigate({ kind: 'grant', grantId: gid });
+        })
+        .catch(() => {});
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [api, draftState?.grantId, draftState?.status, onNavigate]);
+
   function handleAddMember() {
     setMembers((prev) =>
       prev.length >= MAX_GRANT_MEMBERS ? prev : [...prev, { id: '', name: '' }]

@@ -361,6 +361,18 @@ export function ServerGrantPage({
     return unsubscribe;
   }, [api, grantId, grantState?.grantId, t]);
 
+  // Key registration does not bump the server revision: poll drafts every few seconds.
+  useEffect(() => {
+    if (!grantState || grantState.grantId !== grantId || grantState.status !== 'draft') return;
+    const timer = setInterval(() => {
+      api
+        .getGrant(grantId)
+        .then((fresh) => setGrantState(fresh))
+        .catch(() => {});
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [api, grantId, grantState?.grantId, grantState?.status]);
+
   // Verify active bundle strictly client-side
   const activeBundle: Bundle | null =
     grantState?.status === 'active' ? grantState.bundle : null;
