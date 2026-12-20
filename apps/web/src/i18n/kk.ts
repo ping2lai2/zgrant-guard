@@ -43,6 +43,10 @@ export const kk: Dictionary = {
   // language switcher
   'lang.switcherAria': 'Тіл',
 
+  // theme toggle
+  'theme.switchToLight': 'Ашық тақырыпқа ауысу',
+  'theme.switchToDark': 'Қараңғы тақырыпқа ауысу',
+
   // payout status labels
   'status.corruptJournal': 'Журнал бүлінген',
   'status.legacyStorage': 'Ескі сақтау орны (тақырыбы жоқ)',

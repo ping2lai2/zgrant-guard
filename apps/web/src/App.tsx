@@ -1,5 +1,38 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ChangeEvent, FormEvent } from 'react';
+import type { ChangeEvent, FormEvent, ReactNode } from 'react';
+import {
+  Accordion,
+  ActionIcon,
+  Alert,
+  Badge,
+  Box,
+  Button,
+  Card,
+  Checkbox,
+  Container,
+  CopyButton,
+  Divider,
+  Group,
+  MantineProvider,
+  Modal,
+  NativeSelect,
+  Paper,
+  Select,
+  SimpleGrid,
+  Stack,
+  Table,
+  Tabs,
+  Text,
+  Textarea,
+  TextInput,
+  ThemeIcon,
+  Title,
+  UnstyledButton,
+  useComputedColorScheme,
+  useMantineColorScheme,
+} from '@mantine/core';
+import type { MantineColor } from '@mantine/core';
+import { zggCssVariablesResolver, zggTheme } from './theme.ts';
 import {
   MAX_MEMO_BYTES,
   appendEntry,
@@ -126,9 +159,10 @@ import {
 import type { ReadableError } from './ux-errors.ts';
 import {
   DICTIONARIES,
-  LANG_LABELS,
+  LANG_AUTONYMS,
   SUPPORTED_LANGS,
   applyHtmlLang,
+  isLang,
   readStoredLang,
   saveStoredLang,
   translate,
@@ -140,18 +174,24 @@ import {
   ArrowRightIcon,
   AuditorIcon,
   CheckCircleIcon,
+  CheckIcon,
   ChevronDownIcon,
   CommitteeIcon,
+  CopyIcon,
+  GlobeIcon,
   InfoCircleIcon,
   LockIcon,
+  MoonIcon,
   PlayIcon,
   ShieldIcon,
   SlidersIcon,
+  SunIcon,
   TerminalIcon,
   TreasurerIcon,
   XCircleIcon,
 } from './Icons.tsx';
 import {
+  createSafeColorSchemeManager,
   getRecommendedRole,
   getRoleForStep,
   readIntroCollapsed,
@@ -401,21 +441,47 @@ function LangSwitcher({
   onSelect: (next: Lang) => void;
   ariaLabel: string;
 }) {
+  const options = useMemo(
+    () => SUPPORTED_LANGS.map((l) => ({ value: l, label: LANG_AUTONYMS[l] })),
+    []
+  );
   return (
-    <div className="lang-switcher" role="group" aria-label={ariaLabel}>
-      {SUPPORTED_LANGS.map((l) => (
-        <button
-          key={l}
-          type="button"
-          className={`btn btn-sm lang-btn ${lang === l ? 'btn-toggle-active' : 'btn-secondary'}`}
-          aria-pressed={lang === l}
-          data-testid={`lang-${l}`}
-          onClick={() => onSelect(l)}
-        >
-          {LANG_LABELS[l]}
-        </button>
-      ))}
-    </div>
+    <Select
+      size="xs"
+      w={132}
+      value={lang}
+      onChange={(val) => {
+        if (val && isLang(val)) onSelect(val);
+      }}
+      data={options}
+      allowDeselect={false}
+      searchable={false}
+      checkIconPosition="right"
+      leftSection={<GlobeIcon size={14} />}
+      aria-label={ariaLabel}
+      data-testid="lang-select"
+      comboboxProps={{ shadow: 'md' }}
+    />
+  );
+}
+
+function ThemeToggle({ t }: { t: AppTranslate }) {
+  const { setColorScheme } = useMantineColorScheme();
+  const computedColorScheme = useComputedColorScheme('dark', { getInitialValueInEffect: true });
+  const isDark = computedColorScheme === 'dark';
+  const label = isDark ? t('theme.switchToLight') : t('theme.switchToDark');
+
+  return (
+    <ActionIcon
+      variant="default"
+      size="md"
+      aria-label={label}
+      title={label}
+      data-testid="theme-toggle"
+      onClick={() => setColorScheme(isDark ? 'light' : 'dark')}
+    >
+      {isDark ? <SunIcon size={16} /> : <MoonIcon size={16} />}
+    </ActionIcon>
   );
 }
 
@@ -434,7 +500,120 @@ function StatusToneIcon({ tone }: { tone: string }) {
   }
 }
 
+function toneToColor(tone: string): MantineColor {
+  switch (tone) {
+    case 'success':
+      return 'teal';
+    case 'warn':
+      return 'yellow';
+    case 'danger':
+    case 'error':
+      return 'red';
+    case 'closed':
+      return 'gray';
+    default:
+      return 'blue';
+  }
+}
+
+function voteStatusColor(status: VoteStatus): MantineColor {
+  switch (status) {
+    case 'counted':
+      return 'teal';
+    case 'recused':
+      return 'orange';
+    case 'duplicate':
+      return 'gray';
+    case 'rules-mismatch':
+      return 'yellow';
+    case 'rejected':
+    case 'unknown-decision':
+      return 'red';
+  }
+}
+
+function CopyActionButton({
+  value,
+  label,
+  copiedLabel,
+  size = 'xs',
+  compact = false,
+}: {
+  value: string;
+  label: string;
+  copiedLabel: string;
+  size?: 'xs' | 'sm';
+  compact?: boolean;
+}) {
+  return (
+    <CopyButton value={value} timeout={1600}>
+      {({ copied, copy }) => (
+        <Button
+          type="button"
+          variant="default"
+          size={compact ? 'compact-xs' : size}
+          leftSection={copied ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
+          onClick={copy}
+        >
+          {copied ? copiedLabel : label}
+        </Button>
+      )}
+    </CopyButton>
+  );
+}
+
+function TechnicalDetailsAccordion({
+  label,
+  testId,
+  children,
+}: {
+  label: string;
+  testId?: string;
+  children: ReactNode;
+}) {
+  return (
+    <Accordion
+      variant="contained"
+      radius="sm"
+      keepMounted
+      keepMountedMode="display-none"
+      className="tech-details"
+      data-testid={testId}
+    >
+      <Accordion.Item value="details">
+        <Accordion.Control>
+          <Text size="xs" fw={600} c="dimmed">
+            {label}
+          </Text>
+        </Accordion.Control>
+        <Accordion.Panel>
+          <Stack gap="sm">{children}</Stack>
+        </Accordion.Panel>
+      </Accordion.Item>
+    </Accordion>
+  );
+}
+
+function getSafeRootElement(): HTMLElement | undefined {
+  return typeof document !== 'undefined' ? document.documentElement : undefined;
+}
+
 export function App() {
+  const colorSchemeManager = useMemo(() => createSafeColorSchemeManager(), []);
+  return (
+    <MantineProvider
+      theme={zggTheme}
+      cssVariablesResolver={zggCssVariablesResolver}
+      defaultColorScheme="auto"
+      colorSchemeManager={colorSchemeManager}
+      getRootElement={getSafeRootElement}
+    >
+      <AppContent />
+    </MantineProvider>
+  );
+}
+
+function AppContent() {
   const { t, lang, setLang } = useI18n();
   const dict = DICTIONARIES[lang];
 
@@ -456,9 +635,6 @@ export function App() {
 
   // Session-only flag: NOT stored in localStorage. Resets to false on page reload or bundle import.
   const [openedInThisSession, setOpenedInThisSession] = useState(false);
-
-  // Copy-to-clipboard transient state
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   // Bundle / action feedback notice
   const [notice, setNotice] = useState<Notice | null>(null);
@@ -1298,17 +1474,6 @@ export function App() {
     verdict?.status,
     t
   );
-
-  function copyText(text: string, key: string) {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      void navigator.clipboard.writeText(text).then(() => {
-        setCopiedKey(key);
-        window.setTimeout(() => {
-          setCopiedKey((prev) => (prev === key ? null : prev));
-        }, 1600);
-      });
-    }
-  }
 
   // Single persist path for every mutation (including import & reset):
   // binds journal data and expected raw to this render's snapshot (R4-3) and
@@ -2483,3014 +2648,3641 @@ export function App() {
     }
   }
 
+  const resetConfirmModal = (
+    <Modal
+      opened={confirmReset}
+      onClose={() => setConfirmReset(false)}
+      title={t('header.confirmResetAria')}
+      size="sm"
+    >
+      <Stack gap="md">
+        <Text size="sm">{t('header.confirmResetPrompt')}</Text>
+        <Group justify="flex-end" gap="xs">
+          <Button variant="default" size="xs" onClick={() => setConfirmReset(false)}>
+            {t('common.cancel')}
+          </Button>
+          <Button color="red" variant="filled" size="xs" onClick={handleConfirmReset}>
+            {t('header.confirmReset')}
+          </Button>
+        </Group>
+      </Stack>
+    </Modal>
+  );
+
   // SAFE RECOVERY VIEW for structurally corrupt or legacy (no-head) storage/journal
   if (isCorrupt) {
     const isLegacyStorage = storageFailureKind === 'legacy-no-head';
     const rawBackupAvailable = snapshotRaw !== null;
     return (
-      <div className="app-shell">
-        <header className="top-header">
-          <div className="header-brand">
-            <div className="brand-row">
-              <h1>{t('brand.name')}</h1>
-              <span className="pill pill-info">{t('header.testnetPill')}</span>
-            </div>
-            <div className="meta-row">
-              <span className="meta-item">
-                <span className="meta-label">{t('header.storageLabel')}</span>
-                <code className="mono">{STORAGE_KEY}</code>
-              </span>
-            </div>
-          </div>
+      <Container size={1180} py="md" px="md">
+        <Stack gap="md">
+          {resetConfirmModal}
+          <Paper component="header" withBorder radius="lg" p="md" shadow="sm">
+            <Group justify="space-between" align="flex-start" wrap="wrap" gap="md">
+              <Stack gap={6}>
+                <Group gap="xs" wrap="wrap">
+                  <ThemeIcon color="zcash" variant="light" size={34} radius="md">
+                    <ShieldIcon size={20} />
+                  </ThemeIcon>
+                  <Title order={1} size="h3">
+                    {t('brand.name')}
+                  </Title>
+                  <Badge color="blue" variant="light" size="sm">
+                    {t('header.testnetPill')}
+                  </Badge>
+                </Group>
+                <Group gap="xs" wrap="wrap">
+                  <Text size="xs" tt="uppercase" fw={700} c="dimmed">
+                    {t('header.storageLabel')}
+                  </Text>
+                  <code className="mono">{STORAGE_KEY}</code>
+                </Group>
+              </Stack>
 
-          <div className="header-right">
-            <LangSwitcher lang={lang} onSelect={setLang} ariaLabel={t('lang.switcherAria')} />
-            <div className="status-cluster">
-              <span
-                className={`status-badge ${isLegacyStorage ? 'tone-warn' : 'tone-danger'}`}
-                data-testid="header-status"
-              >
-                {isLegacyStorage ? t('status.legacyStorage') : t('status.corruptJournal')}
-              </span>
-            </div>
-
-            <div className="bundle-actions">
-              <button type="button" className="btn btn-secondary" disabled>
-                {t('action.exportBundle')}
-              </button>
-              <button type="button" className="btn btn-secondary" disabled>
-                {t('action.importBundle')}
-              </button>
-              {!confirmReset ? (
-                <button
-                  type="button"
-                  className="btn btn-ghost-danger"
-                  onClick={() => setConfirmReset(true)}
+              <Stack align="flex-end" gap="xs">
+                <Group gap="xs" wrap="wrap" justify="flex-end">
+                  <LangSwitcher lang={lang} onSelect={setLang} ariaLabel={t('lang.switcherAria')} />
+                  <ThemeToggle t={t} />
+                </Group>
+                <Badge
+                  color={isLegacyStorage ? 'yellow' : 'red'}
+                  variant="light"
+                  size="md"
+                  leftSection={<StatusToneIcon tone={isLegacyStorage ? 'warn' : 'danger'} />}
+                  data-testid="header-status"
                 >
-                  {t('action.resetDemo')}
-                </button>
-              ) : (
-                <div className="inline-confirm" role="group" aria-label={t('header.confirmResetAria')}>
-                  <span className="confirm-prompt">{t('header.confirmResetPrompt')}</span>
-                  <button
+                  {isLegacyStorage ? t('status.legacyStorage') : t('status.corruptJournal')}
+                </Badge>
+                <Group gap="xs" wrap="wrap">
+                  <Button type="button" variant="default" size="xs" disabled>
+                    {t('action.exportBundle')}
+                  </Button>
+                  <Button type="button" variant="default" size="xs" disabled>
+                    {t('action.importBundle')}
+                  </Button>
+                  <Button
                     type="button"
-                    className="btn btn-danger btn-sm"
-                    onClick={handleConfirmReset}
+                    color="red"
+                    variant="light"
+                    size="xs"
+                    onClick={() => setConfirmReset(true)}
                   >
-                    {t('header.confirmReset')}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => setConfirmReset(false)}
-                  >
-                    {t('common.cancel')}
-                  </button>
-                </div>
-              )}
-            </div>
-          </div>
-        </header>
+                    {t('action.resetDemo')}
+                  </Button>
+                </Group>
+              </Stack>
+            </Group>
+          </Paper>
 
-        <div className="banner banner-danger" role="alert">
-          <strong>
-            {isLegacyStorage
-              ? t('recovery.legacyBanner')
-              : t('recovery.corruptBanner')}
-          </strong>
-          <ul className="error-list">
-            {journalVerify.errors.map((err, i) => (
-              <li key={i}>{err}</li>
-            ))}
-          </ul>
-        </div>
+          <Alert
+            color="red"
+            variant="light"
+            role="alert"
+            icon={<XCircleIcon size={18} />}
+            title={
+              isLegacyStorage ? t('recovery.legacyBanner') : t('recovery.corruptBanner')
+            }
+          >
+            <Stack component="ul" gap={4} m={0} pl="md">
+              {journalVerify.errors.map((err, i) => (
+                <li key={i}>
+                  <Text size="sm">{err}</Text>
+                </li>
+              ))}
+            </Stack>
+          </Alert>
 
-        {notice && (
-          <div className={`banner banner-${notice.tone}`} role="status">
-            <span>{notice.text}</span>
-            <button type="button" className="btn-tiny" onClick={() => setNotice(null)}>
-              {t('common.dismiss')}
-            </button>
-          </div>
-        )}
-
-        <main className="card recovery-card">
-          {isLegacyStorage ? (
-            <>
-              <h2>{t('recovery.legacyTitle')}</h2>
-              <p>
-                {t('recovery.legacyTextBefore')}
-                <code className="mono">{STORAGE_KEY}</code>
-                {t('recovery.legacyTextMid')}
-                <code className="mono">head &#123; seq, hash &#125;</code>
-                {t('recovery.legacyTextAfter')}
-              </p>
-              {rawBackupAvailable && (
-                <div className="btn-row">
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    data-testid="download-raw-backup"
-                    onClick={handleDownloadRawBackup}
-                  >
-                    {t('recovery.downloadRawBackup')}
-                  </button>
-                </div>
-              )}
-              <p className="muted">
-                <strong>{t('recovery.stepsLabel')}</strong> (1){' '}
-                {t('recovery.step1Before')}
-                <strong>{t('recovery.downloadRawBackup')}</strong>
-                {t('recovery.step1After')}
-                <code className="mono">{STORAGE_KEY}</code>
-                {t('recovery.step1End')} (2){' '}
-                {t('recovery.step2Before')}
-                <strong>{t('action.resetDemo')}</strong>
-                {t('recovery.step2After')} (3){' '}
-                {t('recovery.step3Before')}
-                <code className="mono">bundle.json</code>
-                {t('recovery.step3Mid')}
-                <code className="mono">zgg verify --expect-rules</code>
-                {t('recovery.step3After')}
-              </p>
-            </>
-          ) : (
-            <>
-              <h2>{t('recovery.safeTitle')}</h2>
-              <p>
-                {t('recovery.safeTextBefore')}
-                <code className="mono">{STORAGE_KEY}</code>
-                {t('recovery.safeTextAfter')}
-              </p>
-              {rawBackupAvailable && (
-                <div className="btn-row">
-                  <button
-                    type="button"
-                    className="btn btn-secondary"
-                    data-testid="download-raw-backup"
-                    onClick={handleDownloadRawBackup}
-                  >
-                    {t('recovery.downloadRawBackup')}
-                  </button>
-                </div>
-              )}
-              <p className="muted">
-                {t('recovery.safeHintBefore')}
-                <strong>{t('action.resetDemo')}</strong>
-                {t('recovery.safeHintAfter')}
-              </p>
-            </>
+          {notice && (
+            <Alert
+              color={toneToColor(notice.tone)}
+              variant="light"
+              role="status"
+              withCloseButton
+              closeButtonLabel={t('common.dismiss')}
+              onClose={() => setNotice(null)}
+            >
+              <Text size="sm">{notice.text}</Text>
+            </Alert>
           )}
-        </main>
-      </div>
+
+          <Card component="main" padding="lg">
+            <Stack gap="sm">
+              {isLegacyStorage ? (
+                <>
+                  <Title order={2} size="h3">
+                    {t('recovery.legacyTitle')}
+                  </Title>
+                  <Text size="sm">
+                    {t('recovery.legacyTextBefore')}
+                    <code className="mono">{STORAGE_KEY}</code>
+                    {t('recovery.legacyTextMid')}
+                    <code className="mono">head &#123; seq, hash &#125;</code>
+                    {t('recovery.legacyTextAfter')}
+                  </Text>
+                  {rawBackupAvailable && (
+                    <Group gap="xs">
+                      <Button
+                        type="button"
+                        variant="filled"
+                        data-testid="download-raw-backup"
+                        onClick={handleDownloadRawBackup}
+                      >
+                        {t('recovery.downloadRawBackup')}
+                      </Button>
+                    </Group>
+                  )}
+                  <Text size="sm" c="dimmed">
+                    <strong>{t('recovery.stepsLabel')}</strong> (1){' '}
+                    {t('recovery.step1Before')}
+                    <strong>{t('recovery.downloadRawBackup')}</strong>
+                    {t('recovery.step1After')}
+                    <code className="mono">{STORAGE_KEY}</code>
+                    {t('recovery.step1End')} (2){' '}
+                    {t('recovery.step2Before')}
+                    <strong>{t('action.resetDemo')}</strong>
+                    {t('recovery.step2After')} (3){' '}
+                    {t('recovery.step3Before')}
+                    <code className="mono">bundle.json</code>
+                    {t('recovery.step3Mid')}
+                    <code className="mono">zgg verify --expect-rules</code>
+                    {t('recovery.step3After')}
+                  </Text>
+                </>
+              ) : (
+                <>
+                  <Title order={2} size="h3">
+                    {t('recovery.safeTitle')}
+                  </Title>
+                  <Text size="sm">
+                    {t('recovery.safeTextBefore')}
+                    <code className="mono">{STORAGE_KEY}</code>
+                    {t('recovery.safeTextAfter')}
+                  </Text>
+                  {rawBackupAvailable && (
+                    <Group gap="xs">
+                      <Button
+                        type="button"
+                        variant="default"
+                        data-testid="download-raw-backup"
+                        onClick={handleDownloadRawBackup}
+                      >
+                        {t('recovery.downloadRawBackup')}
+                      </Button>
+                    </Group>
+                  )}
+                  <Text size="sm" c="dimmed">
+                    {t('recovery.safeHintBefore')}
+                    <strong>{t('action.resetDemo')}</strong>
+                    {t('recovery.safeHintAfter')}
+                  </Text>
+                </>
+              )}
+            </Stack>
+          </Card>
+        </Stack>
+      </Container>
     );
   }
 
   return (
-    <div className="app-shell">
-      {/* HEADER */}
-      <header className="top-header">
-        <div className="header-brand">
-          <div className="brand-row">
-            <span className="brand-mark" aria-hidden="true">
-              <ShieldIcon size={20} />
-            </span>
-            <h1>{t('brand.name')}</h1>
-            {isDemoMode ? (
-              <span className="pill pill-demo">{t('header.testnetDemoPill')}</span>
-            ) : (
-              <span className="pill pill-info">{t('header.testnetPill')}</span>
-            )}
-          </div>
-          <div className="meta-row">
-            <span className="meta-item">
-              <span className="meta-label">{t('header.grantLabel')}</span>
-              <code className="mono">{latestRules.grantId}</code>
-            </span>
-            <span className="meta-sep">·</span>
-            <span className="meta-item">
-              <span className="meta-label">{t('header.milestoneLabel')}</span>
-              <code className="mono">{milestoneId}</code>
-            </span>
-          </div>
-        </div>
+    <Container size={1180} py="md" px="md">
+      <Stack gap="md">
+        {resetConfirmModal}
 
-        <div className="header-right">
-          <div className="header-top-controls">
-            <LangSwitcher lang={lang} onSelect={setLang} ariaLabel={t('lang.switcherAria')} />
-            {!confirmReset ? (
-              <button
-                type="button"
-                className="btn btn-ghost-danger btn-sm"
-                onClick={() => {
-                  setConfirmNewGrant(false);
-                  setConfirmReset(true);
-                }}
-              >
-                {t('action.resetDemo')}
-              </button>
-            ) : (
-              <div className="inline-confirm" role="group" aria-label={t('header.confirmResetAria')}>
-                <span className="confirm-prompt">{t('header.confirmResetPrompt')}</span>
-                <button
+        {/* R6-9: MODAL CONFIRMATION BEFORE IMPORT DISCARDS USER-RECORDED RULES ENDORSEMENTS */}
+        <Modal
+          opened={Boolean(pendingImport)}
+          onClose={() => setPendingImport(null)}
+          title={t('importConfirm.title')}
+          size="md"
+        >
+          {pendingImport && (
+            <Stack gap="md" role="alert" data-testid="confirm-import-replace">
+              <Text size="sm">
+                {t('importConfirm.textBefore')}
+                <code className="mono">{pendingImport.fileName}</code>
+                {t('importConfirm.textMid')}
+                <code className="mono">bundle.json</code>
+                {t('importConfirm.textAfter')}
+              </Text>
+              <Text size="xs" c="dimmed" className="mono break-all">
+                code: import.endorsements-discard · {pendingImport.reason}
+              </Text>
+              <Group justify="flex-end" gap="xs" wrap="wrap">
+                <Button type="button" variant="default" size="xs" onClick={handleExportBundle}>
+                  {t('action.exportBundle')}
+                </Button>
+                <Button
                   type="button"
-                  className="btn btn-danger btn-sm"
-                  onClick={handleConfirmReset}
+                  color="red"
+                  variant="filled"
+                  size="xs"
+                  data-testid="confirm-import-replace-btn"
+                  onClick={handleConfirmImportReplace}
                 >
-                  {t('header.confirmReset')}
-                </button>
-                <button
+                  {t('importConfirm.replace')}
+                </Button>
+                <Button
                   type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => setConfirmReset(false)}
+                  variant="default"
+                  size="xs"
+                  onClick={() => setPendingImport(null)}
                 >
                   {t('common.cancel')}
-                </button>
-              </div>
-            )}
-          </div>
-          <div className="status-cluster">
-            <span className={`status-badge tone-${badge.tone}`} data-testid="header-status">
-              <StatusToneIcon tone={badge.tone} />
-              <span>{badge.label}</span>
-            </span>
-            {state?.claim?.demo && <span className="pill pill-warn">{t('header.demoTxidPill')}</span>}
-          </div>
-        </div>
-      </header>
-
-      {/* EXPLICIT DEMO MODE BANNER */}
-      {isDemoMode && (
-        <div className="banner banner-demo" role="status" data-testid="demo-mode-banner">
-          <strong>{t('demo.banner.text')}</strong>
-          <span>
-            {t('demo.banner.hintBefore')}
-            <strong>{t('action.startNewGrant')}</strong>
-            {t('demo.banner.hintAfter')}
-          </span>
-        </div>
-      )}
-
-      {/* INTRO / HERO (COLLAPSIBLE AFTER FIRST VIEW) */}
-      <section
-        className={`card hero-card ${introCollapsed ? 'hero-collapsed' : ''}`}
-        aria-label={t('hero.ariaLabel')}
-        data-testid="intro-hero"
-      >
-        {introCollapsed ? (
-          <div className="hero-collapsed-bar">
-            <div className="hero-collapsed-text">
-              <ShieldIcon size={16} className="hero-inline-icon" />
-              <span>{t('hero.collapsedSummary')}</span>
-            </div>
-            <div className="hero-collapsed-actions">
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                data-testid="start-guided-demo-btn"
-                onClick={handleStartGuidedDemo}
-              >
-                <PlayIcon size={13} />
-                {t('hero.startDemo')}
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                data-testid="toggle-intro-btn"
-                aria-expanded={false}
-                onClick={() => handleToggleIntro(false)}
-              >
-                {t('hero.showOverview')}
-                <ChevronDownIcon size={14} />
-              </button>
-            </div>
-          </div>
-        ) : (
-          <>
-            <div className="hero-top">
-              <div className="hero-copy">
-                <span className="hero-eyebrow">
-                  <ShieldIcon size={14} />
-                  {t('hero.eyebrow')}
-                </span>
-                <h2 className="hero-headline">{t('hero.headline')}</h2>
-                <p className="hero-subline">{t('hero.subline')}</p>
-              </div>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm hero-collapse-btn"
-                data-testid="toggle-intro-btn"
-                aria-expanded={true}
-                onClick={() => handleToggleIntro(true)}
-              >
-                {t('hero.hideOverview')}
-              </button>
-            </div>
-
-            <div className="hero-roles" aria-label={t('hero.ariaLabel')}>
-              <div className="hero-role-card">
-                <span className="hero-role-icon">
-                  <CommitteeIcon size={20} />
-                </span>
-                <div className="hero-role-body">
-                  <strong>{t('hero.role1Title')}</strong>
-                  <p>{t('hero.role1Line')}</p>
-                </div>
-              </div>
-
-              <span className="hero-role-arrow" aria-hidden="true">
-                <ArrowRightIcon size={18} />
-              </span>
-
-              <div className="hero-role-card">
-                <span className="hero-role-icon">
-                  <TreasurerIcon size={20} />
-                </span>
-                <div className="hero-role-body">
-                  <strong>{t('hero.role2Title')}</strong>
-                  <p>{t('hero.role2Line')}</p>
-                </div>
-              </div>
-
-              <span className="hero-role-arrow" aria-hidden="true">
-                <ArrowRightIcon size={18} />
-              </span>
-
-              <div className="hero-role-card">
-                <span className="hero-role-icon">
-                  <AuditorIcon size={20} />
-                </span>
-                <div className="hero-role-body">
-                  <strong>{t('hero.role3Title')}</strong>
-                  <p>{t('hero.role3Line')}</p>
-                </div>
-              </div>
-            </div>
-
-            <div className="hero-actions">
-              <button
-                type="button"
-                className="btn btn-primary"
-                data-testid="start-guided-demo-btn"
-                onClick={handleStartGuidedDemo}
-              >
-                <PlayIcon size={14} />
-                {t('hero.startDemo')}
-              </button>
-            </div>
-          </>
-        )}
-      </section>
-
-      {/* UX-1: PROGRESS STEPPER + NEXT-STEP GUIDANCE */}
-      <section
-        ref={guidedStartRef}
-        className={`card stepper-card ${flowStepper.blockedReason ? 'stepper-blocked' : ''}`}
-        aria-label={t('stepper.ariaLabel')}
-        data-testid="progress-stepper"
-      >
-        <ol className="stepper-list">
-          {flowStepper.steps.map((step, idx) => {
-            const targetRole = getRoleForStep(step.id, state?.status);
-            const stepRoleTag =
-              targetRole === 'committee'
-                ? t('roles.stepTag.committee')
-                : targetRole === 'treasurer'
-                  ? t('roles.stepTag.treasurer')
-                  : t('roles.stepTag.auditor');
-            return (
-              <li
-                key={step.id}
-                className={`stepper-item step-${step.state} ${activeRole === targetRole ? 'step-in-active-role' : ''}`}
-                data-testid={`step-${step.id}`}
-                data-step-state={step.state}
-                aria-current={step.state === 'current' ? 'step' : undefined}
-              >
-                <button
-                  type="button"
-                  className="stepper-btn"
-                  onClick={() => setActiveRole(targetRole)}
-                >
-                  <span className="step-indicator" aria-hidden="true">
-                    {step.state === 'done' ? '✓' : step.state === 'blocked' ? '✕' : idx + 1}
-                  </span>
-                  <span className="step-text">
-                    <span className="step-role-tag">{stepRoleTag}</span>
-                    <span className="step-label">{step.label}</span>
-                    {step.detail && <span className="step-detail">{step.detail}</span>}
-                  </span>
-                </button>
-              </li>
-            );
-          })}
-        </ol>
-
-        {flowStepper.blockedReason && (
-          <div
-            className="stepper-alert"
-            role="alert"
-            data-testid="stepper-blocked-reason"
-          >
-            <strong>{t('stepper.blockedPrefix')}</strong> {flowStepper.blockedReason}
-          </div>
-        )}
-
-        {flowStepper.equivocationNote && (
-          <div
-            className="stepper-alert stepper-alert-warn"
-            role="status"
-            data-testid="equivocation-note"
-          >
-            {flowStepper.equivocationNote}
-          </div>
-        )}
-
-        <div className="next-step-bar">
-          <span className="next-step-text" data-testid="next-step-guidance">
-            {flowStepper.nextStepText}
-          </span>
-          {activeRole !== recommendedRole && (
-            <button
-              type="button"
-              className="btn btn-primary btn-sm next-step-jump"
-              data-testid="jump-to-next-role"
-              onClick={() => setActiveRole(recommendedRole)}
-            >
-              {t('roles.jumpToRole', { role: roleLabelByTab[recommendedRole] })}
-              <ArrowRightIcon size={14} />
-            </button>
+                </Button>
+              </Group>
+            </Stack>
           )}
-        </div>
-      </section>
+        </Modal>
 
-      {/* START A NEW GRANT WIZARD CARD */}
-      {creatingGrant && (
-        <section
-          className="card grant-wizard-card"
-          aria-labelledby="sec-new-grant"
-          data-testid="new-grant-card"
+        {/* START A NEW GRANT CONFIRMATION MODAL */}
+        <Modal
+          opened={confirmNewGrant}
+          onClose={() => setConfirmNewGrant(false)}
+          title={t('header.confirmNewGrantAria')}
+          size="sm"
         >
-          <div className="section-head">
-            <div>
-              <span className="section-kicker">{t('wizard.kicker')}</span>
-              <h2 id="sec-new-grant">{t('wizard.title')}</h2>
-            </div>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => {
-                setCreatingGrant(false);
-                setGrantFormErrors([]);
-              }}
-            >
-              {t('common.cancel')}
-            </button>
-          </div>
-
-          <div className="callout callout-warn">
-            <strong>{t('wizard.calloutTitle')}</strong>
-            <p>
-              {t('wizard.calloutTextBefore')}
-              <code className="mono">rules-fixed</code>
-              {t('wizard.calloutTextMid')}
-              <code className="mono">{STORAGE_KEY}</code>
-              {t('wizard.calloutTextAfter')}
-              <code className="mono">bundle.json</code>
-              {t('wizard.calloutTextEnd')}
-            </p>
-            <div className="btn-row">
-              <button
+          <Stack gap="md" data-testid="confirm-new-grant">
+            <Text size="sm">{t('header.confirmNewGrantPrompt')}</Text>
+            <Group justify="flex-end" gap="xs" wrap="wrap">
+              <Button type="button" variant="default" size="xs" onClick={handleExportBundle}>
+                {t('action.exportBundle')}
+              </Button>
+              <Button
                 type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={handleExportBundle}
+                variant="filled"
+                size="xs"
+                data-testid="confirm-new-grant-proceed"
+                disabled={!startGrantGate.ok}
+                onClick={handleOpenNewGrantForm}
               >
-                {t('wizard.exportFirstButton')}
-              </button>
-            </div>
-          </div>
-
-          <form
-            className="grant-wizard-form"
-            onSubmit={handleCreateNewGrant}
-            data-testid="new-grant-form"
-          >
-            <div className="grant-meta-grid">
-              <label className="field">
-                <span>{t('wizard.grantIdLabel')}</span>
-                <input
-                  type="text"
-                  className="input mono"
-                  placeholder={t('wizard.grantIdPlaceholder')}
-                  value={grantIdInput}
-                  onChange={(e) => setGrantIdInput(e.target.value)}
-                  required
-                />
-              </label>
-
-              <label className="field">
-                <span>{t('wizard.milestoneLabel')}</span>
-                <input
-                  type="text"
-                  className="input mono"
-                  placeholder={t('wizard.milestonePlaceholder')}
-                  value={grantMilestoneIdInput}
-                  onChange={(e) => setGrantMilestoneIdInput(e.target.value)}
-                  required
-                />
-              </label>
-
-              <label className="field">
-                <span>{t('wizard.thresholdLabel', { max: grantMembers.length })}</span>
-                <input
-                  type="number"
-                  className="input mono"
-                  min={1}
-                  max={grantMembers.length}
-                  step={1}
-                  value={grantThresholdInput}
-                  onChange={(e) => setGrantThresholdInput(e.target.value)}
-                  required
-                />
-              </label>
-            </div>
-
-            <div className="subblock">
-              <div className="subblock-head">
-                <h3>
-                  {t('wizard.membersHeading', {
-                    count: grantMembers.length,
-                    min: MIN_GRANT_MEMBERS,
-                    max: MAX_GRANT_MEMBERS,
-                  })}
-                </h3>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  disabled={grantMembers.length >= MAX_GRANT_MEMBERS}
-                  onClick={handleAddGrantMemberRow}
-                >
-                  {t('wizard.addMember')}
-                </button>
-              </div>
-              <p className="muted">
-                {t('wizard.membersHintBefore')}
-                <code className="mono">zgg keygen &lt;memberId&gt;</code>
-                {t('wizard.membersHintAfter')}
-              </p>
-
-              <div className="wizard-rows">
-                {grantMembers.map((row, idx) => (
-                  <div key={idx} className="member-input-row">
-                    <label className="field">
-                      <span>{t('wizard.memberId')}</span>
-                      <input
-                        type="text"
-                        className="input mono"
-                        placeholder={t('wizard.memberIdPlaceholder', { index: idx + 1 })}
-                        value={row.id}
-                        onChange={(e) => handleUpdateGrantMember(idx, 'id', e.target.value)}
-                        required
-                      />
-                    </label>
-                    <label className="field">
-                      <span>{t('wizard.displayName')}</span>
-                      <input
-                        type="text"
-                        className="input"
-                        placeholder={t('wizard.displayNamePlaceholder')}
-                        value={row.name}
-                        onChange={(e) => handleUpdateGrantMember(idx, 'name', e.target.value)}
-                        required
-                      />
-                    </label>
-                    <label className="field">
-                      <span>{t('wizard.pubkeyLabel')}</span>
-                      <input
-                        type="text"
-                        className="input mono"
-                        placeholder={t('wizard.pubkeyPlaceholder')}
-                        value={row.pubkey}
-                        onChange={(e) => handleUpdateGrantMember(idx, 'pubkey', e.target.value)}
-                        required
-                      />
-                    </label>
-                    <button
-                      type="button"
-                      className="btn btn-ghost-danger btn-sm row-remove-btn"
-                      disabled={grantMembers.length <= MIN_GRANT_MEMBERS}
-                      onClick={() => handleRemoveGrantMemberRow(idx)}
-                    >
-                      {t('common.remove')}
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <div className="subblock">
-              <div className="subblock-head">
-                <h3>{t('wizard.recusalsHeading')}</h3>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={handleAddGrantRecusalRow}
-                >
-                  {t('wizard.addRecusal')}
-                </button>
-              </div>
-              {grantRecusals.length === 0 ? (
-                <p className="muted">{t('wizard.noRecusals')}</p>
-              ) : (
-                <div className="wizard-rows">
-                  {grantRecusals.map((rec, idx) => {
-                    const memberIds = grantMembers
-                      .map((m) => m.id.trim())
-                      .filter((id) => id.length > 0);
-                    return (
-                      <div key={idx} className="recusal-input-row">
-                        <label className="field">
-                          <span>{t('newDecision.milestoneLabel')}</span>
-                          <input
-                            type="text"
-                            className="input mono"
-                            placeholder={grantMilestoneIdInput.trim() || 'm1'}
-                            value={rec.milestoneId}
-                            onChange={(e) =>
-                              handleUpdateGrantRecusal(idx, 'milestoneId', e.target.value)
-                            }
-                            required
-                          />
-                        </label>
-                        <label className="field">
-                          <span>{t('wizard.recusedMemberLabel')}</span>
-                          {memberIds.length > 0 ? (
-                            <select
-                              className="input mono"
-                              value={rec.memberId}
-                              onChange={(e) =>
-                                handleUpdateGrantRecusal(idx, 'memberId', e.target.value)
-                              }
-                            >
-                              <option value="">{t('wizard.selectMemberOption')}</option>
-                              {memberIds.map((id) => (
-                                <option key={id} value={id}>
-                                  {id}
-                                </option>
-                              ))}
-                            </select>
-                          ) : (
-                            <input
-                              type="text"
-                              className="input mono"
-                              placeholder={t('wizard.enterMemberIdsPlaceholder')}
-                              value={rec.memberId}
-                              onChange={(e) =>
-                                handleUpdateGrantRecusal(idx, 'memberId', e.target.value)
-                              }
-                            />
-                          )}
-                        </label>
-                        <button
-                          type="button"
-                          className="btn btn-ghost-danger btn-sm row-remove-btn"
-                          onClick={() => handleRemoveGrantRecusalRow(idx)}
-                        >
-                          {t('common.remove')}
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-
-            {grantFormErrors.length > 0 && (
-              <div className="inline-error" role="alert" data-testid="new-grant-errors">
-                {grantFormErrors.map((err, i) => (
-                  <div key={i}>{err}</div>
-                ))}
-              </div>
-            )}
-
-            <div className="btn-row">
-              <button
-                type="submit"
-                className="btn btn-primary"
-                data-testid="create-grant-submit"
-              >
-                {t('wizard.submit')}
-              </button>
-              <button
+                {t('common.continue')}
+              </Button>
+              <Button
                 type="button"
-                className="btn btn-secondary"
-                onClick={() => {
-                  setCreatingGrant(false);
-                  setGrantFormErrors([]);
-                }}
+                variant="default"
+                size="xs"
+                onClick={() => setConfirmNewGrant(false)}
               >
                 {t('common.cancel')}
-              </button>
-            </div>
-          </form>
-        </section>
-      )}
+              </Button>
+            </Group>
+          </Stack>
+        </Modal>
 
-      {/* R6-9: EXPLICIT CONFIRMATION BEFORE IMPORT DISCARDS USER-RECORDED RULES ENDORSEMENTS */}
-      {pendingImport && (
-        <div
-          className="banner banner-warn banner-stack"
-          role="alert"
-          data-testid="confirm-import-replace"
-        >
-          <strong>{t('importConfirm.title')}</strong>
-          <p>
-            {t('importConfirm.textBefore')}
-            <code className="mono">{pendingImport.fileName}</code>
-            {t('importConfirm.textMid')}
-            <code className="mono">bundle.json</code>
-            {t('importConfirm.textAfter')}
-          </p>
-          <div className="btn-row">
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={handleExportBundle}
-            >
-              {t('action.exportBundle')}
-            </button>
-            <button
-              type="button"
-              className="btn btn-danger btn-sm"
-              data-testid="confirm-import-replace-btn"
-              onClick={handleConfirmImportReplace}
-            >
-              {t('importConfirm.replace')}
-            </button>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => setPendingImport(null)}
-            >
-              {t('common.cancel')}
-            </button>
-          </div>
-          <div className="error-tech mono">
-            code: import.endorsements-discard · {pendingImport.reason}
-          </div>
-        </div>
-      )}
-
-      {/* RED SEMANTIC ERROR BANNER */}
-      {hasSemanticErrors && (
-        <div className="banner banner-danger" role="alert">
-          <strong>{t('errors.semanticTitle')}</strong>
-          <ul className="error-list">
-            {journalVerify.errors.map((err, i) => (
-              <li key={i}>{err}</li>
-            ))}
-          </ul>
-        </div>
-      )}
-
-      {/* TRANSIENT NOTICE */}
-      {notice && (
-        <div className={`banner banner-${notice.tone}`} role="status" data-testid="app-notice">
-          <div className="banner-body">
-            <span>{notice.text}</span>
-            {notice.technical && (
-              <div className="error-tech mono" data-testid="app-notice-technical">
-                {notice.technical}
-              </div>
-            )}
-          </div>
-          <button type="button" className="btn-tiny" onClick={() => setNotice(null)}>
-            {t('common.dismiss')}
-          </button>
-        </div>
-      )}
-
-      {/* ROLE TABS */}
-      <nav className="role-tabs" role="tablist" aria-label={t('roles.tablistAria')} data-testid="role-tabs">
-        {(
-          [
-            {
-              id: 'committee' as const,
-              title: t('roles.committee.title'),
-              subtitle: t('roles.committee.subtitle'),
-              icon: <CommitteeIcon size={18} />,
-            },
-            {
-              id: 'treasurer' as const,
-              title: t('roles.treasurer.title'),
-              subtitle: t('roles.treasurer.subtitle'),
-              icon: <TreasurerIcon size={18} />,
-            },
-            {
-              id: 'auditor' as const,
-              title: t('roles.auditor.title'),
-              subtitle: t('roles.auditor.subtitle'),
-              icon: <AuditorIcon size={18} />,
-            },
-          ] as const
-        ).map((tab) => {
-          const isSelected = activeRole === tab.id;
-          const isNext = recommendedRole === tab.id;
-          return (
-            <button
-              key={tab.id}
-              id={`tab-${tab.id}`}
-              type="button"
-              role="tab"
-              aria-selected={isSelected}
-              aria-controls={`panel-${tab.id}`}
-              data-testid={`role-tab-${tab.id}`}
-              className={`role-tab ${isSelected ? 'role-tab-active' : ''} ${isNext ? 'role-tab-next' : ''}`}
-              onClick={() => setActiveRole(tab.id)}
-            >
-              <span className="role-tab-icon" aria-hidden="true">
-                {tab.icon}
-              </span>
-              <span className="role-tab-copy">
-                <span className="role-tab-title-row">
-                  <span className="role-tab-title">{tab.title}</span>
-                  {isNext && (
-                    <span className="pill pill-accent role-next-pill" data-testid={`role-next-${tab.id}`}>
-                      {t('roles.nextBadge')}
-                    </span>
-                  )}
-                </span>
-                <span className="role-tab-subtitle">{tab.subtitle}</span>
-              </span>
-            </button>
-          );
-        })}
-      </nav>
-
-      {/* MAIN THREE ROLE PANELS (ALL MOUNTED FOR ACCESSIBILITY & TESTS; INACTIVE HIDDEN VIA CSS/HIDDEN) */}
-      <main className="role-workspace">
-        {/* PANEL 1: COMMITTEE */}
-        <section
-          id="panel-committee"
-          role="tabpanel"
-          aria-labelledby="tab-committee"
-          hidden={activeRole !== 'committee'}
-          className={`card role-panel section-committee ${activeRole !== 'committee' ? 'role-panel-hidden' : ''}`}
-          data-testid="role-panel-committee"
-        >
-          <div className="section-head">
-            <div>
-              <span className="section-kicker">{t('committee.kicker')}</span>
-              <h2 id="sec-committee">
-                {t('committee.heading', {
-                  count: latestRules.threshold,
-                  total: latestRules.members.length,
-                })}
-              </h2>
-              <p className="section-helper">{t('committee.helper')}</p>
-              <p className="plain-summary" data-testid="committee-plain-summary">
-                {committeePlainSummary}
-              </p>
-            </div>
-            <div className={`verdict-pill tone-${verdictDisplay.tone}`} data-testid="verdict-text">
-              <StatusToneIcon tone={verdictDisplay.tone} />
-              <span>{verdictDisplay.text}</span>
-            </div>
-          </div>
-
-          {/* Rules endorsement UI while status is rules-pending (contract v2, K1) */}
-          {isRulesPending && endorsements && (
-            <div
-              className="subblock rules-endorsement-panel"
-              data-testid="rules-endorsement-panel"
-            >
-              <div className="callout callout-warn">
-                <strong data-testid="rules-endorsement-status">
-                  {formatRulesPendingText(endorsements.endorsedCount, endorsements.threshold, dict)}
-                </strong>
-                <p>{t('committee.endorseExplain')}</p>
-              </div>
-
-              <div className="members-grid">
-                {endorsements.perMember.map(({ member, endorsed }) => {
-                  const shortName = memberShortName(member.name);
-                  const demoFixture = isDemoMode ? DEMO_KEYS[member.id] : undefined;
-                  const keyCheck = isDemoMode
-                    ? checkMemberDemoKeyMatch(member, demoFixture, dict)
-                    : { ok: false as const, reason: t('demoKey.hiddenOutside') };
-                  const endorseTitle = endorsed
-                    ? t('committee.endorsedTitle', { name: shortName })
-                    : !keyCheck.ok
-                      ? keyCheck.reason
-                      : !endorseGate.ok
-                        ? endorseGate.reason
-                        : undefined;
-                  const isEndorsePrimary =
-                    primaryAction === 'endorse-rules' && canEndorseRules && !endorsed && keyCheck.ok;
-                  return (
-                    <div
-                      key={member.id}
-                      className={`member-card ${endorsed ? 'member-endorsed' : ''}`}
-                      data-testid={`endorse-member-${member.id}`}
-                    >
-                      <div className="member-info">
-                        <div className="member-name-row">
-                          <strong>{member.name}</strong>
-                          {endorsed ? (
-                            <span
-                              className="pill pill-success"
-                              data-testid={`endorse-state-${member.id}`}
-                            >
-                              {t('committee.endorsedPill')}
-                            </span>
-                          ) : (
-                            <span
-                              className="pill pill-warn"
-                              data-testid={`endorse-state-${member.id}`}
-                            >
-                              {t('committee.awaitingSignaturePill')}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                      {isDemoMode && (
-                        <button
-                          type="button"
-                          className={`btn btn-sm ${isEndorsePrimary ? 'btn-primary' : 'btn-secondary'}`}
-                          data-testid={`demo-endorse-${member.id}`}
-                          disabled={!canEndorseRules || endorsed || !keyCheck.ok}
-                          title={endorseTitle}
-                          onClick={() => handleEndorseRulesDemo(member.id)}
-                        >
-                          {endorsed
-                            ? t('committee.endorsedButton', { name: shortName })
-                            : t('action.endorseAs', { name: shortName })}
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-
-              <p className="muted">
-                {t('committee.endorseHintBefore')}
-                {isDemoMode ? t('committee.endorseHintDemo') : ''}
-                <strong>{t('action.signWithMyKey')}</strong>
-                {t('committee.endorseHintMid')}
-                <code className="mono">RulesSignature</code>
-                {t('committee.endorseHintJsonFrom')}
-                <code className="mono">zgg sign-rules</code>
-                {t('committee.endorseHintInto')}
-                <strong>{t('action.addExternalSignature')}</strong>.
-              </p>
-            </div>
-          )}
-
-          {/* Committee Members (+ DEMO signing buttons only in explicit demo mode) */}
-          <div className="subblock">
-            <div className="subblock-head">
-              <h3>{t('committee.members')}</h3>
-              <div className="btn-row">
-                {!isRulesPending && endorsements && endorsements.isEndorsed && (
-                  <span
-                    className="pill pill-success"
-                    data-testid="rules-endorsed-badge"
-                    title={t('committee.rulesEndorsedBadgeTitle', {
-                      names: endorsements.endorsedMemberIds.join(', '),
-                    })}
-                  >
-                    {formatRulesEndorsedLabel(
-                      endorsements.endorsedCount,
-                      latestRules.members.length,
-                      endorsements.threshold,
-                      dict
-                    )}
-                  </span>
-                )}
+        {/* HEADER */}
+        <Paper component="header" withBorder radius="lg" p="md" shadow="sm">
+          <Group justify="space-between" align="center" wrap="wrap" gap="md">
+            <Stack gap={6}>
+              <Group gap="xs" wrap="wrap">
+                <ThemeIcon color="zcash" variant="light" size={34} radius="md">
+                  <ShieldIcon size={20} />
+                </ThemeIcon>
+                <Title order={1} size="h3">
+                  {t('brand.name')}
+                </Title>
                 {isDemoMode ? (
-                  <span className="demo-warning-tag">{t('committee.demoKeysTag')}</span>
+                  <Badge color="zcash" variant="light" size="sm">
+                    {t('header.testnetDemoPill')}
+                  </Badge>
                 ) : (
-                  <span className="pill pill-info">{t('committee.realKeysTag')}</span>
+                  <Badge color="blue" variant="light" size="sm">
+                    {t('header.testnetPill')}
+                  </Badge>
                 )}
-              </div>
-            </div>
-            {hasMixedDemoKey && (
-              <div className="callout callout-warn" role="alert">
-                <strong>{t('committee.mixedDemoKeyTitle')}</strong>
-                <p>{t('committee.mixedDemoKeyText')}</p>
-              </div>
-            )}
-            {verdict?.status === 'unreachable' && (
-              <div
-                className="callout callout-danger"
-                role="alert"
-                data-testid="unreachable-banner"
-              >
-                <strong>{t('committee.unreachableTitle')}</strong>
-                <p>
-                  {t('committee.unreachableText', {
-                    count: verdict.eligibleMembers.length,
-                    milestone: milestoneId,
-                    threshold: verdict.threshold,
-                  })}
-                </p>
-              </div>
-            )}
-            {activeRulesMismatch && activeEntry && (
-              <div
-                className="callout callout-warn"
-                role="alert"
-                data-testid="rules-mismatch-warning"
-              >
-                <strong>{t('committee.mismatchTitle')}</strong>
-                <p>
-                  {canEditCopy ? (
-                    <>
-                      {t('committee.mismatchTextBefore')}
-                      <strong>{t('action.editCopy')}</strong>
-                      {t('committee.mismatchTextAfter')}
-                    </>
-                  ) : (
-                    // R7-6: never recommend the disabled Edit a copy in terminal states.
-                    t('committee.mismatchTerminalText')
-                  )}
-                </p>
-                {canEditCopy && !editingCopy && verdict?.status !== 'unreachable' && (
-                  <div className="btn-row">
-                    <button
-                      type="button"
-                      className={`btn btn-sm ${primaryAction === 'edit-copy' ? 'btn-primary' : 'btn-secondary'}`}
-                      onClick={handleStartEditCopy}
+              </Group>
+              <Group gap="xs" wrap="wrap" className="zgg-meta-row">
+                <Group gap={6}>
+                  <Text size="xs" tt="uppercase" fw={700} c="dimmed">
+                    {t('header.grantLabel')}
+                  </Text>
+                  <code className="mono">{latestRules.grantId}</code>
+                </Group>
+                <Text c="dimmed" size="xs">
+                  ·
+                </Text>
+                <Group gap={6}>
+                  <Text size="xs" tt="uppercase" fw={700} c="dimmed">
+                    {t('header.milestoneLabel')}
+                  </Text>
+                  <code className="mono">{milestoneId}</code>
+                </Group>
+              </Group>
+            </Stack>
+
+            <Stack align="flex-end" gap="xs">
+              <Group gap="xs" wrap="wrap" justify="flex-end">
+                <LangSwitcher lang={lang} onSelect={setLang} ariaLabel={t('lang.switcherAria')} />
+                <ThemeToggle t={t} />
+                <Button
+                  type="button"
+                  color="red"
+                  variant="light"
+                  size="xs"
+                  onClick={() => {
+                    setConfirmNewGrant(false);
+                    setConfirmReset(true);
+                  }}
+                >
+                  {t('action.resetDemo')}
+                </Button>
+              </Group>
+              <Group gap="xs" wrap="wrap" justify="flex-end">
+                <Badge
+                  color={toneToColor(badge.tone)}
+                  variant="light"
+                  size="md"
+                  leftSection={<StatusToneIcon tone={badge.tone} />}
+                  data-testid="header-status"
+                >
+                  {badge.label}
+                </Badge>
+                {state?.claim?.demo && (
+                  <Badge color="yellow" variant="light" size="sm">
+                    {t('header.demoTxidPill')}
+                  </Badge>
+                )}
+              </Group>
+            </Stack>
+          </Group>
+        </Paper>
+
+        {/* EXPLICIT DEMO MODE BANNER */}
+        {isDemoMode && (
+          <Alert
+            color="zcash"
+            variant="light"
+            className="zgg-demo-banner"
+            role="status"
+            data-testid="demo-mode-banner"
+            icon={<AlertTriangleIcon size={18} />}
+            title={t('demo.banner.text')}
+          >
+            <Text size="sm">
+              {t('demo.banner.hintBefore')}
+              <strong>{t('action.startNewGrant')}</strong>
+              {t('demo.banner.hintAfter')}
+            </Text>
+          </Alert>
+        )}
+
+        {/* INTRO / HERO (COLLAPSIBLE AFTER FIRST VIEW) */}
+        <Card
+          component="section"
+          padding={introCollapsed ? 'sm' : 'lg'}
+          className={introCollapsed ? 'hero-collapsed' : 'zgg-hero-card'}
+          aria-label={t('hero.ariaLabel')}
+          data-testid="intro-hero"
+        >
+          {introCollapsed ? (
+            <Group justify="space-between" align="center" wrap="wrap" gap="sm">
+              <Group gap="xs" wrap="nowrap" style={{ flex: 1, minWidth: 0 }}>
+                <ThemeIcon color="zcash" variant="light" size="sm" radius="sm">
+                  <ShieldIcon size={14} />
+                </ThemeIcon>
+                <Text size="sm" c="dimmed">
+                  {t('hero.collapsedSummary')}
+                </Text>
+              </Group>
+              <Group gap="xs" wrap="wrap">
+                <Button
+                  type="button"
+                  variant="default"
+                  size="xs"
+                  leftSection={<PlayIcon size={13} />}
+                  data-testid="start-guided-demo-btn"
+                  onClick={handleStartGuidedDemo}
+                >
+                  {t('hero.startDemo')}
+                </Button>
+                <Button
+                  type="button"
+                  variant="default"
+                  size="xs"
+                  rightSection={<ChevronDownIcon size={14} />}
+                  data-testid="toggle-intro-btn"
+                  aria-expanded={false}
+                  onClick={() => handleToggleIntro(false)}
+                >
+                  {t('hero.showOverview')}
+                </Button>
+              </Group>
+            </Group>
+          ) : (
+            <Stack gap="md">
+              <Group justify="space-between" align="flex-start" wrap="wrap" gap="md">
+                <Stack gap={6} style={{ flex: 1, minWidth: 260 }}>
+                  <Group gap={6}>
+                    <ShieldIcon size={14} />
+                    <Text
+                      size="xs"
+                      fw={700}
+                      tt="uppercase"
+                      style={{ letterSpacing: '0.07em', color: 'var(--mantine-color-zcash-light-color)' }}
                     >
-                      {t('committee.editCopyBindButton')}
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
-            <div className="members-grid">
-              {latestRules.members.map((member) => {
-                const isRecused = recusedSet.has(member.id);
-                const shortName = memberShortName(member.name);
-                const demoFixture = isDemoMode ? DEMO_KEYS[member.id] : undefined;
-                const keyCheck = isDemoMode
-                  ? checkMemberDemoKeyMatch(member, demoFixture, dict)
-                  : { ok: false as const, reason: t('demoKey.hiddenOutside') };
-                const isKeyMismatch = Boolean(isDemoMode && demoFixture && !keyCheck.ok);
-                const hasEquivocated = Boolean(verdict?.equivocators.includes(member.id));
-                // R6-14 & R6-1: Disable DEMO sign button once member has a counted vote for this decision.
-                const hasCountedVote = countedMembersForActive.has(member.id);
-                const isSignDisabled = !canApprove || !keyCheck.ok || hasCountedVote;
-                const signTitle = hasCountedVote
-                  ? t('notice.alreadyVotedTitle', { name: shortName })
-                  : !keyCheck.ok
-                    ? keyCheck.reason
-                    : signDisabledReason ?? undefined;
-                const isSignPrimary =
-                  primaryAction === 'sign-vote' && !isSignDisabled && !isRecused;
+                      {t('hero.eyebrow')}
+                    </Text>
+                  </Group>
+                  <Title order={2} size="h3">
+                    {t('hero.headline')}
+                  </Title>
+                  <Text size="sm" c="dimmed" maw={760}>
+                    {t('hero.subline')}
+                  </Text>
+                </Stack>
+                <Button
+                  type="button"
+                  variant="default"
+                  size="xs"
+                  data-testid="toggle-intro-btn"
+                  aria-expanded={true}
+                  onClick={() => handleToggleIntro(true)}
+                >
+                  {t('hero.hideOverview')}
+                </Button>
+              </Group>
+
+              <Box className="zgg-hero-roles" aria-label={t('hero.ariaLabel')}>
+                <Paper withBorder radius="md" p="sm">
+                  <Group align="flex-start" gap="sm" wrap="nowrap">
+                    <ThemeIcon color="zcash" variant="light" size={36} radius="md">
+                      <CommitteeIcon size={19} />
+                    </ThemeIcon>
+                    <Stack gap={3} style={{ minWidth: 0 }}>
+                      <Text fw={700} size="sm">
+                        {t('hero.role1Title')}
+                      </Text>
+                      <Text size="xs" c="dimmed">
+                        {t('hero.role1Line')}
+                      </Text>
+                    </Stack>
+                  </Group>
+                </Paper>
+
+                <span className="zgg-hero-arrow" aria-hidden="true">
+                  <ArrowRightIcon size={18} />
+                </span>
+
+                <Paper withBorder radius="md" p="sm">
+                  <Group align="flex-start" gap="sm" wrap="nowrap">
+                    <ThemeIcon color="zcash" variant="light" size={36} radius="md">
+                      <TreasurerIcon size={19} />
+                    </ThemeIcon>
+                    <Stack gap={3} style={{ minWidth: 0 }}>
+                      <Text fw={700} size="sm">
+                        {t('hero.role2Title')}
+                      </Text>
+                      <Text size="xs" c="dimmed">
+                        {t('hero.role2Line')}
+                      </Text>
+                    </Stack>
+                  </Group>
+                </Paper>
+
+                <span className="zgg-hero-arrow" aria-hidden="true">
+                  <ArrowRightIcon size={18} />
+                </span>
+
+                <Paper withBorder radius="md" p="sm">
+                  <Group align="flex-start" gap="sm" wrap="nowrap">
+                    <ThemeIcon color="zcash" variant="light" size={36} radius="md">
+                      <AuditorIcon size={19} />
+                    </ThemeIcon>
+                    <Stack gap={3} style={{ minWidth: 0 }}>
+                      <Text fw={700} size="sm">
+                        {t('hero.role3Title')}
+                      </Text>
+                      <Text size="xs" c="dimmed">
+                        {t('hero.role3Line')}
+                      </Text>
+                    </Stack>
+                  </Group>
+                </Paper>
+              </Box>
+
+              <Group gap="sm">
+                <Button
+                  type="button"
+                  variant="filled"
+                  leftSection={<PlayIcon size={14} />}
+                  data-testid="start-guided-demo-btn"
+                  onClick={handleStartGuidedDemo}
+                >
+                  {t('hero.startDemo')}
+                </Button>
+              </Group>
+            </Stack>
+          )}
+        </Card>
+
+        {/* UX-1: PROGRESS STEPPER + NEXT-STEP GUIDANCE */}
+        <Card
+          component="section"
+          ref={guidedStartRef}
+          padding="md"
+          className={flowStepper.blockedReason ? 'zgg-stepper-blocked' : undefined}
+          aria-label={t('stepper.ariaLabel')}
+          data-testid="progress-stepper"
+        >
+          <Stack gap="sm">
+            <ol className="zgg-stepper-list">
+              {flowStepper.steps.map((step, idx) => {
+                const targetRole = getRoleForStep(step.id, state?.status);
+                const stepRoleTag =
+                  targetRole === 'committee'
+                    ? t('roles.stepTag.committee')
+                    : targetRole === 'treasurer'
+                      ? t('roles.stepTag.treasurer')
+                      : t('roles.stepTag.auditor');
                 return (
-                  <div
-                    key={member.id}
-                    className={`member-card ${isRecused ? 'member-recused' : ''} ${hasCountedVote ? 'member-endorsed' : ''}`}
+                  <li
+                    key={step.id}
+                    className={`zgg-step-item ${activeRole === targetRole ? 'step-in-active-role' : ''}`}
+                    data-testid={`step-${step.id}`}
+                    data-step-state={step.state}
+                    aria-current={step.state === 'current' ? 'step' : undefined}
                   >
-                    <div className="member-info">
-                      <div className="member-name-row">
-                        <strong>{member.name}</strong>
-                        {hasCountedVote && (
-                          <span className="pill pill-success">{t('committee.approvedPill')}</span>
+                    <UnstyledButton
+                      type="button"
+                      className="zgg-step-btn"
+                      onClick={() => setActiveRole(targetRole)}
+                    >
+                      <span className="zgg-step-indicator" aria-hidden="true">
+                        {step.state === 'done' ? '✓' : step.state === 'blocked' ? '✕' : idx + 1}
+                      </span>
+                      <Stack gap={2} style={{ minWidth: 0 }}>
+                        <Text
+                          size="10.5px"
+                          fw={700}
+                          tt="uppercase"
+                          style={{ letterSpacing: '0.05em', opacity: 0.85 }}
+                        >
+                          {stepRoleTag}
+                        </Text>
+                        <Text size="xs" fw={700} lh={1.25} style={{ overflowWrap: 'anywhere' }}>
+                          {step.label}
+                        </Text>
+                        {step.detail && (
+                          <Text size="11.5px" lh={1.25} style={{ opacity: 0.9, overflowWrap: 'anywhere' }}>
+                            {step.detail}
+                          </Text>
                         )}
-                        {isRecused && (
-                          <span className="pill pill-warn">
-                            {t('committee.recusedPill', { milestone: milestoneId })}
-                          </span>
-                        )}
-                        {isKeyMismatch && (
-                          <span
-                            className="pill pill-warn"
-                            data-testid={`key-mismatch-${member.id}`}
-                            title={keyCheck.ok ? undefined : keyCheck.reason}
-                          >
-                            {t('committee.demoKeyMismatchPill')}
-                          </span>
-                        )}
-                        {hasEquivocated && (
-                          <span className="pill pill-danger">{t('committee.equivocationPill')}</span>
-                        )}
-                      </div>
-                      {isKeyMismatch && !keyCheck.ok && (
-                        <div className="muted">{keyCheck.reason}</div>
-                      )}
-                    </div>
-                    {isDemoMode && (
-                      <button
-                        type="button"
-                        className={`btn btn-sm ${isSignPrimary ? 'btn-primary' : 'btn-secondary'}`}
-                        data-testid={`demo-sign-${member.id}`}
-                        disabled={isSignDisabled}
-                        title={signTitle}
-                        onClick={() => handleSign(member.id)}
-                      >
-                        {t('action.signAs', { name: shortName })}
-                      </button>
-                    )}
-                  </div>
+                      </Stack>
+                    </UnstyledButton>
+                  </li>
                 );
               })}
-            </div>
-            {signDisabledReason && (
-              <p className="disabled-hint" data-testid="sign-disabled-reason">
-                {signDisabledReason}
-              </p>
-            )}
-          </div>
+            </ol>
 
-          {/* Decision version selector + New decision (when empty) + details + Edit a copy */}
-          <div className="subblock">
-            <div className="subblock-head">
-              <h3>
-                {needsFirstDecision
-                  ? t('committee.newDecisionHeading')
-                  : t('committee.decisionUnderReview')}
-              </h3>
-              <div className="btn-row">
-                {isViewingModified && originalEntry && (
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => {
-                      handleSelectVersion(originalEntry.hash);
-                    }}
-                  >
-                    {t('committee.backToOriginal')}
-                  </button>
-                )}
-                {!needsFirstDecision && !editingCopy && (
-                  <button
-                    type="button"
-                    className={`btn btn-sm ${primaryAction === 'edit-copy' ? 'btn-primary' : 'btn-secondary'}`}
-                    disabled={!canEditCopy}
-                    title={editCopyDisabledReason ?? t('committee.editCopyTitle')}
-                    onClick={handleStartEditCopy}
-                  >
-                    {t('action.editCopy')}
-                  </button>
-                )}
-              </div>
-            </div>
-            {!needsFirstDecision && !editingCopy && editCopyDisabledReason && (
-              <p className="disabled-hint" data-testid="edit-copy-disabled-reason">
-                {editCopyDisabledReason}
-              </p>
-            )}
-            {!needsFirstDecision && (
-              <p className="muted">{t('committee.decisionHelper')}</p>
-            )}
-
-            {needsFirstDecision && (
-              <form
-                className="edit-form"
-                onSubmit={handleCreateFirstDecision}
-                data-testid="new-decision-form"
+            {flowStepper.blockedReason && (
+              <Alert
+                color="red"
+                variant="light"
+                role="alert"
+                icon={<XCircleIcon size={16} />}
+                data-testid="stepper-blocked-reason"
               >
-                <div className="edit-form-head">
-                  <strong>{t('newDecision.title', { grant: latestRules.grantId })}</strong>
-                  <span className="pill pill-info">{t('newDecision.testnetUaPill')}</span>
-                </div>
-                <p className="muted">
-                  {t('newDecision.introBefore')}
-                  <strong>{t('action.editCopy')}</strong>
-                  {t('newDecision.introAfter')}
-                </p>
-
-                <div className="field-row">
-                  <label className="field">
-                    <span>{t('newDecision.milestoneLabel')}</span>
-                    <input
-                      type="text"
-                      className="input mono"
-                      value={newDecisionMilestoneId}
-                      onChange={(e) => {
-                        const value = e.target.value;
-                        setNewDecisionMilestoneId(value);
-                        // R6-11: persist the draft so it survives reloads until the first decision.
-                        if (needsFirstDecision && currentRulesHash) {
-                          saveMilestoneDraft(currentRulesHash, value);
-                        }
-                      }}
-                      required
-                    />
-                  </label>
-
-                  <label className="field">
-                    <span>{t('newDecision.amountLabel')}</span>
-                    <input
-                      type="text"
-                      className="input mono"
-                      placeholder={t('newDecision.amountPlaceholder')}
-                      value={newDecisionAmountTaz}
-                      onChange={(e) => setNewDecisionAmountTaz(e.target.value)}
-                      required
-                    />
-                    {newDecisionTazPreview && !newDecisionTazPreview.ok && (
-                      <span className="field-error">
-                        {formatTazError(newDecisionTazPreview.error, dict).message}
-                      </span>
-                    )}
-                  </label>
-                </div>
-
-                <label className="field">
-                  <span>{t('newDecision.recipientLabel')}</span>
-                  <input
-                    type="text"
-                    className="input mono"
-                    placeholder={t('newDecision.recipientPlaceholder')}
-                    value={newDecisionRecipient}
-                    onChange={(e) => setNewDecisionRecipient(e.target.value)}
-                    required
-                  />
-                </label>
-
-                <label className="field">
-                  <span className={newDecisionMemoBytes > MAX_MEMO_BYTES ? 'field-error' : undefined}>
-                    {t('newDecision.memoLabel', { bytes: newDecisionMemoBytes, max: MAX_MEMO_BYTES })}
-                  </span>
-                  <input
-                    type="text"
-                    className="input"
-                    placeholder={t('newDecision.memoPlaceholder')}
-                    value={newDecisionMemo}
-                    onChange={(e) => setNewDecisionMemo(e.target.value)}
-                  />
-                </label>
-
-                {newDecisionMemoPii.hasWarning && newDecisionMemoPii.message && (
-                  <div
-                    className="callout callout-warn"
-                    role="status"
-                    data-testid="new-decision-pii-warning"
-                  >
-                    <strong>{t('newDecision.piiTitle')}</strong>
-                    <p>{newDecisionMemoPii.message}</p>
-                  </div>
-                )}
-
-                {newDecisionErrors.length > 0 && (
-                  <div className="inline-error" role="alert" data-testid="new-decision-errors">
-                    {newDecisionErrors.map((err, i) => (
-                      <div key={i} className="readable-error-item">
-                        <div>{err.message}</div>
-                        <div className="error-tech mono">{err.technical}</div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                <div className="btn-row">
-                  <button
-                    type="submit"
-                    className={`btn btn-sm ${primaryAction === 'add-first-decision' ? 'btn-primary' : 'btn-secondary'}`}
-                    data-testid="create-first-decision-submit"
-                  >
-                    {t('newDecision.submit')}
-                  </button>
-                </div>
-              </form>
+                <Text size="sm">
+                  <strong>{t('stepper.blockedPrefix')}</strong> {flowStepper.blockedReason}
+                </Text>
+              </Alert>
             )}
 
-            {/* Version pills & per-version tallies */}
-            {decisionEntries.length > 0 && (
-              <div className="version-tabs" role="tablist" aria-label={t('tabs.ariaLabel')}>
-                {decisionEntries.map((entry) => {
-                  const tally = tallyByHash.get(entry.hash);
-                  const count = tally?.counted ?? 0;
-                  const isSelected = activeEntry?.hash === entry.hash;
-                  const isApproved = verdict?.approvedHash === entry.hash;
-                  const isStaleRules = Boolean(
-                    currentRulesHash && entry.decision.rulesHash !== currentRulesHash
-                  );
-                  const label =
-                    entry.index === 0
-                      ? t('committee.originalLabel')
-                      : t('committee.modifiedCopyLabel', { index: entry.index });
-                  return (
-                    <button
-                      key={entry.hash}
-                      type="button"
-                      role="tab"
-                      aria-selected={isSelected}
-                      className={`version-tab ${isSelected ? 'active' : ''}`}
-                      onClick={() => {
-                        handleSelectVersion(entry.hash);
-                      }}
-                    >
-                      <span className="version-tab-title">{label}</span>
-                      <span className={`tally-chip ${isApproved ? 'tally-approved' : ''}`}>
-                        {t('committee.tallyChip', { count, threshold: latestRules.threshold })}
-                      </span>
-                      {isApproved && (
-                        <span className="pill pill-success">{t('committee.approvedPill')}</span>
-                      )}
-                      {isStaleRules && (
-                        <span className="pill pill-warn">{t('committee.oldRulesPill')}</span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
+            {flowStepper.equivocationNote && (
+              <Alert
+                color="yellow"
+                variant="light"
+                role="status"
+                icon={<AlertTriangleIcon size={16} />}
+              >
+                <Text size="sm" component="span" data-testid="equivocation-note">
+                  {flowStepper.equivocationNote}
+                </Text>
+              </Alert>
             )}
 
-            {/* Edit a copy inline form (strictly gated on canEditCopy) */}
-            {editingCopy && canEditCopy && (
-              <form className="edit-form" onSubmit={handleSaveCopy}>
-                <div className="edit-form-head">
-                  <div>
-                    <strong>{t('editCopy.title')}</strong>
-                    {editCopySource && (
-                      <span
-                        className="pill pill-info edit-copy-source"
-                        data-testid="edit-copy-source"
+            <Paper withBorder radius="sm" p="xs" px="sm" className="zgg-next-step-bar">
+              <Group justify="space-between" align="center" wrap="wrap" gap="sm">
+                <Text size="sm" fw={600} data-testid="next-step-guidance" style={{ flex: 1, minWidth: 200 }}>
+                  {flowStepper.nextStepText}
+                </Text>
+                {activeRole !== recommendedRole && (
+                  <Button
+                    type="button"
+                    variant="filled"
+                    size="xs"
+                    rightSection={<ArrowRightIcon size={14} />}
+                    data-testid="jump-to-next-role"
+                    onClick={() => setActiveRole(recommendedRole)}
+                  >
+                    {t('roles.jumpToRole', { role: roleLabelByTab[recommendedRole] })}
+                  </Button>
+                )}
+              </Group>
+            </Paper>
+          </Stack>
+        </Card>
+
+        {/* START A NEW GRANT WIZARD CARD */}
+        {creatingGrant && (
+          <Card
+            component="section"
+            padding="lg"
+            aria-labelledby="sec-new-grant"
+            data-testid="new-grant-card"
+          >
+            <Stack gap="md">
+              <Group justify="space-between" align="flex-start" wrap="wrap">
+                <Stack gap={2}>
+                  <Text size="xs" fw={700} tt="uppercase" c="dimmed">
+                    {t('wizard.kicker')}
+                  </Text>
+                  <Title order={2} size="h3" id="sec-new-grant">
+                    {t('wizard.title')}
+                  </Title>
+                </Stack>
+                <Button
+                  type="button"
+                  variant="default"
+                  size="xs"
+                  onClick={() => {
+                    setCreatingGrant(false);
+                    setGrantFormErrors([]);
+                  }}
+                >
+                  {t('common.cancel')}
+                </Button>
+              </Group>
+
+              <Alert
+                color="yellow"
+                variant="light"
+                icon={<AlertTriangleIcon size={16} />}
+                title={t('wizard.calloutTitle')}
+              >
+                <Stack gap="xs">
+                  <Text size="sm">
+                    {t('wizard.calloutTextBefore')}
+                    <code className="mono">rules-fixed</code>
+                    {t('wizard.calloutTextMid')}
+                    <code className="mono">{STORAGE_KEY}</code>
+                    {t('wizard.calloutTextAfter')}
+                    <code className="mono">bundle.json</code>
+                    {t('wizard.calloutTextEnd')}
+                  </Text>
+                  <Group gap="xs">
+                    <Button type="button" variant="default" size="xs" onClick={handleExportBundle}>
+                      {t('wizard.exportFirstButton')}
+                    </Button>
+                  </Group>
+                </Stack>
+              </Alert>
+
+              <form onSubmit={handleCreateNewGrant} data-testid="new-grant-form">
+                <Stack gap="md">
+                  <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="sm">
+                    <TextInput
+                      label={t('wizard.grantIdLabel')}
+                      placeholder={t('wizard.grantIdPlaceholder')}
+                      classNames={{ input: 'mono' }}
+                      value={grantIdInput}
+                      onChange={(e) => setGrantIdInput(e.currentTarget.value)}
+                      required
+                    />
+                    <TextInput
+                      label={t('wizard.milestoneLabel')}
+                      placeholder={t('wizard.milestonePlaceholder')}
+                      classNames={{ input: 'mono' }}
+                      value={grantMilestoneIdInput}
+                      onChange={(e) => setGrantMilestoneIdInput(e.currentTarget.value)}
+                      required
+                    />
+                    <TextInput
+                      type="number"
+                      label={t('wizard.thresholdLabel', { max: grantMembers.length })}
+                      classNames={{ input: 'mono' }}
+                      min={1}
+                      max={grantMembers.length}
+                      step={1}
+                      value={grantThresholdInput}
+                      onChange={(e) => setGrantThresholdInput(e.currentTarget.value)}
+                      required
+                    />
+                  </SimpleGrid>
+
+                  <Divider />
+
+                  <Stack gap="xs">
+                    <Group justify="space-between" align="center" wrap="wrap">
+                      <Title order={3} size="h5">
+                        {t('wizard.membersHeading', {
+                          count: grantMembers.length,
+                          min: MIN_GRANT_MEMBERS,
+                          max: MAX_GRANT_MEMBERS,
+                        })}
+                      </Title>
+                      <Button
+                        type="button"
+                        variant="default"
+                        size="xs"
+                        disabled={grantMembers.length >= MAX_GRANT_MEMBERS}
+                        onClick={handleAddGrantMemberRow}
                       >
-                        {t('editCopy.sourceLabel', { label: editCopySource.label })} ·{' '}
-                        {shortHash(editCopySource.hash)}
-                      </span>
+                        {t('wizard.addMember')}
+                      </Button>
+                    </Group>
+                    <Text size="xs" c="dimmed">
+                      {t('wizard.membersHintBefore')}
+                      <code className="mono">zgg keygen &lt;memberId&gt;</code>
+                      {t('wizard.membersHintAfter')}
+                    </Text>
+                    <Stack gap="xs">
+                      {grantMembers.map((row, idx) => (
+                        <Paper key={idx} withBorder p="xs" radius="sm">
+                          <Group align="flex-end" gap="xs" wrap="wrap">
+                            <TextInput
+                              size="xs"
+                              style={{ flex: '1 1 120px' }}
+                              label={t('wizard.memberId')}
+                              placeholder={t('wizard.memberIdPlaceholder', { index: idx + 1 })}
+                              classNames={{ input: 'mono' }}
+                              value={row.id}
+                              onChange={(e) => handleUpdateGrantMember(idx, 'id', e.currentTarget.value)}
+                              required
+                            />
+                            <TextInput
+                              size="xs"
+                              style={{ flex: '1 1 160px' }}
+                              label={t('wizard.displayName')}
+                              placeholder={t('wizard.displayNamePlaceholder')}
+                              value={row.name}
+                              onChange={(e) =>
+                                handleUpdateGrantMember(idx, 'name', e.currentTarget.value)
+                              }
+                              required
+                            />
+                            <TextInput
+                              size="xs"
+                              style={{ flex: '2 1 260px' }}
+                              label={t('wizard.pubkeyLabel')}
+                              placeholder={t('wizard.pubkeyPlaceholder')}
+                              classNames={{ input: 'mono' }}
+                              value={row.pubkey}
+                              onChange={(e) =>
+                                handleUpdateGrantMember(idx, 'pubkey', e.currentTarget.value)
+                              }
+                              required
+                            />
+                            <Button
+                              type="button"
+                              color="red"
+                              variant="light"
+                              size="xs"
+                              disabled={grantMembers.length <= MIN_GRANT_MEMBERS}
+                              onClick={() => handleRemoveGrantMemberRow(idx)}
+                            >
+                              {t('common.remove')}
+                            </Button>
+                          </Group>
+                        </Paper>
+                      ))}
+                    </Stack>
+                  </Stack>
+
+                  <Divider />
+
+                  <Stack gap="xs">
+                    <Group justify="space-between" align="center" wrap="wrap">
+                      <Title order={3} size="h5">
+                        {t('wizard.recusalsHeading')}
+                      </Title>
+                      <Button
+                        type="button"
+                        variant="default"
+                        size="xs"
+                        onClick={handleAddGrantRecusalRow}
+                      >
+                        {t('wizard.addRecusal')}
+                      </Button>
+                    </Group>
+                    {grantRecusals.length === 0 ? (
+                      <Text size="xs" c="dimmed">
+                        {t('wizard.noRecusals')}
+                      </Text>
+                    ) : (
+                      <Stack gap="xs">
+                        {grantRecusals.map((rec, idx) => {
+                          const memberIds = grantMembers
+                            .map((m) => m.id.trim())
+                            .filter((id) => id.length > 0);
+                          return (
+                            <Paper key={idx} withBorder p="xs" radius="sm">
+                              <Group align="flex-end" gap="xs" wrap="wrap">
+                                <TextInput
+                                  size="xs"
+                                  style={{ flex: '1 1 140px' }}
+                                  label={t('newDecision.milestoneLabel')}
+                                  placeholder={grantMilestoneIdInput.trim() || 'm1'}
+                                  classNames={{ input: 'mono' }}
+                                  value={rec.milestoneId}
+                                  onChange={(e) =>
+                                    handleUpdateGrantRecusal(idx, 'milestoneId', e.currentTarget.value)
+                                  }
+                                  required
+                                />
+                                {memberIds.length > 0 ? (
+                                  <NativeSelect
+                                    size="xs"
+                                    style={{ flex: '1 1 180px' }}
+                                    label={t('wizard.recusedMemberLabel')}
+                                    classNames={{ input: 'mono' }}
+                                    value={rec.memberId}
+                                    onChange={(e) =>
+                                      handleUpdateGrantRecusal(idx, 'memberId', e.currentTarget.value)
+                                    }
+                                    data={[
+                                      { value: '', label: t('wizard.selectMemberOption') },
+                                      ...memberIds.map((id) => ({ value: id, label: id })),
+                                    ]}
+                                  />
+                                ) : (
+                                  <TextInput
+                                    size="xs"
+                                    style={{ flex: '1 1 180px' }}
+                                    label={t('wizard.recusedMemberLabel')}
+                                    placeholder={t('wizard.enterMemberIdsPlaceholder')}
+                                    classNames={{ input: 'mono' }}
+                                    value={rec.memberId}
+                                    onChange={(e) =>
+                                      handleUpdateGrantRecusal(idx, 'memberId', e.currentTarget.value)
+                                    }
+                                  />
+                                )}
+                                <Button
+                                  type="button"
+                                  color="red"
+                                  variant="light"
+                                  size="xs"
+                                  onClick={() => handleRemoveGrantRecusalRow(idx)}
+                                >
+                                  {t('common.remove')}
+                                </Button>
+                              </Group>
+                            </Paper>
+                          );
+                        })}
+                      </Stack>
                     )}
-                  </div>
-                  {isDemoMode && (
-                    <button
-                      type="button"
-                      className="btn-tiny"
-                      onClick={() => setDraftRecipient(DEMO_TAMPERED_DECISION.recipient)}
+                  </Stack>
+
+                  {grantFormErrors.length > 0 && (
+                    <Alert
+                      color="red"
+                      variant="light"
+                      role="alert"
+                      data-testid="new-grant-errors"
                     >
-                      {t('editCopy.fillAltButton')}
-                    </button>
+                      <Stack gap={4}>
+                        {grantFormErrors.map((err, i) => (
+                          <Text key={i} size="sm">
+                            {err}
+                          </Text>
+                        ))}
+                      </Stack>
+                    </Alert>
                   )}
-                </div>
-                {editCopySource &&
-                  currentRulesHash &&
-                  editCopySource.decision.rulesHash !== currentRulesHash && (
-                    <p className="muted">{t('editCopy.bindNote')}</p>
-                  )}
 
-                <label className="field">
-                  <span>{t('editCopy.recipientLabel')}</span>
-                  <input
-                    type="text"
-                    className="input mono"
-                    value={draftRecipient}
-                    onChange={(e) => setDraftRecipient(e.target.value)}
-                    required
-                  />
-                </label>
-
-                <div className="field-row">
-                  <label className="field">
-                    <span>{t('editCopy.amountLabel')}</span>
-                    <input
-                      type="text"
-                      className="input mono"
-                      placeholder={t('newDecision.amountPlaceholder')}
-                      value={draftAmountTaz}
-                      onChange={(e) => setDraftAmountTaz(e.target.value)}
-                      required
-                    />
-                    {draftAmountTazPreview && !draftAmountTazPreview.ok && (
-                      <span className="field-error">
-                        {formatTazError(draftAmountTazPreview.error, dict).message}
-                      </span>
-                    )}
-                  </label>
-
-                  <label className="field">
-                    <span className={draftMemoBytes > MAX_MEMO_BYTES ? 'field-error' : undefined}>
-                      {t('newDecision.memoLabel', { bytes: draftMemoBytes, max: MAX_MEMO_BYTES })}
-                    </span>
-                    <input
-                      type="text"
-                      className="input"
-                      value={draftMemo}
-                      onChange={(e) => setDraftMemo(e.target.value)}
-                    />
-                  </label>
-                </div>
-
-                {draftMemoPii.hasWarning && draftMemoPii.message && (
-                  <div
-                    className="callout callout-warn"
-                    role="status"
-                    data-testid="memo-pii-warning"
-                  >
-                    <strong>{t('newDecision.piiTitle')}</strong>
-                    <p>{draftMemoPii.message}</p>
-                  </div>
-                )}
-
-                {editErrors.length > 0 && (
-                  <div className="inline-error" role="alert" data-testid="edit-copy-errors">
-                    {editErrors.map((err, i) => (
-                      <div key={i} className="readable-error-item">
-                        <div>{err.message}</div>
-                        <div className="error-tech mono">{err.technical}</div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                <div className="btn-row">
-                  <button type="submit" className="btn btn-primary btn-sm">
-                    {t('editCopy.submit')}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => {
-                      setEditingCopy(false);
-                      setEditErrors([]);
-                    }}
-                  >
-                    {t('common.cancel')}
-                  </button>
-                </div>
-              </form>
-            )}
-
-            {/* Selected decision fields (plain language visible; hashes & raw JSON collapsed) */}
-            {activeEntry && (
-              <>
-                <dl className="kv-grid">
-                  <div className="kv-row">
-                    <dt>{t('decision.amount')}</dt>
-                    <dd>
-                      <strong>{formatTaz(activeEntry.decision.amountZat)}</strong>{' '}
-                      <span className="muted">({t('decision.testnetNote')})</span>
-                    </dd>
-                  </div>
-                  <div className="kv-row">
-                    <dt>{t('decision.recipient')}</dt>
-                    <dd className="mono break-all">{activeEntry.decision.recipient}</dd>
-                  </div>
-                  <div className="kv-row">
-                    <dt>{t('decision.memo')}</dt>
-                    <dd>{activeEntry.decision.memo}</dd>
-                  </div>
-                  <div className="kv-row">
-                    <dt>{t('decision.votes')}</dt>
-                    <dd>
-                      <strong>
-                        {t('decision.votesCount', {
-                          count: tallyByHash.get(activeEntry.hash)?.counted ?? 0,
-                          threshold: latestRules.threshold,
-                        })}{' '}
-                      </strong>
-                    </dd>
-                  </div>
-                </dl>
-
-                <details className="tech-details" data-testid="decision-technical-details">
-                  <summary>{t('common.technicalDetails')}</summary>
-                  <div className="tech-details-body">
-                    <dl className="kv-grid tech-kv">
-                      <div className="kv-row">
-                        <dt>amountZat</dt>
-                        <dd className="mono">{activeEntry.decision.amountZat} zat</dd>
-                      </div>
-                      <div className="kv-row">
-                        <dt>decisionHash</dt>
-                        <dd className="mono break-all">
-                          {activeEntry.hash}{' '}
-                          <button
-                            type="button"
-                            className="btn-tiny"
-                            onClick={() => copyText(activeEntry.hash, 'decisionHash')}
-                          >
-                            {copiedKey === 'decisionHash' ? t('common.copied') : t('common.copy')}
-                          </button>
-                        </dd>
-                      </div>
-                      <div className="kv-row">
-                        <dt>{t('decision.boundRulesHash')}</dt>
-                        <dd className="mono break-all">
-                          {activeEntry.decision.rulesHash || '—'}{' '}
-                          {activeEntry.decision.rulesHash && (
-                            <button
-                              type="button"
-                              className="btn-tiny"
-                              onClick={() => copyText(activeEntry.decision.rulesHash, 'boundRulesHash')}
-                            >
-                              {copiedKey === 'boundRulesHash' ? t('common.copied') : t('common.copy')}
-                            </button>
-                          )}
-                        </dd>
-                      </div>
-                      <div className="kv-row">
-                        <dt>{t('decision.currentRulesHash')}</dt>
-                        <dd className="mono break-all">
-                          {currentRulesHash || '—'}{' '}
-                          {currentRulesHash && (
-                            <button
-                              type="button"
-                              className="btn-tiny"
-                              onClick={() => copyText(currentRulesHash, 'currentRulesHash')}
-                            >
-                              {copiedKey === 'currentRulesHash' ? t('common.copied') : t('common.copy')}
-                            </button>
-                          )}
-                        </dd>
-                      </div>
-                      {activeRulesMismatch && (
-                        <p className="muted" data-testid="bound-rules-mismatch-note">
-                          {t('decision.rulesHashMismatchNote')}
-                        </p>
-                      )}
-                      <div className="kv-row">
-                        <dt>{t('decision.memberKeys')}</dt>
-                        <dd className="mono break-all">
-                          {latestRules.members.map((m) => (
-                            <div key={m.id}>
-                              {m.id}: {m.pubkey}
-                            </div>
-                          ))}
-                        </dd>
-                      </div>
-                    </dl>
-                    <pre className="json-preview mono">
-                      {JSON.stringify(activeEntry.decision, null, 2)}
-                    </pre>
-                  </div>
-                </details>
-              </>
-            )}
-
-            {/* Diff vs original when viewing modified copy */}
-            {isViewingModified && activeEntry && (
-              <div className="diff-panel">
-                <div className="diff-head">
-                  <strong>
-                    {t('committee.diffTitle', {
-                      count: tallyByHash.get(activeEntry.hash)?.counted ?? 0,
-                      threshold: latestRules.threshold,
-                    })}
-                  </strong>
-                  <span className="muted">{t('committee.diffNote')}</span>
-                </div>
-                <table className="data-table diff-table">
-                  <thead>
-                    <tr>
-                      <th>{t('committee.diffField')}</th>
-                      <th>{t('committee.diffBefore')}</th>
-                      <th>{t('committee.diffAfter')}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {activeDiffs.map((diff) => {
-                      const beforeVal =
-                        diff.field === 'amountZat' ? formatTaz(diff.before) : diff.before;
-                      const afterVal =
-                        diff.field === 'amountZat' ? formatTaz(diff.after) : diff.after;
-                      return (
-                        <tr key={diff.field}>
-                          <td>
-                            <code className="mono field-badge">{diff.field}</code>
-                          </td>
-                          <td className="mono break-all diff-before">{beforeVal}</td>
-                          <td className="mono break-all diff-after">{afterVal}</td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-
-          {/* Votes table */}
-          <div className="subblock">
-            <div className="subblock-head">
-              <h3>{t('committee.votesHeading')}</h3>
-              <span className="muted">
-                {t('committee.eligibleCount', {
-                  milestone: milestoneId,
-                  count: verdict?.eligibleMembers.length ?? 0,
-                  total: latestRules.members.length,
-                })}
-              </span>
-            </div>
-            {approvalPeriodCounts.earlierPeriodApprovals > 0 && (
-              <p className="muted" data-testid="earlier-period-votes">
-                {t('committee.earlierVotesBefore')}
-                <strong>
-                  {t('committee.earlierVotesStrong', {
-                    count: approvalPeriodCounts.earlierPeriodApprovals,
-                    word: t('common.voteWord', { count: approvalPeriodCounts.earlierPeriodApprovals }),
-                  })}
-                </strong>{' '}
-                {t('committee.earlierVotesAfter')}
-              </p>
-            )}
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>{t('committee.tableNo')}</th>
-                  <th>{t('committee.tableMember')}</th>
-                  <th>{t('committee.tableDecision')}</th>
-                  <th>{t('committee.tableStatus')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {classifiedApprovals.activeVotes.length === 0 ? (
-                  <tr>
-                    <td colSpan={4} className="empty-cell">
-                      {classifiedApprovals.excludedRecords.length > 0
-                        ? t('committee.votesEmptyExcluded')
-                        : approvalPeriodCounts.earlierPeriodApprovals > 0
-                          ? t('committee.votesEmptyEarlier', {
-                              count: approvalPeriodCounts.earlierPeriodApprovals,
-                            })
-                          : isDemoMode
-                            ? t('committee.votesEmptyDemo')
-                            : t('committee.votesEmpty', {
-                                actionA: t('action.signWithMyKey'),
-                                actionB: t('action.addExternalSignature'),
-                              })}
-                    </td>
-                  </tr>
-                ) : (
-                  classifiedApprovals.activeVotes.map((vote) => {
-                    const decIdx = decisionEntries.findIndex((d) => d.hash === vote.decisionHash);
-                    const decLabel =
-                      decIdx === 0
-                        ? t('committee.originalLabel')
-                        : decIdx > 0
-                          ? t('committee.copyLabel', { index: decIdx })
-                          : t('committee.unknownLabel');
-                    return (
-                      <tr key={vote.index}>
-                        <td className="mono">{vote.index + 1}</td>
-                        <td>{memberNameById.get(vote.memberId) ?? vote.memberId}</td>
-                        <td>{decLabel}</td>
-                        <td>
-                          <span className={`vote-pill vote-${vote.status}`}>
-                            {voteStatusLabel(vote.status, t)}
-                          </span>
-                          {vote.equivocation && (
-                            <span className="pill pill-danger ml-xs">
-                              {t('committee.equivocationPill')}
-                            </span>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-
-            {/* R6-1: Show premature, rejected, and other uncounted/excluded records separately with reason */}
-            {classifiedApprovals.excludedRecords.length > 0 && (
-              <div
-                className="callout callout-warn excluded-votes-box"
-                data-testid="excluded-votes-section"
-              >
-                <strong>
-                  {t('committee.excludedTitle', {
-                    count: classifiedApprovals.excludedRecords.length,
-                  })}
-                </strong>
-                <p>{t('committee.excludedExplain')}</p>
-                <ul className="excluded-list">
-                  {classifiedApprovals.excludedRecords.map((rec) => (
-                    <li key={`${rec.seq}-${rec.memberId}`}>
-                      <strong>{memberNameById.get(rec.memberId) ?? rec.memberId}</strong>{' '}
-                      {t('committee.excludedEntry', { seq: rec.seq })}
-                      <code className="mono">{rec.kind}</code>
-                      {t('committee.excludedEntryClose')}
-                      {rec.reason}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-          </div>
-
-          {/* Declare recusal (fixes new rules) — stays in Committee panel */}
-          <div className="subblock committee-recusal-block">
-            <details className="action-disclosure">
-              <summary className="action-disclosure-summary">
-                <span>{t('advanced.declareRecusal')}</span>
-                <span className="muted">{t('advanced.recusalMilestone', { milestone: milestoneId })}</span>
-              </summary>
-              <form
-                className="panel-form"
-                onSubmit={handleDeclareRecusal}
-                data-testid="declare-recusal-form"
-              >
-                <p className="muted">
-                  {t('advanced.recusalHintBefore')}
-                  <strong>{t('action.editCopy')}</strong>
-                  {t('advanced.recusalHintAfter')}
-                </p>
-
-                <div className="recusal-row">
-                  <label className="field">
-                    <span>{t('advanced.memberSelect')}</span>
-                    <select
-                      className="input"
-                      data-testid="recusal-member-select"
-                      value={effectiveRecusalMemberId}
-                      disabled={!recusalGate.ok}
-                      onChange={(e) => {
-                        setRecusalMemberId(e.target.value);
-                        if (recusalError) setRecusalError(null);
+                  <Group gap="xs">
+                    <Button type="submit" variant="filled" data-testid="create-grant-submit">
+                      {t('wizard.submit')}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="default"
+                      onClick={() => {
+                        setCreatingGrant(false);
+                        setGrantFormErrors([]);
                       }}
                     >
-                      {latestRules.members.map((m) => {
-                        const alreadyRecused = recusedSet.has(m.id);
+                      {t('common.cancel')}
+                    </Button>
+                  </Group>
+                </Stack>
+              </form>
+            </Stack>
+          </Card>
+        )}
+
+        {/* RED SEMANTIC ERROR BANNER */}
+        {hasSemanticErrors && (
+          <Alert
+            color="red"
+            variant="light"
+            role="alert"
+            icon={<XCircleIcon size={18} />}
+            title={t('errors.semanticTitle')}
+          >
+            <Stack component="ul" gap={4} m={0} pl="md">
+              {journalVerify.errors.map((err, i) => (
+                <li key={i}>
+                  <Text size="sm">{err}</Text>
+                </li>
+              ))}
+            </Stack>
+          </Alert>
+        )}
+
+        {/* TRANSIENT NOTICE */}
+        {notice && (
+          <Alert
+            color={toneToColor(notice.tone)}
+            variant="light"
+            role="status"
+            withCloseButton
+            closeButtonLabel={t('common.dismiss')}
+            onClose={() => setNotice(null)}
+            data-testid="app-notice"
+          >
+            <Stack gap={3}>
+              <Text size="sm">{notice.text}</Text>
+              {notice.technical && (
+                <Text size="xs" c="dimmed" className="mono break-all" data-testid="app-notice-technical">
+                  {notice.technical}
+                </Text>
+              )}
+            </Stack>
+          </Alert>
+        )}
+
+        {/* ROLE TABS + THREE MOUNTED ROLE PANELS */}
+        <Tabs
+          value={activeRole}
+          onChange={(val) => {
+            if (val === 'committee' || val === 'treasurer' || val === 'auditor') {
+              setActiveRole(val);
+            }
+          }}
+          keepMounted
+          keepMountedMode="display-none"
+          variant="unstyled"
+        >
+          <Tabs.List
+            className="zgg-role-tabs-list"
+            aria-label={t('roles.tablistAria')}
+            data-testid="role-tabs"
+          >
+            {(
+              [
+                {
+                  id: 'committee' as const,
+                  title: t('roles.committee.title'),
+                  subtitle: t('roles.committee.subtitle'),
+                  icon: <CommitteeIcon size={18} />,
+                },
+                {
+                  id: 'treasurer' as const,
+                  title: t('roles.treasurer.title'),
+                  subtitle: t('roles.treasurer.subtitle'),
+                  icon: <TreasurerIcon size={18} />,
+                },
+                {
+                  id: 'auditor' as const,
+                  title: t('roles.auditor.title'),
+                  subtitle: t('roles.auditor.subtitle'),
+                  icon: <AuditorIcon size={18} />,
+                },
+              ] as const
+            ).map((tab) => {
+              const isNext = recommendedRole === tab.id;
+              return (
+                <Tabs.Tab
+                  key={tab.id}
+                  value={tab.id}
+                  id={`tab-${tab.id}`}
+                  data-testid={`role-tab-${tab.id}`}
+                  className="zgg-role-tab"
+                >
+                  <Group align="flex-start" gap="sm" wrap="nowrap">
+                    <ThemeIcon
+                      color={activeRole === tab.id ? 'zcash' : 'gray'}
+                      variant="light"
+                      size={36}
+                      radius="md"
+                    >
+                      {tab.icon}
+                    </ThemeIcon>
+                    <Stack gap={2} style={{ minWidth: 0 }}>
+                      <Group gap={6} wrap="wrap">
+                        <Text fw={700} size="sm">
+                          {tab.title}
+                        </Text>
+                        {isNext && (
+                          <Badge
+                            color="zcash"
+                            variant="light"
+                            size="xs"
+                            data-testid={`role-next-${tab.id}`}
+                          >
+                            {t('roles.nextBadge')}
+                          </Badge>
+                        )}
+                      </Group>
+                      <Text size="xs" c="dimmed">
+                        {tab.subtitle}
+                      </Text>
+                    </Stack>
+                  </Group>
+                </Tabs.Tab>
+              );
+            })}
+          </Tabs.List>
+
+          <Box component="main">
+            {/* PANEL 1: COMMITTEE */}
+            <Tabs.Panel
+              value="committee"
+              id="panel-committee"
+              data-testid="role-panel-committee"
+            >
+              <Card padding="lg">
+                <Stack gap="lg">
+                  <Group justify="space-between" align="flex-start" wrap="wrap" gap="md">
+                    <Stack gap={4} style={{ flex: 1, minWidth: 260 }}>
+                      <Text
+                        size="xs"
+                        fw={700}
+                        tt="uppercase"
+                        style={{ color: 'var(--mantine-color-zcash-light-color)', letterSpacing: '0.06em' }}
+                      >
+                        {t('committee.kicker')}
+                      </Text>
+                      <Title order={2} size="h3" id="sec-committee">
+                        {t('committee.heading', {
+                          count: latestRules.threshold,
+                          total: latestRules.members.length,
+                        })}
+                      </Title>
+                      <Text size="sm" c="dimmed">
+                        {t('committee.helper')}
+                      </Text>
+                      <Text size="sm" fw={500} data-testid="committee-plain-summary">
+                        {committeePlainSummary}
+                      </Text>
+                    </Stack>
+                    <Badge
+                      color={toneToColor(verdictDisplay.tone)}
+                      variant="light"
+                      size="lg"
+                      leftSection={<StatusToneIcon tone={verdictDisplay.tone} />}
+                      data-testid="verdict-text"
+                    >
+                      {verdictDisplay.text}
+                    </Badge>
+                  </Group>
+
+                  <Divider />
+
+                  {/* Rules endorsement UI while status is rules-pending (contract v2, K1) */}
+                  {isRulesPending && endorsements && (
+                    <Stack gap="sm" data-testid="rules-endorsement-panel">
+                      <Alert
+                        color="yellow"
+                        variant="light"
+                        icon={<AlertTriangleIcon size={16} />}
+                        title={
+                          <span data-testid="rules-endorsement-status">
+                            {formatRulesPendingText(
+                              endorsements.endorsedCount,
+                              endorsements.threshold,
+                              dict
+                            )}
+                          </span>
+                        }
+                      >
+                        <Text size="sm">{t('committee.endorseExplain')}</Text>
+                      </Alert>
+
+                      <Stack gap="xs">
+                        {endorsements.perMember.map(({ member, endorsed }) => {
+                          const shortName = memberShortName(member.name);
+                          const demoFixture = isDemoMode ? DEMO_KEYS[member.id] : undefined;
+                          const keyCheck = isDemoMode
+                            ? checkMemberDemoKeyMatch(member, demoFixture, dict)
+                            : { ok: false as const, reason: t('demoKey.hiddenOutside') };
+                          const endorseTitle = endorsed
+                            ? t('committee.endorsedTitle', { name: shortName })
+                            : !keyCheck.ok
+                              ? keyCheck.reason
+                              : !endorseGate.ok
+                                ? endorseGate.reason
+                                : undefined;
+                          const isEndorsePrimary =
+                            primaryAction === 'endorse-rules' &&
+                            canEndorseRules &&
+                            !endorsed &&
+                            keyCheck.ok;
+                          return (
+                            <Paper
+                              key={member.id}
+                              withBorder
+                              p="sm"
+                              radius="md"
+                              data-testid={`endorse-member-${member.id}`}
+                            >
+                              <Group justify="space-between" align="center" wrap="wrap" gap="sm">
+                                <Group gap="xs" wrap="wrap">
+                                  <Text fw={700} size="sm">
+                                    {member.name}
+                                  </Text>
+                                  {endorsed ? (
+                                    <Badge
+                                      color="teal"
+                                      variant="light"
+                                      size="sm"
+                                      data-testid={`endorse-state-${member.id}`}
+                                    >
+                                      {t('committee.endorsedPill')}
+                                    </Badge>
+                                  ) : (
+                                    <Badge
+                                      color="yellow"
+                                      variant="light"
+                                      size="sm"
+                                      data-testid={`endorse-state-${member.id}`}
+                                    >
+                                      {t('committee.awaitingSignaturePill')}
+                                    </Badge>
+                                  )}
+                                </Group>
+                                {isDemoMode && (
+                                  <Button
+                                    type="button"
+                                    size="xs"
+                                    variant={isEndorsePrimary ? 'filled' : 'default'}
+                                    data-testid={`demo-endorse-${member.id}`}
+                                    disabled={!canEndorseRules || endorsed || !keyCheck.ok}
+                                    title={endorseTitle}
+                                    onClick={() => handleEndorseRulesDemo(member.id)}
+                                  >
+                                    {endorsed
+                                      ? t('committee.endorsedButton', { name: shortName })
+                                      : t('action.endorseAs', { name: shortName })}
+                                  </Button>
+                                )}
+                              </Group>
+                            </Paper>
+                          );
+                        })}
+                      </Stack>
+
+                      <Text size="xs" c="dimmed">
+                        {t('committee.endorseHintBefore')}
+                        {isDemoMode ? t('committee.endorseHintDemo') : ''}
+                        <strong>{t('action.signWithMyKey')}</strong>
+                        {t('committee.endorseHintMid')}
+                        <code className="mono">RulesSignature</code>
+                        {t('committee.endorseHintJsonFrom')}
+                        <code className="mono">zgg sign-rules</code>
+                        {t('committee.endorseHintInto')}
+                        <strong>{t('action.addExternalSignature')}</strong>.
+                      </Text>
+                    </Stack>
+                  )}
+
+                  {/* Committee Members (+ DEMO signing buttons only in explicit demo mode) */}
+                  <Stack gap="sm">
+                    <Group justify="space-between" align="center" wrap="wrap" gap="xs">
+                      <Title order={3} size="h6" tt="uppercase" c="dimmed">
+                        {t('committee.members')}
+                      </Title>
+                      <Group gap="xs" wrap="wrap">
+                        {!isRulesPending && endorsements && endorsements.isEndorsed && (
+                          <Badge
+                            color="teal"
+                            variant="light"
+                            size="sm"
+                            data-testid="rules-endorsed-badge"
+                            title={t('committee.rulesEndorsedBadgeTitle', {
+                              names: endorsements.endorsedMemberIds.join(', '),
+                            })}
+                          >
+                            {formatRulesEndorsedLabel(
+                              endorsements.endorsedCount,
+                              latestRules.members.length,
+                              endorsements.threshold,
+                              dict
+                            )}
+                          </Badge>
+                        )}
+                        {isDemoMode ? (
+                          <Badge color="zcash" variant="light" size="sm">
+                            {t('committee.demoKeysTag')}
+                          </Badge>
+                        ) : (
+                          <Badge color="blue" variant="light" size="sm">
+                            {t('committee.realKeysTag')}
+                          </Badge>
+                        )}
+                      </Group>
+                    </Group>
+
+                    {hasMixedDemoKey && (
+                      <Alert
+                        color="yellow"
+                        variant="light"
+                        role="alert"
+                        title={t('committee.mixedDemoKeyTitle')}
+                      >
+                        <Text size="sm">{t('committee.mixedDemoKeyText')}</Text>
+                      </Alert>
+                    )}
+                    {verdict?.status === 'unreachable' && (
+                      <Alert
+                        color="red"
+                        variant="light"
+                        role="alert"
+                        data-testid="unreachable-banner"
+                        icon={<XCircleIcon size={16} />}
+                        title={t('committee.unreachableTitle')}
+                      >
+                        <Text size="sm">
+                          {t('committee.unreachableText', {
+                            count: verdict.eligibleMembers.length,
+                            milestone: milestoneId,
+                            threshold: verdict.threshold,
+                          })}
+                        </Text>
+                      </Alert>
+                    )}
+                    {activeRulesMismatch && activeEntry && (
+                      <Alert
+                        color="yellow"
+                        variant="light"
+                        role="alert"
+                        data-testid="rules-mismatch-warning"
+                        icon={<AlertTriangleIcon size={16} />}
+                        title={t('committee.mismatchTitle')}
+                      >
+                        <Stack gap="xs">
+                          <Text size="sm">
+                            {canEditCopy ? (
+                              <>
+                                {t('committee.mismatchTextBefore')}
+                                <strong>{t('action.editCopy')}</strong>
+                                {t('committee.mismatchTextAfter')}
+                              </>
+                            ) : (
+                              // R7-6: never recommend the disabled Edit a copy in terminal states.
+                              t('committee.mismatchTerminalText')
+                            )}
+                          </Text>
+                          {canEditCopy && !editingCopy && verdict?.status !== 'unreachable' && (
+                            <Group gap="xs">
+                              <Button
+                                type="button"
+                                size="xs"
+                                variant={primaryAction === 'edit-copy' ? 'filled' : 'default'}
+                                onClick={handleStartEditCopy}
+                              >
+                                {t('committee.editCopyBindButton')}
+                              </Button>
+                            </Group>
+                          )}
+                        </Stack>
+                      </Alert>
+                    )}
+
+                    <Stack gap="xs">
+                      {latestRules.members.map((member) => {
+                        const isRecused = recusedSet.has(member.id);
+                        const shortName = memberShortName(member.name);
+                        const demoFixture = isDemoMode ? DEMO_KEYS[member.id] : undefined;
+                        const keyCheck = isDemoMode
+                          ? checkMemberDemoKeyMatch(member, demoFixture, dict)
+                          : { ok: false as const, reason: t('demoKey.hiddenOutside') };
+                        const isKeyMismatch = Boolean(isDemoMode && demoFixture && !keyCheck.ok);
+                        const hasEquivocated = Boolean(verdict?.equivocators.includes(member.id));
+                        // R6-14 & R6-1: Disable DEMO sign button once member has a counted vote for this decision.
+                        const hasCountedVote = countedMembersForActive.has(member.id);
+                        const isSignDisabled = !canApprove || !keyCheck.ok || hasCountedVote;
+                        const signTitle = hasCountedVote
+                          ? t('notice.alreadyVotedTitle', { name: shortName })
+                          : !keyCheck.ok
+                            ? keyCheck.reason
+                            : signDisabledReason ?? undefined;
+                        const isSignPrimary =
+                          primaryAction === 'sign-vote' && !isSignDisabled && !isRecused;
                         return (
-                          <option key={m.id} value={m.id} disabled={alreadyRecused}>
-                            {m.name} ({m.id})
-                            {alreadyRecused
-                              ? t('advanced.alreadyRecusedOption', { milestone: milestoneId })
-                              : ''}
-                          </option>
+                          <Paper
+                            key={member.id}
+                            withBorder
+                            p="sm"
+                            radius="md"
+                            className={
+                              hasCountedVote
+                                ? 'zgg-member-approved'
+                                : isRecused
+                                  ? 'zgg-member-recused'
+                                  : undefined
+                            }
+                          >
+                            <Group justify="space-between" align="center" wrap="wrap" gap="sm">
+                              <Stack gap={3}>
+                                <Group gap="xs" wrap="wrap">
+                                  <Text fw={700} size="sm">
+                                    {member.name}
+                                  </Text>
+                                  {hasCountedVote && (
+                                    <Badge color="teal" variant="light" size="sm">
+                                      {t('committee.approvedPill')}
+                                    </Badge>
+                                  )}
+                                  {isRecused && (
+                                    <Badge color="orange" variant="light" size="sm">
+                                      {t('committee.recusedPill', { milestone: milestoneId })}
+                                    </Badge>
+                                  )}
+                                  {isKeyMismatch && (
+                                    <Badge
+                                      color="yellow"
+                                      variant="light"
+                                      size="sm"
+                                      data-testid={`key-mismatch-${member.id}`}
+                                      title={keyCheck.ok ? undefined : keyCheck.reason}
+                                    >
+                                      {t('committee.demoKeyMismatchPill')}
+                                    </Badge>
+                                  )}
+                                  {hasEquivocated && (
+                                    <Badge color="red" variant="light" size="sm">
+                                      {t('committee.equivocationPill')}
+                                    </Badge>
+                                  )}
+                                </Group>
+                                {isKeyMismatch && !keyCheck.ok && (
+                                  <Text size="xs" c="dimmed">
+                                    {keyCheck.reason}
+                                  </Text>
+                                )}
+                              </Stack>
+                              {isDemoMode && (
+                                <Button
+                                  type="button"
+                                  size="xs"
+                                  variant={isSignPrimary ? 'filled' : 'default'}
+                                  data-testid={`demo-sign-${member.id}`}
+                                  disabled={isSignDisabled}
+                                  title={signTitle}
+                                  onClick={() => handleSign(member.id)}
+                                >
+                                  {t('action.signAs', { name: shortName })}
+                                </Button>
+                              )}
+                            </Group>
+                          </Paper>
                         );
                       })}
-                    </select>
-                  </label>
+                    </Stack>
 
-                  <label className="field recusal-milestone-field">
-                    <span>{t('advanced.currentMilestone')}</span>
-                    <input
-                      type="text"
-                      className="input mono"
-                      value={milestoneId}
-                      readOnly
-                      disabled
-                    />
-                  </label>
-                </div>
-
-                {!recusalGate.ok && <p className="disabled-hint">{recusalGate.reason}</p>}
-
-                {recusalError && (
-                  <div className="inline-error" role="alert" data-testid="recusal-error">
-                    {recusalError}
-                  </div>
-                )}
-
-                <div className="btn-row">
-                  <button
-                    type="submit"
-                    className="btn btn-secondary btn-sm"
-                    data-testid="declare-recusal-submit"
-                    disabled={!recusalGate.ok || !effectiveRecusalMemberId}
-                    title={recusalGate.ok ? undefined : recusalGate.reason}
-                  >
-                    {t('advanced.declareRecusalButton')}
-                  </button>
-                </div>
-              </form>
-            </details>
-          </div>
-        </section>
-
-        {/* PANEL 2: TREASURER */}
-        <section
-          id="panel-treasurer"
-          role="tabpanel"
-          aria-labelledby="tab-treasurer"
-          hidden={activeRole !== 'treasurer'}
-          className={`card role-panel section-treasurer ${activeRole !== 'treasurer' ? 'role-panel-hidden' : ''}`}
-          data-testid="role-panel-treasurer"
-        >
-          <div className="section-head">
-            <div>
-              <span className="section-kicker">{t('treasurer.kicker')}</span>
-              <h2 id="sec-treasurer">{t('treasurer.heading')}</h2>
-              <p className="section-helper">{t('treasurer.helper')}</p>
-            </div>
-            <span className={`status-badge tone-${badge.tone}`}>
-              <StatusToneIcon tone={badge.tone} />
-              <span>{badge.label}</span>
-            </span>
-          </div>
-
-            {treasurerError && (
-              <div className="inline-error" role="alert">
-                {treasurerError}
-              </div>
-            )}
-
-            {/* R6-8: BLOCKED OPEN REQUEST WITHOUT CLAIM (NO PAYMENT LINK ENABLED) */}
-            {hasBlockedOpenRequest && state?.openRequest && (
-              <div
-                className="callout callout-danger"
-                role="alert"
-                data-testid="blocked-open-request-banner"
-              >
-                <strong>{t('treasurer.blockedOpenTitle')}</strong>
-                <p>{t('treasurer.blockedOpenText')}</p>
-                <div className="btn-row">
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={handleExportBundle}
-                  >
-                    {t('action.exportBundle')}
-                  </button>
-                </div>
-                <p className="muted">
-                  {t('treasurer.blockedOpenFooterBefore')}
-                  <strong>{t('action.resetDemo')}</strong>
-                  {t('treasurer.blockedOpenFooterAfter')}
-                </p>
-              </div>
-            )}
-
-            {/* CLOSED STATE */}
-            {state?.status === 'closed' && (
-              <div className="treasurer-block">
-                <div className="callout callout-closed" data-testid="closed-banner">
-                  <strong>{t('treasurer.closedTitle')}</strong>
-                  <p>{t('treasurer.closedText')}</p>
-                </div>
-                {state.claim && (
-                  <div className="claim-summary">
-                    <span className="meta-label">{t('treasurer.recordedPayment')}</span>
-                    <div className="claim-row">
-                      <span>
-                        {state.claim.demo
-                          ? t('treasurer.demoTxidRecorded')
-                          : t('treasurer.txidRecorded')}
-                      </span>
-                      {state.claim.demo && (
-                        <span className="pill pill-warn">{t('treasurer.demoTxidPill')}</span>
-                      )}
-                    </div>
-                    <details className="tech-details">
-                      <summary>{t('common.technicalDetails')}</summary>
-                      <div className="tech-details-body">
-                        <div className="meta-label">txid</div>
-                        <code className="mono break-all">{state.claim.txid}</code>
-                      </div>
-                    </details>
-                  </div>
-                )}
-                {activePaymentMemo && (
-                  <MemoDisplay
-                    memo={activePaymentMemo}
-                    copied={copiedKey === 'memo'}
-                    onCopy={() => copyText(activePaymentMemo, 'memo')}
-                    t={t}
-                  />
-                )}
-              </div>
-            )}
-
-            {/* SENT-CLAIMED STATE */}
-            {state?.status === 'sent-claimed' && (
-              <div className="treasurer-block">
-                <div className="callout callout-info">
-                  <strong>{t('treasurer.sentTitle')}</strong>
-                  <p>{t('treasurer.sentText')}</p>
-                </div>
-
-                {state.claim && (
-                  <div className="claim-summary">
-                    <span className="meta-label">{t('treasurer.claimedPayment')}</span>
-                    <div className="claim-row">
-                      <span>
-                        {state.claim.demo
-                          ? t('treasurer.demoTxidRecorded')
-                          : t('treasurer.txidRecorded')}
-                      </span>
-                      {state.claim.demo && (
-                        <span className="pill pill-warn">{t('treasurer.demoTxidPill')}</span>
-                      )}
-                    </div>
-                    <details className="tech-details">
-                      <summary>{t('common.technicalDetails')}</summary>
-                      <div className="tech-details-body">
-                        <div className="meta-label">txid</div>
-                        <code className="mono break-all">{state.claim.txid}</code>
-                      </div>
-                    </details>
-                  </div>
-                )}
-
-                {activePaymentMemo && (
-                  <MemoDisplay
-                    memo={activePaymentMemo}
-                    copied={copiedKey === 'memo'}
-                    onCopy={() => copyText(activePaymentMemo, 'memo')}
-                    t={t}
-                  />
-                )}
-
-                <div className="btn-row">
-                  <button
-                    type="button"
-                    className={`btn ${primaryAction === 'close-milestone' ? 'btn-primary' : 'btn-secondary'}`}
-                    disabled={!state.allowed.includes('close')}
-                    title={
-                      state.allowed.includes('close')
-                        ? t('treasurer.closeTitleOk')
-                        : t('treasurer.closeTitleDisabled')
-                    }
-                    onClick={handleCloseMilestone}
-                  >
-                    {t('treasurer.closeButton')}
-                  </button>
-                </div>
-                {!state.allowed.includes('close') && (
-                  <p className="disabled-hint">{t('treasurer.closeHint')}</p>
-                )}
-              </div>
-            )}
-
-            {/* REQUEST-OPEN STATE */}
-            {state?.status === 'request-open' && state.openRequest && (
-              <div className="treasurer-block">
-                {!openedInThisSession && (
-                  <div
-                    className="callout callout-warn"
-                    role="alert"
-                    data-testid="reconciliation-banner"
-                  >
-                    <strong>{t('treasurer.reconcileTitle')}</strong>
-                    <p>{t('treasurer.reconcileText')}</p>
-                  </div>
-                )}
-
-                {/* R7-5: read-only identity of the outstanding payment during reconciliation */}
-                {!openedInThisSession && openRequestEntry && (
-                  <div className="open-request-summary" data-testid="open-request-summary">
-                    <strong>{t('treasurer.openRequestSummaryTitle')}</strong>
-                    <div className="approved-details">
-                      <div>
-                        <span className="meta-label">{t('treasurer.amountMeta')}</span>
-                        <strong>{formatTaz(openRequestEntry.decision.amountZat)}</strong>
-                      </div>
-                      <div>
-                        <span className="meta-label">{t('treasurer.recipientMeta')}</span>
-                        <code className="mono break-all">{openRequestEntry.decision.recipient}</code>
-                      </div>
-                      <div>
-                        <span className="meta-label">{t('treasurer.requestDecisionLabel')}</span>
-                        <code className="mono">{shortHash(openRequestEntry.hash)}</code>
-                      </div>
-                    </div>
-                    <details className="tech-details">
-                      <summary>{t('common.technicalDetails')}</summary>
-                      <div className="tech-details-body">
-                        <div>
-                          <span className="meta-label">amountZat </span>
-                          <code className="mono">{openRequestEntry.decision.amountZat} zat</code>
-                        </div>
-                        <span className="meta-label">decisionHash</span>
-                        <code className="mono break-all">{openRequestEntry.hash}</code>
-                      </div>
-                    </details>
-                    {activeEntry && activeEntry.hash !== openRequestEntry.hash && (
-                      <div
-                        className="callout callout-warn"
-                        data-testid="open-request-mismatch-warn"
-                      >
-                        <strong>{t('treasurer.openRequestMismatchTitle')}</strong>
-                        <p>
-                          {t('treasurer.openRequestMismatchText', {
-                            hash: shortHash(openRequestEntry.hash),
-                          })}
-                        </p>
-                      </div>
+                    {signDisabledReason && (
+                      <Text size="xs" c="dimmed" data-testid="sign-disabled-reason">
+                        {signDisabledReason}
+                      </Text>
                     )}
-                  </div>
-                )}
+                  </Stack>
 
-                {canShowOpenRequestVisual && (
-                  <>
-                    <div className="request-visual">
-                      <QrCode value={state.openRequest.uri} label={t('qr.label')} />
-                      <div className="request-links">
-                        <div className="btn-row">
-                          <a
-                            href={state.openRequest.uri}
-                            className={`btn uri-cta ${primaryAction === 'open-wallet' ? 'btn-primary' : 'btn-secondary'}`}
-                            data-testid="zcash-link"
-                          >
-                            {t('treasurer.openWalletButton')}
-                          </a>
-                          <button
+                  <Divider />
+
+                  {/* Decision version selector + New decision (when empty) + details + Edit a copy */}
+                  <Stack gap="sm">
+                    <Group justify="space-between" align="center" wrap="wrap" gap="xs">
+                      <Title order={3} size="h6" tt="uppercase" c="dimmed">
+                        {needsFirstDecision
+                          ? t('committee.newDecisionHeading')
+                          : t('committee.decisionUnderReview')}
+                      </Title>
+                      <Group gap="xs" wrap="wrap">
+                        {isViewingModified && originalEntry && (
+                          <Button
                             type="button"
-                            className="btn btn-secondary btn-sm"
-                            onClick={() => copyText(state.openRequest!.uri, 'uri')}
+                            variant="default"
+                            size="xs"
+                            onClick={() => handleSelectVersion(originalEntry.hash)}
                           >
-                            {copiedKey === 'uri' ? t('common.copied') : t('treasurer.copyUriButton')}
-                          </button>
-                        </div>
-                        {openReconcile && (
-                          <div className="reconcile-summary-bar">
-                            <span
-                              className="pill pill-success"
-                              data-testid="reconcile-status"
-                            >
-                              {t('treasurer.allChecksPassed')}
-                            </span>
-                            <span className="muted">
-                              {t('treasurer.reconcilePassedNote')}
-                            </span>
-                          </div>
+                            {t('committee.backToOriginal')}
+                          </Button>
                         )}
-                      </div>
-                    </div>
+                        {!needsFirstDecision && !editingCopy && (
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant={primaryAction === 'edit-copy' ? 'filled' : 'default'}
+                            disabled={!canEditCopy}
+                            title={editCopyDisabledReason ?? t('committee.editCopyTitle')}
+                            onClick={handleStartEditCopy}
+                          >
+                            {t('action.editCopy')}
+                          </Button>
+                        )}
+                      </Group>
+                    </Group>
 
-                    <details className="tech-details" data-testid="request-technical-details">
-                      <summary>{t('common.technicalDetails')}</summary>
-                      <div className="tech-details-body">
-                        <div className="meta-label">ZIP-321 URI</div>
-                        <div className="uri-box">
-                          <code className="mono break-all">{state.openRequest.uri}</code>
-                        </div>
-                        {openReconcile && (
-                          <div className="reconcile-box">
-                            <div className="reconcile-head">
-                              <strong>{t('treasurer.reconcileTechTitle')}</strong>
-                              <span className="pill pill-success">
-                                {t('treasurer.passedCount', {
-                                  count: reconcileChecks.filter((c) => c.ok).length,
-                                  total: reconcileChecks.length,
-                                })}
-                              </span>
-                            </div>
-                            <ul className="checklist">
-                              {reconcileChecks.map((item) => (
-                                <li
-                                  key={item.label}
-                                  className={item.ok ? 'check-ok' : 'check-fail'}
+                    {!needsFirstDecision && !editingCopy && editCopyDisabledReason && (
+                      <Text size="xs" c="dimmed" data-testid="edit-copy-disabled-reason">
+                        {editCopyDisabledReason}
+                      </Text>
+                    )}
+                    {!needsFirstDecision && (
+                      <Text size="xs" c="dimmed">
+                        {t('committee.decisionHelper')}
+                      </Text>
+                    )}
+
+                    {needsFirstDecision && (
+                      <Paper withBorder p="md" radius="md">
+                        <form onSubmit={handleCreateFirstDecision} data-testid="new-decision-form">
+                          <Stack gap="sm">
+                            <Group justify="space-between" align="center" wrap="wrap">
+                              <Text fw={700} size="sm">
+                                {t('newDecision.title', { grant: latestRules.grantId })}
+                              </Text>
+                              <Badge color="blue" variant="light" size="sm">
+                                {t('newDecision.testnetUaPill')}
+                              </Badge>
+                            </Group>
+                            <Text size="xs" c="dimmed">
+                              {t('newDecision.introBefore')}
+                              <strong>{t('action.editCopy')}</strong>
+                              {t('newDecision.introAfter')}
+                            </Text>
+
+                            <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
+                              <TextInput
+                                label={t('newDecision.milestoneLabel')}
+                                classNames={{ input: 'mono' }}
+                                value={newDecisionMilestoneId}
+                                onChange={(e) => {
+                                  const value = e.currentTarget.value;
+                                  setNewDecisionMilestoneId(value);
+                                  // R6-11: persist the draft so it survives reloads until the first decision.
+                                  if (needsFirstDecision && currentRulesHash) {
+                                    saveMilestoneDraft(currentRulesHash, value);
+                                  }
+                                }}
+                                required
+                              />
+                              <TextInput
+                                label={t('newDecision.amountLabel')}
+                                placeholder={t('newDecision.amountPlaceholder')}
+                                classNames={{ input: 'mono' }}
+                                value={newDecisionAmountTaz}
+                                onChange={(e) => setNewDecisionAmountTaz(e.currentTarget.value)}
+                                error={
+                                  newDecisionTazPreview && !newDecisionTazPreview.ok
+                                    ? formatTazError(newDecisionTazPreview.error, dict).message
+                                    : undefined
+                                }
+                                required
+                              />
+                            </SimpleGrid>
+
+                            <TextInput
+                              label={t('newDecision.recipientLabel')}
+                              placeholder={t('newDecision.recipientPlaceholder')}
+                              classNames={{ input: 'mono' }}
+                              value={newDecisionRecipient}
+                              onChange={(e) => setNewDecisionRecipient(e.currentTarget.value)}
+                              required
+                            />
+
+                            <TextInput
+                              label={t('newDecision.memoLabel', {
+                                bytes: newDecisionMemoBytes,
+                                max: MAX_MEMO_BYTES,
+                              })}
+                              placeholder={t('newDecision.memoPlaceholder')}
+                              value={newDecisionMemo}
+                              onChange={(e) => setNewDecisionMemo(e.currentTarget.value)}
+                              error={
+                                newDecisionMemoBytes > MAX_MEMO_BYTES
+                                  ? `${newDecisionMemoBytes} / ${MAX_MEMO_BYTES}`
+                                  : undefined
+                              }
+                            />
+
+                            {newDecisionMemoPii.hasWarning && newDecisionMemoPii.message && (
+                              <Alert
+                                color="yellow"
+                                variant="light"
+                                role="status"
+                                data-testid="new-decision-pii-warning"
+                                title={t('newDecision.piiTitle')}
+                              >
+                                <Text size="sm">{newDecisionMemoPii.message}</Text>
+                              </Alert>
+                            )}
+
+                            {newDecisionErrors.length > 0 && (
+                              <Alert
+                                color="red"
+                                variant="light"
+                                role="alert"
+                                data-testid="new-decision-errors"
+                              >
+                                <Stack gap="xs">
+                                  {newDecisionErrors.map((err, i) => (
+                                    <Box key={i}>
+                                      <Text size="sm">{err.message}</Text>
+                                      <Text size="xs" c="dimmed" className="mono break-all">
+                                        {err.technical}
+                                      </Text>
+                                    </Box>
+                                  ))}
+                                </Stack>
+                              </Alert>
+                            )}
+
+                            <Group gap="xs">
+                              <Button
+                                type="submit"
+                                size="xs"
+                                variant={
+                                  primaryAction === 'add-first-decision' ? 'filled' : 'default'
+                                }
+                                data-testid="create-first-decision-submit"
+                              >
+                                {t('newDecision.submit')}
+                              </Button>
+                            </Group>
+                          </Stack>
+                        </form>
+                      </Paper>
+                    )}
+
+                    {/* Version pills & per-version tallies */}
+                    {decisionEntries.length > 0 && (
+                      <Group gap="xs" wrap="wrap" role="tablist" aria-label={t('tabs.ariaLabel')}>
+                        {decisionEntries.map((entry) => {
+                          const tally = tallyByHash.get(entry.hash);
+                          const count = tally?.counted ?? 0;
+                          const isSelected = activeEntry?.hash === entry.hash;
+                          const isApproved = verdict?.approvedHash === entry.hash;
+                          const isStaleRules = Boolean(
+                            currentRulesHash && entry.decision.rulesHash !== currentRulesHash
+                          );
+                          const label =
+                            entry.index === 0
+                              ? t('committee.originalLabel')
+                              : t('committee.modifiedCopyLabel', { index: entry.index });
+                          return (
+                            <Button
+                              key={entry.hash}
+                              type="button"
+                              role="tab"
+                              aria-selected={isSelected}
+                              size="xs"
+                              variant={isSelected ? 'light' : 'default'}
+                              color={isSelected ? 'zcash' : undefined}
+                              onClick={() => handleSelectVersion(entry.hash)}
+                            >
+                              <Group gap={6} wrap="nowrap">
+                                <span>{label}</span>
+                                <Badge
+                                  size="xs"
+                                  color={isApproved ? 'teal' : 'gray'}
+                                  variant="light"
                                 >
-                                  <span className="check-icon" aria-hidden="true">
-                                    {item.ok ? '✓' : '✗'}
+                                  {t('committee.tallyChip', {
+                                    count,
+                                    threshold: latestRules.threshold,
+                                  })}
+                                </Badge>
+                                {isApproved && (
+                                  <Badge size="xs" color="teal" variant="light">
+                                    {t('committee.approvedPill')}
+                                  </Badge>
+                                )}
+                                {isStaleRules && (
+                                  <Badge size="xs" color="yellow" variant="light">
+                                    {t('committee.oldRulesPill')}
+                                  </Badge>
+                                )}
+                              </Group>
+                            </Button>
+                          );
+                        })}
+                      </Group>
+                    )}
+
+                    {/* Edit a copy inline form (strictly gated on canEditCopy) */}
+                    {editingCopy && canEditCopy && (
+                      <Paper withBorder p="md" radius="md">
+                        <form onSubmit={handleSaveCopy}>
+                          <Stack gap="sm">
+                            <Group justify="space-between" align="center" wrap="wrap" gap="xs">
+                              <Group gap="xs" wrap="wrap">
+                                <Text fw={700} size="sm">
+                                  {t('editCopy.title')}
+                                </Text>
+                                {editCopySource && (
+                                  <Badge
+                                    color="blue"
+                                    variant="light"
+                                    size="sm"
+                                    data-testid="edit-copy-source"
+                                  >
+                                    {t('editCopy.sourceLabel', { label: editCopySource.label })} ·{' '}
+                                    {shortHash(editCopySource.hash)}
+                                  </Badge>
+                                )}
+                              </Group>
+                              {isDemoMode && (
+                                <Button
+                                  type="button"
+                                  variant="default"
+                                  size="compact-xs"
+                                  onClick={() => setDraftRecipient(DEMO_TAMPERED_DECISION.recipient)}
+                                >
+                                  {t('editCopy.fillAltButton')}
+                                </Button>
+                              )}
+                            </Group>
+
+                            {editCopySource &&
+                              currentRulesHash &&
+                              editCopySource.decision.rulesHash !== currentRulesHash && (
+                                <Text size="xs" c="dimmed">
+                                  {t('editCopy.bindNote')}
+                                </Text>
+                              )}
+
+                            <TextInput
+                              label={t('editCopy.recipientLabel')}
+                              classNames={{ input: 'mono' }}
+                              value={draftRecipient}
+                              onChange={(e) => setDraftRecipient(e.currentTarget.value)}
+                              required
+                            />
+
+                            <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
+                              <TextInput
+                                label={t('editCopy.amountLabel')}
+                                placeholder={t('newDecision.amountPlaceholder')}
+                                classNames={{ input: 'mono' }}
+                                value={draftAmountTaz}
+                                onChange={(e) => setDraftAmountTaz(e.currentTarget.value)}
+                                error={
+                                  draftAmountTazPreview && !draftAmountTazPreview.ok
+                                    ? formatTazError(draftAmountTazPreview.error, dict).message
+                                    : undefined
+                                }
+                                required
+                              />
+                              <TextInput
+                                label={t('newDecision.memoLabel', {
+                                  bytes: draftMemoBytes,
+                                  max: MAX_MEMO_BYTES,
+                                })}
+                                value={draftMemo}
+                                onChange={(e) => setDraftMemo(e.currentTarget.value)}
+                                error={
+                                  draftMemoBytes > MAX_MEMO_BYTES
+                                    ? `${draftMemoBytes} / ${MAX_MEMO_BYTES}`
+                                    : undefined
+                                }
+                              />
+                            </SimpleGrid>
+
+                            {draftMemoPii.hasWarning && draftMemoPii.message && (
+                              <Alert
+                                color="yellow"
+                                variant="light"
+                                role="status"
+                                data-testid="memo-pii-warning"
+                                title={t('newDecision.piiTitle')}
+                              >
+                                <Text size="sm">{draftMemoPii.message}</Text>
+                              </Alert>
+                            )}
+
+                            {editErrors.length > 0 && (
+                              <Alert
+                                color="red"
+                                variant="light"
+                                role="alert"
+                                data-testid="edit-copy-errors"
+                              >
+                                <Stack gap="xs">
+                                  {editErrors.map((err, i) => (
+                                    <Box key={i}>
+                                      <Text size="sm">{err.message}</Text>
+                                      <Text size="xs" c="dimmed" className="mono break-all">
+                                        {err.technical}
+                                      </Text>
+                                    </Box>
+                                  ))}
+                                </Stack>
+                              </Alert>
+                            )}
+
+                            <Group gap="xs">
+                              <Button type="submit" variant="filled" size="xs">
+                                {t('editCopy.submit')}
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="default"
+                                size="xs"
+                                onClick={() => {
+                                  setEditingCopy(false);
+                                  setEditErrors([]);
+                                }}
+                              >
+                                {t('common.cancel')}
+                              </Button>
+                            </Group>
+                          </Stack>
+                        </form>
+                      </Paper>
+                    )}
+
+                    {/* Selected decision fields (plain language visible; hashes & raw JSON collapsed) */}
+                    {activeEntry && (
+                      <Stack gap="sm">
+                        <Paper withBorder p="sm" radius="md">
+                          <dl className="zgg-kv-grid">
+                            <div className="zgg-kv-row">
+                              <dt>{t('decision.amount')}</dt>
+                              <dd>
+                                <strong>{formatTaz(activeEntry.decision.amountZat)}</strong>{' '}
+                                <Text component="span" size="xs" c="dimmed">
+                                  ({t('decision.testnetNote')})
+                                </Text>
+                              </dd>
+                            </div>
+                            <div className="zgg-kv-row">
+                              <dt>{t('decision.recipient')}</dt>
+                              <dd className="mono break-all">{activeEntry.decision.recipient}</dd>
+                            </div>
+                            <div className="zgg-kv-row">
+                              <dt>{t('decision.memo')}</dt>
+                              <dd>{activeEntry.decision.memo}</dd>
+                            </div>
+                            <div className="zgg-kv-row">
+                              <dt>{t('decision.votes')}</dt>
+                              <dd>
+                                <strong>
+                                  {t('decision.votesCount', {
+                                    count: tallyByHash.get(activeEntry.hash)?.counted ?? 0,
+                                    threshold: latestRules.threshold,
+                                  })}{' '}
+                                </strong>
+                              </dd>
+                            </div>
+                          </dl>
+                        </Paper>
+
+                        <TechnicalDetailsAccordion
+                          label={t('common.technicalDetails')}
+                          testId="decision-technical-details"
+                        >
+                          <dl className="zgg-kv-grid">
+                            <div className="zgg-kv-row">
+                              <dt>amountZat</dt>
+                              <dd className="mono">{activeEntry.decision.amountZat} zat</dd>
+                            </div>
+                            <div className="zgg-kv-row">
+                              <dt>decisionHash</dt>
+                              <dd>
+                                <Group gap="xs" wrap="wrap">
+                                  <span className="mono break-all">{activeEntry.hash}</span>
+                                  <CopyActionButton
+                                    value={activeEntry.hash}
+                                    label={t('common.copy')}
+                                    copiedLabel={t('common.copied')}
+                                    compact
+                                  />
+                                </Group>
+                              </dd>
+                            </div>
+                            <div className="zgg-kv-row">
+                              <dt>{t('decision.boundRulesHash')}</dt>
+                              <dd>
+                                <Group gap="xs" wrap="wrap">
+                                  <span className="mono break-all">
+                                    {activeEntry.decision.rulesHash || '—'}
                                   </span>
-                                  <span>{item.label}</span>
-                                </li>
-                              ))}
-                            </ul>
-                          </div>
-                        )}
-                      </div>
-                    </details>
-
-                    {activePaymentMemo && (
-                      <MemoDisplay
-                        memo={activePaymentMemo}
-                        copied={copiedKey === 'memo'}
-                        onCopy={() => copyText(activePaymentMemo, 'memo')}
-                        t={t}
-                      />
+                                  {activeEntry.decision.rulesHash && (
+                                    <CopyActionButton
+                                      value={activeEntry.decision.rulesHash}
+                                      label={t('common.copy')}
+                                      copiedLabel={t('common.copied')}
+                                      compact
+                                    />
+                                  )}
+                                </Group>
+                              </dd>
+                            </div>
+                            <div className="zgg-kv-row">
+                              <dt>{t('decision.currentRulesHash')}</dt>
+                              <dd>
+                                <Group gap="xs" wrap="wrap">
+                                  <span className="mono break-all">{currentRulesHash || '—'}</span>
+                                  {currentRulesHash && (
+                                    <CopyActionButton
+                                      value={currentRulesHash}
+                                      label={t('common.copy')}
+                                      copiedLabel={t('common.copied')}
+                                      compact
+                                    />
+                                  )}
+                                </Group>
+                              </dd>
+                            </div>
+                            {activeRulesMismatch && (
+                              <Text size="xs" c="dimmed" data-testid="bound-rules-mismatch-note">
+                                {t('decision.rulesHashMismatchNote')}
+                              </Text>
+                            )}
+                            <div className="zgg-kv-row">
+                              <dt>{t('decision.memberKeys')}</dt>
+                              <dd className="mono break-all">
+                                {latestRules.members.map((m) => (
+                                  <div key={m.id}>
+                                    {m.id}: {m.pubkey}
+                                  </div>
+                                ))}
+                              </dd>
+                            </div>
+                          </dl>
+                          <pre className="json-preview mono">
+                            {JSON.stringify(activeEntry.decision, null, 2)}
+                          </pre>
+                        </TechnicalDetailsAccordion>
+                      </Stack>
                     )}
-                  </>
-                )}
 
-                {((openedInThisSession && !canShowOpenRequestVisual) ||
-                  (openReconcile && (!openReconcile.ok || openReconcile.problems.length > 0))) && (
-                  <>
-                    <div
-                      className="callout callout-danger"
-                      role="alert"
-                      data-testid="reconcile-failed-banner"
-                    >
-                      <strong>{t('treasurer.hiddenTitle')}</strong>
-                      <p>
-                        {openReconcile && openReconcile.problems.length > 0
-                          ? t('treasurer.hiddenProblems', {
-                              problems: openReconcile.problems.join(', '),
+                    {/* Diff vs original when viewing modified copy */}
+                    {isViewingModified && activeEntry && (
+                      <Paper withBorder p="sm" radius="md">
+                        <Stack gap="xs">
+                          <Group justify="space-between" align="center" wrap="wrap" gap="xs">
+                            <Text fw={700} size="sm">
+                              {t('committee.diffTitle', {
+                                count: tallyByHash.get(activeEntry.hash)?.counted ?? 0,
+                                threshold: latestRules.threshold,
+                              })}
+                            </Text>
+                            <Text size="xs" c="dimmed">
+                              {t('committee.diffNote')}
+                            </Text>
+                          </Group>
+                          <Table.ScrollContainer minWidth={480}>
+                            <Table striped highlightOnHover withTableBorder>
+                              <Table.Thead>
+                                <Table.Tr>
+                                  <Table.Th>{t('committee.diffField')}</Table.Th>
+                                  <Table.Th>{t('committee.diffBefore')}</Table.Th>
+                                  <Table.Th>{t('committee.diffAfter')}</Table.Th>
+                                </Table.Tr>
+                              </Table.Thead>
+                              <Table.Tbody>
+                                {activeDiffs.map((diff) => {
+                                  const beforeVal =
+                                    diff.field === 'amountZat'
+                                      ? formatTaz(diff.before)
+                                      : diff.before;
+                                  const afterVal =
+                                    diff.field === 'amountZat'
+                                      ? formatTaz(diff.after)
+                                      : diff.after;
+                                  return (
+                                    <Table.Tr key={diff.field}>
+                                      <Table.Td>
+                                        <code className="mono">{diff.field}</code>
+                                      </Table.Td>
+                                      <Table.Td className="mono break-all">{beforeVal}</Table.Td>
+                                      <Table.Td className="mono break-all">{afterVal}</Table.Td>
+                                    </Table.Tr>
+                                  );
+                                })}
+                              </Table.Tbody>
+                            </Table>
+                          </Table.ScrollContainer>
+                        </Stack>
+                      </Paper>
+                    )}
+                  </Stack>
+
+                  <Divider />
+
+                  {/* Votes table */}
+                  <Stack gap="xs">
+                    <Group justify="space-between" align="center" wrap="wrap" gap="xs">
+                      <Title order={3} size="h6" tt="uppercase" c="dimmed">
+                        {t('committee.votesHeading')}
+                      </Title>
+                      <Text size="xs" c="dimmed">
+                        {t('committee.eligibleCount', {
+                          milestone: milestoneId,
+                          count: verdict?.eligibleMembers.length ?? 0,
+                          total: latestRules.members.length,
+                        })}
+                      </Text>
+                    </Group>
+
+                    {approvalPeriodCounts.earlierPeriodApprovals > 0 && (
+                      <Text size="xs" c="dimmed" data-testid="earlier-period-votes">
+                        {t('committee.earlierVotesBefore')}
+                        <strong>
+                          {t('committee.earlierVotesStrong', {
+                            count: approvalPeriodCounts.earlierPeriodApprovals,
+                            word: t('common.voteWord', {
+                              count: approvalPeriodCounts.earlierPeriodApprovals,
+                            }),
+                          })}
+                        </strong>{' '}
+                        {t('committee.earlierVotesAfter')}
+                      </Text>
+                    )}
+
+                    <Table.ScrollContainer minWidth={480}>
+                      <Table striped highlightOnHover withTableBorder>
+                        <Table.Thead>
+                          <Table.Tr>
+                            <Table.Th>{t('committee.tableNo')}</Table.Th>
+                            <Table.Th>{t('committee.tableMember')}</Table.Th>
+                            <Table.Th>{t('committee.tableDecision')}</Table.Th>
+                            <Table.Th>{t('committee.tableStatus')}</Table.Th>
+                          </Table.Tr>
+                        </Table.Thead>
+                        <Table.Tbody>
+                          {classifiedApprovals.activeVotes.length === 0 ? (
+                            <Table.Tr>
+                              <Table.Td colSpan={4}>
+                                <Text size="sm" c="dimmed" ta="center" py="xs">
+                                  {classifiedApprovals.excludedRecords.length > 0
+                                    ? t('committee.votesEmptyExcluded')
+                                    : approvalPeriodCounts.earlierPeriodApprovals > 0
+                                      ? t('committee.votesEmptyEarlier', {
+                                          count: approvalPeriodCounts.earlierPeriodApprovals,
+                                        })
+                                      : isDemoMode
+                                        ? t('committee.votesEmptyDemo')
+                                        : t('committee.votesEmpty', {
+                                            actionA: t('action.signWithMyKey'),
+                                            actionB: t('action.addExternalSignature'),
+                                          })}
+                                </Text>
+                              </Table.Td>
+                            </Table.Tr>
+                          ) : (
+                            classifiedApprovals.activeVotes.map((vote) => {
+                              const decIdx = decisionEntries.findIndex(
+                                (d) => d.hash === vote.decisionHash
+                              );
+                              const decLabel =
+                                decIdx === 0
+                                  ? t('committee.originalLabel')
+                                  : decIdx > 0
+                                    ? t('committee.copyLabel', { index: decIdx })
+                                    : t('committee.unknownLabel');
+                              return (
+                                <Table.Tr key={vote.index}>
+                                  <Table.Td className="mono">{vote.index + 1}</Table.Td>
+                                  <Table.Td>
+                                    {memberNameById.get(vote.memberId) ?? vote.memberId}
+                                  </Table.Td>
+                                  <Table.Td>{decLabel}</Table.Td>
+                                  <Table.Td>
+                                    <Group gap="xs" wrap="wrap">
+                                      <Badge
+                                        color={voteStatusColor(vote.status)}
+                                        variant="light"
+                                        size="sm"
+                                      >
+                                        {voteStatusLabel(vote.status, t)}
+                                      </Badge>
+                                      {vote.equivocation && (
+                                        <Badge color="red" variant="light" size="sm">
+                                          {t('committee.equivocationPill')}
+                                        </Badge>
+                                      )}
+                                    </Group>
+                                  </Table.Td>
+                                </Table.Tr>
+                              );
                             })
-                          : t('treasurer.hiddenFallback')}
-                      </p>
-                    </div>
-                    {openReconcile && (
-                      <div className="reconcile-box">
-                        <div className="reconcile-head">
-                          <strong>{t('treasurer.reconcileTechTitle')}</strong>
-                          <span
-                            className="pill pill-danger"
-                            data-testid="reconcile-status"
-                          >
-                            {t('treasurer.mismatchDetected')}
-                          </span>
-                        </div>
-                        <ul className="checklist">
-                          {reconcileChecks.map((item) => (
-                            <li
-                              key={item.label}
-                              className={item.ok ? 'check-ok' : 'check-fail'}
-                            >
-                              <span className="check-icon" aria-hidden="true">
-                                {item.ok ? '✓' : '✗'}
-                              </span>
-                              <span>{item.label}</span>
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
-                  </>
-                )}
+                          )}
+                        </Table.Tbody>
+                      </Table>
+                    </Table.ScrollContainer>
 
-                {/* Record txid or cancel */}
-                <div className="reconcile-forms">
-                  <form className="action-form" onSubmit={handleClaimPaid}>
-                    <h4>{t('treasurer.recordPayment')}</h4>
-                    <label className="field">
-                      <span>{t('treasurer.txidLabel')}</span>
-                      <input
-                        type="text"
-                        className="input mono"
-                        maxLength={128}
-                        placeholder={
-                          isDemoTxid
-                            ? t('treasurer.demoTxidPlaceholder')
-                            : t('treasurer.txidPlaceholder')
-                        }
-                        value={txidInput}
-                        onChange={(e) => {
-                          setTxidInput(e.target.value);
-                          if (txidError) setTxidError(null);
-                        }}
-                      />
-                    </label>
-                    <label className="checkbox-row">
-                      <input
-                        type="checkbox"
-                        checked={isDemoTxid}
-                        onChange={(e) => {
-                          setIsDemoTxid(e.target.checked);
-                          if (txidError) setTxidError(null);
-                        }}
-                      />
-                      <span>{t('treasurer.demoTxidCheckbox')}</span>
-                    </label>
-                    {txidError && (
-                      <div className="inline-error" role="alert" data-testid="txid-error">
-                        <div>{txidError.message}</div>
-                        <div className="error-tech mono">{txidError.technical}</div>
-                      </div>
+                    {/* R6-1: Show premature, rejected, and other uncounted/excluded records separately with reason */}
+                    {classifiedApprovals.excludedRecords.length > 0 && (
+                      <Alert
+                        color="yellow"
+                        variant="light"
+                        data-testid="excluded-votes-section"
+                        title={t('committee.excludedTitle', {
+                          count: classifiedApprovals.excludedRecords.length,
+                        })}
+                      >
+                        <Stack gap="xs">
+                          <Text size="sm">{t('committee.excludedExplain')}</Text>
+                          <Stack component="ul" gap={4} m={0} pl="md">
+                            {classifiedApprovals.excludedRecords.map((rec) => (
+                              <li key={`${rec.seq}-${rec.memberId}`}>
+                                <Text size="sm">
+                                  <strong>{memberNameById.get(rec.memberId) ?? rec.memberId}</strong>{' '}
+                                  {t('committee.excludedEntry', { seq: rec.seq })}
+                                  <code className="mono">{rec.kind}</code>
+                                  {t('committee.excludedEntryClose')}
+                                  {rec.reason}
+                                </Text>
+                              </li>
+                            ))}
+                          </Stack>
+                        </Stack>
+                      </Alert>
                     )}
-                    {(() => {
-                      const markSentDisabled =
-                        !state.allowed.includes('claim-paid') || txidInput.trim().length === 0;
-                      // R7-7: ticking "demo txid" alone is not enough — an identifier
-                      // must also be entered.
-                      const markSentReason = getMarkSentDisabledReason(
-                        {
-                          allowedClaimPaid: state.allowed.includes('claim-paid'),
-                          hasTxidInput: txidInput.trim().length > 0,
-                          isDemoTxid,
-                        },
+                  </Stack>
+
+                  {/* Declare recusal (fixes new rules) — stays in Committee panel */}
+                  <Accordion
+                    variant="contained"
+                    radius="md"
+                    keepMounted
+                    keepMountedMode="display-none"
+                  >
+                    <Accordion.Item value="recusal">
+                      <Accordion.Control>
+                        <Group justify="space-between" wrap="wrap" gap="xs" pr="xs">
+                          <Text size="sm" fw={600}>
+                            {t('advanced.declareRecusal')}
+                          </Text>
+                          <Text size="xs" c="dimmed">
+                            {t('advanced.recusalMilestone', { milestone: milestoneId })}
+                          </Text>
+                        </Group>
+                      </Accordion.Control>
+                      <Accordion.Panel>
+                        <form onSubmit={handleDeclareRecusal} data-testid="declare-recusal-form">
+                          <Stack gap="sm">
+                            <Text size="xs" c="dimmed">
+                              {t('advanced.recusalHintBefore')}
+                              <strong>{t('action.editCopy')}</strong>
+                              {t('advanced.recusalHintAfter')}
+                            </Text>
+
+                            <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
+                              <NativeSelect
+                                label={t('advanced.memberSelect')}
+                                data-testid="recusal-member-select"
+                                value={effectiveRecusalMemberId}
+                                disabled={!recusalGate.ok}
+                                onChange={(e) => {
+                                  setRecusalMemberId(e.currentTarget.value);
+                                  if (recusalError) setRecusalError(null);
+                                }}
+                              >
+                                {latestRules.members.map((m) => {
+                                  const alreadyRecused = recusedSet.has(m.id);
+                                  return (
+                                    <option key={m.id} value={m.id} disabled={alreadyRecused}>
+                                      {m.name} ({m.id})
+                                      {alreadyRecused
+                                        ? t('advanced.alreadyRecusedOption', {
+                                            milestone: milestoneId,
+                                          })
+                                        : ''}
+                                    </option>
+                                  );
+                                })}
+                              </NativeSelect>
+
+                              <TextInput
+                                label={t('advanced.currentMilestone')}
+                                classNames={{ input: 'mono' }}
+                                value={milestoneId}
+                                readOnly
+                                disabled
+                              />
+                            </SimpleGrid>
+
+                            {!recusalGate.ok && (
+                              <Text size="xs" c="dimmed">
+                                {recusalGate.reason}
+                              </Text>
+                            )}
+
+                            {recusalError && (
+                              <Alert
+                                color="red"
+                                variant="light"
+                                role="alert"
+                                data-testid="recusal-error"
+                              >
+                                <Text size="sm">{recusalError}</Text>
+                              </Alert>
+                            )}
+
+                            <Group gap="xs">
+                              <Button
+                                type="submit"
+                                variant="default"
+                                size="xs"
+                                data-testid="declare-recusal-submit"
+                                disabled={!recusalGate.ok || !effectiveRecusalMemberId}
+                                title={recusalGate.ok ? undefined : recusalGate.reason}
+                              >
+                                {t('advanced.declareRecusalButton')}
+                              </Button>
+                            </Group>
+                          </Stack>
+                        </form>
+                      </Accordion.Panel>
+                    </Accordion.Item>
+                  </Accordion>
+                </Stack>
+              </Card>
+            </Tabs.Panel>
+
+            {/* PANEL 2: TREASURER */}
+            <Tabs.Panel
+              value="treasurer"
+              id="panel-treasurer"
+              data-testid="role-panel-treasurer"
+            >
+              <Card padding="lg">
+                <Stack gap="md">
+                  <Group justify="space-between" align="flex-start" wrap="wrap" gap="md">
+                    <Stack gap={4} style={{ flex: 1, minWidth: 260 }}>
+                      <Text
+                        size="xs"
+                        fw={700}
+                        tt="uppercase"
+                        style={{ color: 'var(--mantine-color-zcash-light-color)', letterSpacing: '0.06em' }}
+                      >
+                        {t('treasurer.kicker')}
+                      </Text>
+                      <Title order={2} size="h3" id="sec-treasurer">
+                        {t('treasurer.heading')}
+                      </Title>
+                      <Text size="sm" c="dimmed">
+                        {t('treasurer.helper')}
+                      </Text>
+                    </Stack>
+                    <Badge
+                      color={toneToColor(badge.tone)}
+                      variant="light"
+                      size="md"
+                      leftSection={<StatusToneIcon tone={badge.tone} />}
+                    >
+                      {badge.label}
+                    </Badge>
+                  </Group>
+
+                  <Divider />
+
+                  {treasurerError && (
+                    <Alert color="red" variant="light" role="alert">
+                      <Text size="sm">{treasurerError}</Text>
+                    </Alert>
+                  )}
+
+                  {/* R6-8: BLOCKED OPEN REQUEST WITHOUT CLAIM (NO PAYMENT LINK ENABLED) */}
+                  {hasBlockedOpenRequest && state?.openRequest && (
+                    <Alert
+                      color="red"
+                      variant="light"
+                      role="alert"
+                      data-testid="blocked-open-request-banner"
+                      icon={<XCircleIcon size={16} />}
+                      title={t('treasurer.blockedOpenTitle')}
+                    >
+                      <Stack gap="xs">
+                        <Text size="sm">{t('treasurer.blockedOpenText')}</Text>
+                        <Group gap="xs">
+                          <Button
+                            type="button"
+                            variant="default"
+                            size="xs"
+                            onClick={handleExportBundle}
+                          >
+                            {t('action.exportBundle')}
+                          </Button>
+                        </Group>
+                        <Text size="xs" c="dimmed">
+                          {t('treasurer.blockedOpenFooterBefore')}
+                          <strong>{t('action.resetDemo')}</strong>
+                          {t('treasurer.blockedOpenFooterAfter')}
+                        </Text>
+                      </Stack>
+                    </Alert>
+                  )}
+
+                  {/* CLOSED STATE */}
+                  {state?.status === 'closed' && (
+                    <Stack gap="md">
+                      <Alert
+                        color="gray"
+                        variant="light"
+                        data-testid="closed-banner"
+                        icon={<LockIcon size={16} />}
+                        title={t('treasurer.closedTitle')}
+                      >
+                        <Text size="sm">{t('treasurer.closedText')}</Text>
+                      </Alert>
+                      {state.claim && (
+                        <Paper withBorder p="sm" radius="md">
+                          <Stack gap="xs">
+                            <Text size="xs" tt="uppercase" fw={700} c="dimmed">
+                              {t('treasurer.recordedPayment')}
+                            </Text>
+                            <Group gap="xs" wrap="wrap">
+                              <Text size="sm" fw={500}>
+                                {state.claim.demo
+                                  ? t('treasurer.demoTxidRecorded')
+                                  : t('treasurer.txidRecorded')}
+                              </Text>
+                              {state.claim.demo && (
+                                <Badge color="yellow" variant="light" size="sm">
+                                  {t('treasurer.demoTxidPill')}
+                                </Badge>
+                              )}
+                            </Group>
+                            <TechnicalDetailsAccordion label={t('common.technicalDetails')}>
+                              <Text size="xs" tt="uppercase" fw={700} c="dimmed">
+                                txid
+                              </Text>
+                              <code className="mono break-all">{state.claim.txid}</code>
+                            </TechnicalDetailsAccordion>
+                          </Stack>
+                        </Paper>
+                      )}
+                      {activePaymentMemo && <MemoDisplay memo={activePaymentMemo} t={t} />}
+                    </Stack>
+                  )}
+
+                  {/* SENT-CLAIMED STATE */}
+                  {state?.status === 'sent-claimed' && (
+                    <Stack gap="md">
+                      <Alert
+                        color="blue"
+                        variant="light"
+                        icon={<InfoCircleIcon size={16} />}
+                        title={t('treasurer.sentTitle')}
+                      >
+                        <Text size="sm">{t('treasurer.sentText')}</Text>
+                      </Alert>
+
+                      {state.claim && (
+                        <Paper withBorder p="sm" radius="md">
+                          <Stack gap="xs">
+                            <Text size="xs" tt="uppercase" fw={700} c="dimmed">
+                              {t('treasurer.claimedPayment')}
+                            </Text>
+                            <Group gap="xs" wrap="wrap">
+                              <Text size="sm" fw={500}>
+                                {state.claim.demo
+                                  ? t('treasurer.demoTxidRecorded')
+                                  : t('treasurer.txidRecorded')}
+                              </Text>
+                              {state.claim.demo && (
+                                <Badge color="yellow" variant="light" size="sm">
+                                  {t('treasurer.demoTxidPill')}
+                                </Badge>
+                              )}
+                            </Group>
+                            <TechnicalDetailsAccordion label={t('common.technicalDetails')}>
+                              <Text size="xs" tt="uppercase" fw={700} c="dimmed">
+                                txid
+                              </Text>
+                              <code className="mono break-all">{state.claim.txid}</code>
+                            </TechnicalDetailsAccordion>
+                          </Stack>
+                        </Paper>
+                      )}
+
+                      {activePaymentMemo && <MemoDisplay memo={activePaymentMemo} t={t} />}
+
+                      <Group gap="xs">
+                        <Button
+                          type="button"
+                          variant={primaryAction === 'close-milestone' ? 'filled' : 'default'}
+                          disabled={!state.allowed.includes('close')}
+                          title={
+                            state.allowed.includes('close')
+                              ? t('treasurer.closeTitleOk')
+                              : t('treasurer.closeTitleDisabled')
+                          }
+                          onClick={handleCloseMilestone}
+                        >
+                          {t('treasurer.closeButton')}
+                        </Button>
+                      </Group>
+                      {!state.allowed.includes('close') && (
+                        <Text size="xs" c="dimmed">
+                          {t('treasurer.closeHint')}
+                        </Text>
+                      )}
+                    </Stack>
+                  )}
+
+                  {/* REQUEST-OPEN STATE */}
+                  {state?.status === 'request-open' && state.openRequest && (
+                    <Stack gap="md">
+                      {!openedInThisSession && (
+                        <Alert
+                          color="yellow"
+                          variant="light"
+                          role="alert"
+                          data-testid="reconciliation-banner"
+                          icon={<AlertTriangleIcon size={16} />}
+                          title={t('treasurer.reconcileTitle')}
+                        >
+                          <Text size="sm">{t('treasurer.reconcileText')}</Text>
+                        </Alert>
+                      )}
+
+                      {/* R7-5: read-only identity of the outstanding payment during reconciliation */}
+                      {!openedInThisSession && openRequestEntry && (
+                        <Paper
+                          withBorder
+                          p="md"
+                          radius="md"
+                          data-testid="open-request-summary"
+                        >
+                          <Stack gap="sm">
+                            <Text fw={700} size="sm">
+                              {t('treasurer.openRequestSummaryTitle')}
+                            </Text>
+                            <dl className="zgg-kv-grid">
+                              <div className="zgg-kv-row">
+                                <dt>{t('treasurer.amountMeta')}</dt>
+                                <dd>
+                                  <strong>{formatTaz(openRequestEntry.decision.amountZat)}</strong>
+                                </dd>
+                              </div>
+                              <div className="zgg-kv-row">
+                                <dt>{t('treasurer.recipientMeta')}</dt>
+                                <dd className="mono break-all">
+                                  {openRequestEntry.decision.recipient}
+                                </dd>
+                              </div>
+                              <div className="zgg-kv-row">
+                                <dt>{t('treasurer.requestDecisionLabel')}</dt>
+                                <dd className="mono">{shortHash(openRequestEntry.hash)}</dd>
+                              </div>
+                            </dl>
+                            <TechnicalDetailsAccordion label={t('common.technicalDetails')}>
+                              <Box>
+                                <Text size="xs" tt="uppercase" fw={700} c="dimmed" component="span">
+                                  amountZat{' '}
+                                </Text>
+                                <code className="mono">{openRequestEntry.decision.amountZat} zat</code>
+                              </Box>
+                              <Box>
+                                <Text size="xs" tt="uppercase" fw={700} c="dimmed">
+                                  decisionHash
+                                </Text>
+                                <code className="mono break-all">{openRequestEntry.hash}</code>
+                              </Box>
+                            </TechnicalDetailsAccordion>
+                            {activeEntry && activeEntry.hash !== openRequestEntry.hash && (
+                              <Alert
+                                color="yellow"
+                                variant="light"
+                                data-testid="open-request-mismatch-warn"
+                                title={t('treasurer.openRequestMismatchTitle')}
+                              >
+                                <Text size="sm">
+                                  {t('treasurer.openRequestMismatchText', {
+                                    hash: shortHash(openRequestEntry.hash),
+                                  })}
+                                </Text>
+                              </Alert>
+                            )}
+                          </Stack>
+                        </Paper>
+                      )}
+
+                      {canShowOpenRequestVisual && (
+                        <Stack gap="md">
+                          <Group align="flex-start" gap="lg" wrap="wrap">
+                            <QrCode value={state.openRequest.uri} label={t('qr.label')} />
+                            <Stack gap="sm" style={{ flex: 1, minWidth: 240 }}>
+                              <Group gap="xs" wrap="wrap">
+                                <Button
+                                  component="a"
+                                  href={state.openRequest.uri}
+                                  variant={primaryAction === 'open-wallet' ? 'filled' : 'default'}
+                                  data-testid="zcash-link"
+                                >
+                                  {t('treasurer.openWalletButton')}
+                                </Button>
+                                <CopyActionButton
+                                  value={state.openRequest.uri}
+                                  label={t('treasurer.copyUriButton')}
+                                  copiedLabel={t('common.copied')}
+                                />
+                              </Group>
+                              {openReconcile && (
+                                <Group gap="xs" wrap="wrap" align="center">
+                                  <Badge
+                                    color="teal"
+                                    variant="light"
+                                    size="md"
+                                    data-testid="reconcile-status"
+                                  >
+                                    {t('treasurer.allChecksPassed')}
+                                  </Badge>
+                                  <Text size="xs" c="dimmed">
+                                    {t('treasurer.reconcilePassedNote')}
+                                  </Text>
+                                </Group>
+                              )}
+                            </Stack>
+                          </Group>
+
+                          <TechnicalDetailsAccordion
+                            label={t('common.technicalDetails')}
+                            testId="request-technical-details"
+                          >
+                            <Stack gap="xs">
+                              <Text size="xs" tt="uppercase" fw={700} c="dimmed">
+                                ZIP-321 URI
+                              </Text>
+                              <div className="uri-box">
+                                <code className="mono break-all">{state.openRequest.uri}</code>
+                              </div>
+                            </Stack>
+                            {openReconcile && (
+                              <Stack gap="xs">
+                                <Group justify="space-between" wrap="wrap" gap="xs">
+                                  <Text fw={700} size="sm">
+                                    {t('treasurer.reconcileTechTitle')}
+                                  </Text>
+                                  <Badge color="teal" variant="light" size="sm">
+                                    {t('treasurer.passedCount', {
+                                      count: reconcileChecks.filter((c) => c.ok).length,
+                                      total: reconcileChecks.length,
+                                    })}
+                                  </Badge>
+                                </Group>
+                                <Stack component="ul" gap={4} m={0} pl="md" style={{ listStyle: 'none' }}>
+                                  {reconcileChecks.map((item) => (
+                                    <li key={item.label}>
+                                      <Group gap={6} wrap="nowrap">
+                                        <Text
+                                          size="xs"
+                                          fw={700}
+                                          style={{
+                                            color: item.ok
+                                              ? 'var(--mantine-color-teal-light-color)'
+                                              : 'var(--mantine-color-red-light-color)',
+                                          }}
+                                          aria-hidden="true"
+                                        >
+                                          {item.ok ? '✓' : '✗'}
+                                        </Text>
+                                        <Text size="xs">{item.label}</Text>
+                                      </Group>
+                                    </li>
+                                  ))}
+                                </Stack>
+                              </Stack>
+                            )}
+                          </TechnicalDetailsAccordion>
+
+                          {activePaymentMemo && <MemoDisplay memo={activePaymentMemo} t={t} />}
+                        </Stack>
+                      )}
+
+                      {((openedInThisSession && !canShowOpenRequestVisual) ||
+                        (openReconcile &&
+                          (!openReconcile.ok || openReconcile.problems.length > 0))) && (
+                        <Stack gap="sm">
+                          <Alert
+                            color="red"
+                            variant="light"
+                            role="alert"
+                            data-testid="reconcile-failed-banner"
+                            icon={<XCircleIcon size={16} />}
+                            title={t('treasurer.hiddenTitle')}
+                          >
+                            <Text size="sm">
+                              {openReconcile && openReconcile.problems.length > 0
+                                ? t('treasurer.hiddenProblems', {
+                                    problems: openReconcile.problems.join(', '),
+                                  })
+                                : t('treasurer.hiddenFallback')}
+                            </Text>
+                          </Alert>
+                          {openReconcile && (
+                            <Paper withBorder p="sm" radius="md">
+                              <Stack gap="xs">
+                                <Group justify="space-between" wrap="wrap" gap="xs">
+                                  <Text fw={700} size="sm">
+                                    {t('treasurer.reconcileTechTitle')}
+                                  </Text>
+                                  <Badge
+                                    color="red"
+                                    variant="light"
+                                    size="sm"
+                                    data-testid="reconcile-status"
+                                  >
+                                    {t('treasurer.mismatchDetected')}
+                                  </Badge>
+                                </Group>
+                                <Stack component="ul" gap={4} m={0} pl={0} style={{ listStyle: 'none' }}>
+                                  {reconcileChecks.map((item) => (
+                                    <li key={item.label}>
+                                      <Group gap={6} wrap="nowrap">
+                                        <Text
+                                          size="xs"
+                                          fw={700}
+                                          style={{
+                                            color: item.ok
+                                              ? 'var(--mantine-color-teal-light-color)'
+                                              : 'var(--mantine-color-red-light-color)',
+                                          }}
+                                          aria-hidden="true"
+                                        >
+                                          {item.ok ? '✓' : '✗'}
+                                        </Text>
+                                        <Text size="xs">{item.label}</Text>
+                                      </Group>
+                                    </li>
+                                  ))}
+                                </Stack>
+                              </Stack>
+                            </Paper>
+                          )}
+                        </Stack>
+                      )}
+
+                      {/* Record txid or cancel */}
+                      <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
+                        <Paper withBorder p="md" radius="md">
+                          <form onSubmit={handleClaimPaid}>
+                            <Stack gap="sm">
+                              <Title order={4} size="h5">
+                                {t('treasurer.recordPayment')}
+                              </Title>
+                              <TextInput
+                                label={t('treasurer.txidLabel')}
+                                classNames={{ input: 'mono' }}
+                                maxLength={128}
+                                placeholder={
+                                  isDemoTxid
+                                    ? t('treasurer.demoTxidPlaceholder')
+                                    : t('treasurer.txidPlaceholder')
+                                }
+                                value={txidInput}
+                                onChange={(e) => {
+                                  setTxidInput(e.currentTarget.value);
+                                  if (txidError) setTxidError(null);
+                                }}
+                              />
+                              <Checkbox
+                                label={t('treasurer.demoTxidCheckbox')}
+                                checked={isDemoTxid}
+                                onChange={(e) => {
+                                  setIsDemoTxid(e.currentTarget.checked);
+                                  if (txidError) setTxidError(null);
+                                }}
+                              />
+                              {txidError && (
+                                <Alert
+                                  color="red"
+                                  variant="light"
+                                  role="alert"
+                                  data-testid="txid-error"
+                                >
+                                  <Text size="sm">{txidError.message}</Text>
+                                  <Text size="xs" c="dimmed" className="mono break-all">
+                                    {txidError.technical}
+                                  </Text>
+                                </Alert>
+                              )}
+                              {(() => {
+                                const markSentDisabled =
+                                  !state.allowed.includes('claim-paid') ||
+                                  txidInput.trim().length === 0;
+                                // R7-7: ticking "demo txid" alone is not enough — an identifier
+                                // must also be entered.
+                                const markSentReason = getMarkSentDisabledReason(
+                                  {
+                                    allowedClaimPaid: state.allowed.includes('claim-paid'),
+                                    hasTxidInput: txidInput.trim().length > 0,
+                                    isDemoTxid,
+                                  },
+                                  dict
+                                );
+                                return (
+                                  <Stack gap={6}>
+                                    <Button
+                                      type="submit"
+                                      size="xs"
+                                      variant={primaryAction === 'mark-sent' ? 'filled' : 'default'}
+                                      disabled={markSentDisabled}
+                                      title={markSentReason ?? undefined}
+                                    >
+                                      {t('treasurer.markSentButton')}
+                                    </Button>
+                                    {markSentDisabled && markSentReason && (
+                                      <Text
+                                        size="xs"
+                                        c="dimmed"
+                                        data-testid="mark-sent-disabled-reason"
+                                      >
+                                        {markSentReason}
+                                      </Text>
+                                    )}
+                                  </Stack>
+                                );
+                              })()}
+                            </Stack>
+                          </form>
+                        </Paper>
+
+                        <Paper withBorder p="md" radius="md">
+                          <form onSubmit={handleCancelRequest}>
+                            <Stack gap="sm">
+                              <Title order={4} size="h5">
+                                {t('treasurer.cancelOpenRequest')}
+                              </Title>
+                              <TextInput
+                                label={t('treasurer.reasonLabel')}
+                                maxLength={200}
+                                placeholder={t('treasurer.reasonPlaceholder')}
+                                value={cancelReason}
+                                onChange={(e) => setCancelReason(e.currentTarget.value)}
+                              />
+                              {(() => {
+                                const cancelDisabled =
+                                  !state.allowed.includes('cancel') ||
+                                  cancelReason.trim().length === 0;
+                                const cancelReasonHint = !state.allowed.includes('cancel')
+                                  ? t('treasurer.cancelNoRequest')
+                                  : cancelReason.trim().length === 0
+                                    ? t('treasurer.cancelNeedReason')
+                                    : undefined;
+                                return (
+                                  <Stack gap={6}>
+                                    <Button
+                                      type="submit"
+                                      variant="default"
+                                      size="xs"
+                                      disabled={cancelDisabled}
+                                      title={cancelReasonHint}
+                                    >
+                                      {t('treasurer.cancelButton')}
+                                    </Button>
+                                    {cancelDisabled && cancelReasonHint && (
+                                      <Text size="xs" c="dimmed">
+                                        {cancelReasonHint}
+                                      </Text>
+                                    )}
+                                  </Stack>
+                                );
+                              })()}
+                            </Stack>
+                          </form>
+                        </Paper>
+                      </SimpleGrid>
+                    </Stack>
+                  )}
+
+                  {/* RULES-PENDING / VOTING / BLOCKED / APPROVED (NO OPEN REQUEST YET) */}
+                  {(!state ||
+                    state.status === 'rules-pending' ||
+                    state.status === 'voting' ||
+                    state.status === 'approved' ||
+                    state.status === 'blocked') && (
+                    <Stack gap="md">
+                      {state?.status === 'approved' && approvedEntry ? (
+                        <Stack gap="sm">
+                          <Alert
+                            color="teal"
+                            variant="light"
+                            data-testid="approved-summary"
+                            icon={<CheckCircleIcon size={16} />}
+                            title={t('treasurer.approvedTitle')}
+                          >
+                            <Stack gap="sm">
+                              <dl className="zgg-kv-grid">
+                                <div className="zgg-kv-row">
+                                  <dt>{t('treasurer.amountMeta')}</dt>
+                                  <dd>
+                                    <strong>{formatTaz(approvedEntry.decision.amountZat)}</strong>
+                                  </dd>
+                                </div>
+                                <div className="zgg-kv-row">
+                                  <dt>{t('treasurer.recipientMeta')}</dt>
+                                  <dd className="mono break-all">
+                                    {approvedEntry.decision.recipient}
+                                  </dd>
+                                </div>
+                              </dl>
+                              <TechnicalDetailsAccordion label={t('common.technicalDetails')}>
+                                <Box>
+                                  <Text size="xs" tt="uppercase" fw={700} c="dimmed" component="span">
+                                    amountZat{' '}
+                                  </Text>
+                                  <code className="mono">
+                                    {approvedEntry.decision.amountZat} zat
+                                  </code>
+                                </Box>
+                                <Box>
+                                  <Text size="xs" tt="uppercase" fw={700} c="dimmed">
+                                    {t('treasurer.approvedHashLabel')}
+                                  </Text>
+                                  <code className="mono break-all">{approvedEntry.hash}</code>
+                                </Box>
+                              </TechnicalDetailsAccordion>
+                            </Stack>
+                          </Alert>
+                          {isSelectedDifferentFromApproved && activeEntry && (
+                            <Alert
+                              color="yellow"
+                              variant="light"
+                              data-testid="selection-mismatch-warn"
+                              title={t('treasurer.selectionMismatchTitle')}
+                            >
+                              <Text size="sm">{t('treasurer.selectionMismatchText')}</Text>
+                            </Alert>
+                          )}
+                        </Stack>
+                      ) : (
+                        !hasBlockedOpenRequest && (
+                          <Text size="sm" c="dimmed">
+                            {state?.status === 'rules-pending'
+                              ? t('treasurer.rulesPendingText')
+                              : state?.status === 'blocked'
+                                ? verdict?.status === 'unreachable'
+                                  ? t('treasurer.blockedUnreachableText')
+                                  : t('treasurer.blockedText')
+                                : t('treasurer.waitingText')}
+                          </Text>
+                        )
+                      )}
+
+                      <Group gap="xs">
+                        <Button
+                          type="button"
+                          variant={primaryAction === 'open-request' ? 'filled' : 'default'}
+                          disabled={!canOpenRequest}
+                          title={openRequestDisabledReason ?? t('treasurer.openRequestTitle')}
+                          onClick={handleOpenPaymentRequest}
+                        >
+                          {t('treasurer.openRequestButton')}
+                        </Button>
+                      </Group>
+                      {openRequestDisabledReason && (
+                        <Text size="xs" c="dimmed" data-testid="open-request-disabled-reason">
+                          {openRequestDisabledReason}
+                        </Text>
+                      )}
+                    </Stack>
+                  )}
+                </Stack>
+              </Card>
+            </Tabs.Panel>
+
+            {/* PANEL 3: RECIPIENT & AUDITOR */}
+            <Tabs.Panel
+              value="auditor"
+              id="panel-auditor"
+              data-testid="role-panel-auditor"
+            >
+              <SimpleGrid cols={{ base: 1, md: 2 }} spacing="md">
+                <Card padding="lg" aria-labelledby="sec-verify">
+                  <Stack gap="sm">
+                    <Stack gap={4}>
+                      <Text
+                        size="xs"
+                        fw={700}
+                        tt="uppercase"
+                        style={{ color: 'var(--mantine-color-zcash-light-color)', letterSpacing: '0.06em' }}
+                      >
+                        {t('verify.kicker')}
+                      </Text>
+                      <Title order={2} size="h3" id="sec-verify">
+                        {t('verify.heading')}
+                      </Title>
+                      <Text size="sm" c="dimmed">
+                        {t('verify.helper')}
+                      </Text>
+                    </Stack>
+
+                    <Textarea
+                      label={t('verify.label')}
+                      classNames={{ input: 'mono' }}
+                      minRows={4}
+                      autosize
+                      placeholder={walletMemoPlaceholder}
+                      value={walletMemoInput}
+                      onChange={(e) => setWalletMemoInput(e.currentTarget.value)}
+                    />
+
+                    {walletMemoInput.length > 0 && (
+                      <Group gap="xs">
+                        <Button
+                          type="button"
+                          variant="default"
+                          size="xs"
+                          onClick={() => setWalletMemoInput('')}
+                        >
+                          {t('common.clear')}
+                        </Button>
+                      </Group>
+                    )}
+
+                    {walletMemoResult && (() => {
+                      const feedback = formatMemoCheckFeedback(
+                        walletMemoResult,
+                        verifyMemoTarget?.hash,
                         dict
                       );
-                      return (
-                        <>
-                          <button
-                            type="submit"
-                            className={`btn btn-sm ${primaryAction === 'mark-sent' ? 'btn-primary' : 'btn-secondary'}`}
-                            disabled={markSentDisabled}
-                            title={markSentReason ?? undefined}
-                          >
-                            {t('treasurer.markSentButton')}
-                          </button>
-                          {markSentDisabled && markSentReason && (
-                            <p className="disabled-hint" data-testid="mark-sent-disabled-reason">
-                              {markSentReason}
-                            </p>
-                          )}
-                        </>
-                      );
-                    })()}
-                  </form>
-
-                  <form className="action-form" onSubmit={handleCancelRequest}>
-                    <h4>{t('treasurer.cancelOpenRequest')}</h4>
-                    <label className="field">
-                      <span>{t('treasurer.reasonLabel')}</span>
-                      <input
-                        type="text"
-                        className="input"
-                        maxLength={200}
-                        placeholder={t('treasurer.reasonPlaceholder')}
-                        value={cancelReason}
-                        onChange={(e) => setCancelReason(e.target.value)}
-                      />
-                    </label>
-                    {(() => {
-                      const cancelDisabled =
-                        !state.allowed.includes('cancel') || cancelReason.trim().length === 0;
-                      const cancelReasonHint = !state.allowed.includes('cancel')
-                        ? t('treasurer.cancelNoRequest')
-                        : cancelReason.trim().length === 0
-                          ? t('treasurer.cancelNeedReason')
-                          : undefined;
-                      return (
-                        <>
-                          <button
-                            type="submit"
-                            className="btn btn-secondary btn-sm"
-                            disabled={cancelDisabled}
-                            title={cancelReasonHint}
-                          >
-                            {t('treasurer.cancelButton')}
-                          </button>
-                          {cancelDisabled && cancelReasonHint && (
-                            <p className="disabled-hint">{cancelReasonHint}</p>
-                          )}
-                        </>
-                      );
-                    })()}
-                  </form>
-                </div>
-              </div>
-            )}
-
-            {/* RULES-PENDING / VOTING / BLOCKED / APPROVED (NO OPEN REQUEST YET) */}
-            {(!state ||
-              state.status === 'rules-pending' ||
-              state.status === 'voting' ||
-              state.status === 'approved' ||
-              state.status === 'blocked') && (
-              <div className="treasurer-block">
-                {state?.status === 'approved' && approvedEntry ? (
-                  <>
-                    <div className="callout callout-success" data-testid="approved-summary">
-                      <strong>{t('treasurer.approvedTitle')}</strong>
-                      <div className="approved-details">
-                        <div>
-                          <span className="meta-label">{t('treasurer.amountMeta')}</span>
-                          <strong>{formatTaz(approvedEntry.decision.amountZat)}</strong>
-                        </div>
-                        <div>
-                          <span className="meta-label">{t('treasurer.recipientMeta')}</span>
-                          <code className="mono break-all">{approvedEntry.decision.recipient}</code>
-                        </div>
-                      </div>
-                      <details className="tech-details">
-                        <summary>{t('common.technicalDetails')}</summary>
-                        <div className="tech-details-body">
-                          <div>
-                            <span className="meta-label">amountZat </span>
-                            <code className="mono">{approvedEntry.decision.amountZat} zat</code>
-                          </div>
-                          <span className="meta-label">{t('treasurer.approvedHashLabel')}</span>
-                          <code className="mono break-all">{approvedEntry.hash}</code>
-                        </div>
-                      </details>
-                    </div>
-                    {isSelectedDifferentFromApproved && activeEntry && (
-                      <div className="callout callout-warn" data-testid="selection-mismatch-warn">
-                        <strong>{t('treasurer.selectionMismatchTitle')}</strong>
-                        <p>{t('treasurer.selectionMismatchText')}</p>
-                      </div>
-                    )}
-                  </>
-                ) : (
-                  !hasBlockedOpenRequest && (
-                    <p className="muted">
-                      {state?.status === 'rules-pending'
-                        ? t('treasurer.rulesPendingText')
-                        : state?.status === 'blocked'
-                          ? verdict?.status === 'unreachable'
-                            ? t('treasurer.blockedUnreachableText')
-                            : t('treasurer.blockedText')
-                          : t('treasurer.waitingText')}
-                    </p>
-                  )
-                )}
-
-                <div className="btn-row">
-                  <button
-                    type="button"
-                    className={`btn ${primaryAction === 'open-request' ? 'btn-primary' : 'btn-secondary'}`}
-                    disabled={!canOpenRequest}
-                    title={openRequestDisabledReason ?? t('treasurer.openRequestTitle')}
-                    onClick={handleOpenPaymentRequest}
-                  >
-                    {t('treasurer.openRequestButton')}
-                  </button>
-                </div>
-                {openRequestDisabledReason && (
-                  <p className="disabled-hint" data-testid="open-request-disabled-reason">
-                    {openRequestDisabledReason}
-                  </p>
-                )}
-              </div>
-            )}
-          </section>
-
-          {/* PANEL 3: RECIPIENT & AUDITOR */}
-          <section
-            id="panel-auditor"
-            role="tabpanel"
-            aria-labelledby="tab-auditor"
-            hidden={activeRole !== 'auditor'}
-            className={`role-panel auditor-panel ${activeRole !== 'auditor' ? 'role-panel-hidden' : ''}`}
-            data-testid="role-panel-auditor"
-          >
-            <div className="auditor-grid">
-              <div className="card section-verify" aria-labelledby="sec-verify">
-                <div className="section-head">
-                  <div>
-                    <span className="section-kicker">{t('verify.kicker')}</span>
-                    <h2 id="sec-verify">{t('verify.heading')}</h2>
-                    <p className="section-helper">{t('verify.helper')}</p>
-                  </div>
-                </div>
-
-                <label className="field">
-                  <span>{t('verify.label')}</span>
-                  <textarea
-                    className="textarea mono"
-                    rows={3}
-                    placeholder={walletMemoPlaceholder}
-                    value={walletMemoInput}
-                    onChange={(e) => setWalletMemoInput(e.target.value)}
-                  />
-                </label>
-
-                {walletMemoInput.length > 0 && (
-                  <div className="btn-row">
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      onClick={() => setWalletMemoInput('')}
-                    >
-                      {t('common.clear')}
-                    </button>
-                  </div>
-                )}
-
-                {walletMemoResult && (() => {
-                  const feedback = formatMemoCheckFeedback(walletMemoResult, verifyMemoTarget?.hash, dict);
-                  return (
-                    <div
-                      className={`callout ${
+                      const color: MantineColor =
                         walletMemoResult.status === 'matches'
-                          ? 'callout-success'
+                          ? 'teal'
                           : walletMemoResult.status === 'text-mismatch'
-                            ? 'callout-warn'
-                            : 'callout-danger'
-                      }`}
-                      data-testid="memo-verify-result"
-                    >
-                      <strong>
-                        {walletMemoResult.status === 'matches'
-                          ? approvedEntry
-                            ? t('verify.matchesApproved')
-                            : t('verify.matchesSelected')
-                          : feedback.title}
-                      </strong>
-                      <p>{feedback.guidance}</p>
-                      <div className="error-tech mono">{feedback.technical}</div>
-                    </div>
-                  );
-                })()}
-              </div>
+                            ? 'yellow'
+                            : 'red';
+                      return (
+                        <Alert
+                          color={color}
+                          variant="light"
+                          data-testid="memo-verify-result"
+                          title={
+                            walletMemoResult.status === 'matches'
+                              ? approvedEntry
+                                ? t('verify.matchesApproved')
+                                : t('verify.matchesSelected')
+                              : feedback.title
+                          }
+                        >
+                          <Stack gap={4}>
+                            <Text size="sm">{feedback.guidance}</Text>
+                            <Text size="xs" c="dimmed" className="mono break-all">
+                              {feedback.technical}
+                            </Text>
+                          </Stack>
+                        </Alert>
+                      );
+                    })()}
+                  </Stack>
+                </Card>
 
-              <div className="auditor-side-stack">
-                <div className="card section-export">
-                  <div className="section-head">
-                    <div>
-                      <span className="section-kicker">{t('auditor.exportKicker')}</span>
-                      <h2>{t('auditor.exportHeading')}</h2>
-                    </div>
-                  </div>
-                  <p className="muted">{t('auditor.exportBody')}</p>
-                  <div className="btn-row">
-                    <button
+                <Stack gap="md">
+                  <Card padding="lg">
+                    <Stack gap="sm">
+                      <Stack gap={4}>
+                        <Text
+                          size="xs"
+                          fw={700}
+                          tt="uppercase"
+                          style={{ color: 'var(--mantine-color-zcash-light-color)', letterSpacing: '0.06em' }}
+                        >
+                          {t('auditor.exportKicker')}
+                        </Text>
+                        <Title order={2} size="h4">
+                          {t('auditor.exportHeading')}
+                        </Title>
+                      </Stack>
+                      <Text size="sm" c="dimmed">
+                        {t('auditor.exportBody')}
+                      </Text>
+                      <Group gap="xs">
+                        <Button
+                          type="button"
+                          variant={primaryAction === 'export-bundle' ? 'filled' : 'default'}
+                          onClick={handleExportBundle}
+                        >
+                          {t('action.exportBundle')}
+                        </Button>
+                      </Group>
+                    </Stack>
+                  </Card>
+
+                  <Card padding="lg" data-testid="auditor-cli-card">
+                    <Stack gap="sm">
+                      <Group justify="space-between" align="flex-start" wrap="wrap" gap="xs">
+                        <Stack gap={4}>
+                          <Group gap={6}>
+                            <TerminalIcon size={13} />
+                            <Text
+                              size="xs"
+                              fw={700}
+                              tt="uppercase"
+                              style={{ color: 'var(--mantine-color-zcash-light-color)', letterSpacing: '0.06em' }}
+                            >
+                              {t('auditor.cliKicker')}
+                            </Text>
+                          </Group>
+                          <Title order={2} size="h4">
+                            {t('auditor.cliHeading')}
+                          </Title>
+                        </Stack>
+                        <CopyActionButton
+                          value={verifyCliCommand}
+                          label={t('auditor.cliCopyButton')}
+                          copiedLabel={t('common.copied')}
+                        />
+                      </Group>
+                      <Text size="sm" c="dimmed">
+                        {t('auditor.cliBody')}
+                      </Text>
+                      <pre className="cli-snippet mono">{verifyCliCommand}</pre>
+                      <Text size="xs" c="dimmed">
+                        {t('auditor.cliExitLegend')}
+                      </Text>
+                    </Stack>
+                  </Card>
+                </Stack>
+              </SimpleGrid>
+            </Tabs.Panel>
+          </Box>
+        </Tabs>
+
+        {/* ADVANCED AREA: REAL-MODE TOOLS, IMPORT, START NEW GRANT, KEYS & TECHNICAL DETAILS */}
+        <Accordion
+          variant="contained"
+          radius="lg"
+          defaultValue={isDemoMode ? null : 'advanced'}
+          keepMounted
+          keepMountedMode="display-none"
+          data-testid="advanced-area"
+        >
+          <Accordion.Item value="advanced">
+            <Accordion.Control>
+              <Group justify="space-between" align="center" wrap="wrap" gap="sm" pr="xs">
+                <Group gap="sm" wrap="nowrap">
+                  <ThemeIcon color={isDemoMode ? 'blue' : 'yellow'} variant="light" size="md" radius="md">
+                    <SlidersIcon size={16} />
+                  </ThemeIcon>
+                  <Stack gap={1}>
+                    <Text fw={700} size="sm">
+                      {t('advanced.areaTitle')}
+                    </Text>
+                    <Text size="xs" c="dimmed">
+                      {t('advanced.areaHint')}
+                    </Text>
+                  </Stack>
+                </Group>
+                <Badge color={isDemoMode ? 'blue' : 'yellow'} variant="light" size="sm">
+                  {isDemoMode ? t('advanced.areaPillDemo') : t('advanced.areaPillReal')}
+                </Badge>
+              </Group>
+            </Accordion.Control>
+
+            <Accordion.Panel>
+              <Stack gap="lg" pt="xs">
+                {/* Grant & bundle tools */}
+                <Stack gap="xs">
+                  <Title order={3} size="h6" tt="uppercase" c="dimmed">
+                    {t('advanced.grantToolsHeading')}
+                  </Title>
+                  <Text size="xs" c="dimmed">
+                    {t('advanced.grantToolsHelp')}
+                  </Text>
+                  <Group gap="xs" wrap="wrap">
+                    <Button
                       type="button"
-                      className={`btn ${primaryAction === 'export-bundle' ? 'btn-primary' : 'btn-secondary'}`}
+                      variant="default"
+                      size="xs"
+                      data-testid="start-new-grant-btn"
+                      disabled={!startGrantGate.ok}
+                      title={
+                        startGrantGate.ok
+                          ? t('header.startNewGrantTitle')
+                          : startGrantGate.reason
+                      }
+                      onClick={() => {
+                        setConfirmReset(false);
+                        setConfirmNewGrant(true);
+                      }}
+                    >
+                      {t('action.startNewGrant')}
+                    </Button>
+
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept=".json,application/json"
+                      hidden
+                      onChange={handleImportBundle}
+                    />
+                    <Button
+                      type="button"
+                      variant="default"
+                      size="xs"
+                      title={t('header.importBundleTitle')}
+                      onClick={() => fileInputRef.current?.click()}
+                    >
+                      {t('action.importBundle')}
+                    </Button>
+
+                    <Button
+                      type="button"
+                      variant="default"
+                      size="xs"
                       onClick={handleExportBundle}
                     >
                       {t('action.exportBundle')}
-                    </button>
-                  </div>
-                </div>
-
-                <div className="card section-cli" data-testid="auditor-cli-card">
-                  <div className="section-head">
-                    <div>
-                      <span className="section-kicker">
-                        <TerminalIcon size={13} className="inline-kicker-icon" />
-                        {t('auditor.cliKicker')}
-                      </span>
-                      <h2>{t('auditor.cliHeading')}</h2>
-                    </div>
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      onClick={() => copyText(verifyCliCommand, 'cli-verify')}
-                    >
-                      {copiedKey === 'cli-verify' ? t('common.copied') : t('auditor.cliCopyButton')}
-                    </button>
-                  </div>
-                  <p className="muted">{t('auditor.cliBody')}</p>
-                  <pre className="cli-snippet mono">{verifyCliCommand}</pre>
-                  <p className="muted cli-legend">{t('auditor.cliExitLegend')}</p>
-                </div>
-              </div>
-            </div>
-          </section>
-      </main>
-
-      {/* ADVANCED AREA: REAL-MODE TOOLS, IMPORT, START NEW GRANT, KEYS & TECHNICAL DETAILS */}
-      <details
-        className="card advanced-area"
-        open={!isDemoMode}
-        data-testid="advanced-area"
-      >
-        <summary className="advanced-area-summary">
-          <div className="advanced-area-title-group">
-            <SlidersIcon size={17} className="advanced-area-icon" />
-            <div>
-              <strong className="advanced-area-title">{t('advanced.areaTitle')}</strong>
-              <span className="advanced-area-hint">{t('advanced.areaHint')}</span>
-            </div>
-          </div>
-          <span className={`pill ${isDemoMode ? 'pill-info' : 'pill-warn'}`}>
-            {isDemoMode ? t('advanced.areaPillDemo') : t('advanced.areaPillReal')}
-          </span>
-        </summary>
-
-        <div className="advanced-area-body">
-          {/* Grant & bundle tools */}
-          <div className="subblock advanced-subcard">
-            <div className="subblock-head">
-              <h3>{t('advanced.grantToolsHeading')}</h3>
-            </div>
-            <p className="muted">{t('advanced.grantToolsHelp')}</p>
-            <div className="bundle-actions">
-              {!confirmNewGrant ? (
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  data-testid="start-new-grant-btn"
-                  disabled={!startGrantGate.ok}
-                  title={
-                    startGrantGate.ok
-                      ? t('header.startNewGrantTitle')
-                      : startGrantGate.reason
-                  }
-                  onClick={() => {
-                    setConfirmReset(false);
-                    setConfirmNewGrant(true);
-                  }}
-                >
-                  {t('action.startNewGrant')}
-                </button>
-              ) : (
-                <div
-                  className="inline-confirm inline-confirm-warn"
-                  role="group"
-                  aria-label={t('header.confirmNewGrantAria')}
-                  data-testid="confirm-new-grant"
-                >
-                  <span className="confirm-prompt">{t('header.confirmNewGrantPrompt')}</span>
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={handleExportBundle}
-                  >
-                    {t('action.exportBundle')}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    data-testid="confirm-new-grant-proceed"
-                    disabled={!startGrantGate.ok}
-                    onClick={handleOpenNewGrantForm}
-                  >
-                    {t('common.continue')}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => setConfirmNewGrant(false)}
-                  >
-                    {t('common.cancel')}
-                  </button>
-                </div>
-              )}
-
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".json,application/json"
-                hidden
-                onChange={handleImportBundle}
-              />
-              <button
-                type="button"
-                className="btn btn-secondary"
-                title={t('header.importBundleTitle')}
-                onClick={() => fileInputRef.current?.click()}
-              >
-                {t('action.importBundle')}
-              </button>
-
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={handleExportBundle}
-              >
-                {t('action.exportBundle')}
-              </button>
-            </div>
-            {!startGrantGate.ok && (
-              <p className="disabled-hint" data-testid="start-grant-disabled-reason">
-                {startGrantGate.reason}
-              </p>
-            )}
-          </div>
-
-          {/* Committee keys & external signatures */}
-          <div className="subblock advanced-actions-group">
-            <div className="subblock-head">
-              <h3>{t('advanced.keyToolsHeading')}</h3>
-            </div>
-            <p className="muted">{t('advanced.keyToolsHelp')}</p>
-
-            {/* Sign with my key panel (in-memory only, never stored) */}
-            <details className="action-disclosure" open={!isDemoMode}>
-              <summary className="action-disclosure-summary">
-                <span>{t('advanced.signWithMyKey')}</span>
-                <span className="pill pill-warn">{t('advanced.inMemoryOnly')}</span>
-              </summary>
-              <form
-                className="panel-form"
-                onSubmit={handleSignWithOwnKey}
-                data-testid="own-key-form"
-                autoComplete="off"
-              >
-                <div className="callout callout-warn" data-testid="own-key-vault-warning">
-                  <strong>{t('advanced.vaultWarningTitle')}</strong>
-                  <p>{t('advanced.vaultWarning')}</p>
-                </div>
-
-                <div className="mode-toggle" role="group" aria-label={t('advanced.keyFormatAria')}>
-                  <button
-                    type="button"
-                    className={`btn btn-sm ${ownKeyMode === 'json' ? 'btn-toggle-active' : 'btn-secondary'}`}
-                    aria-pressed={ownKeyMode === 'json'}
-                    onClick={() => handleSwitchOwnKeyMode('json')}
-                  >
-                    {t('advanced.keyJsonMode')}
-                  </button>
-                  <button
-                    type="button"
-                    className={`btn btn-sm ${ownKeyMode === 'hex' ? 'btn-toggle-active' : 'btn-secondary'}`}
-                    aria-pressed={ownKeyMode === 'hex'}
-                    onClick={() => handleSwitchOwnKeyMode('hex')}
-                  >
-                    {t('advanced.hexMode')}
-                  </button>
-                </div>
-
-                {ownKeyMode === 'hex' && (
-                  <label className="field">
-                    <span>{t('advanced.memberSelect')}</span>
-                    <select
-                      className="input"
-                      data-testid="own-key-member-select"
-                      value={effectiveOwnKeyMemberId}
-                      onChange={(e) => {
-                        setOwnKeyMemberId(e.target.value);
-                        if (ownKeyError) setOwnKeyError(null);
-                        if (ownKeySuccess) setOwnKeySuccess(null);
-                      }}
-                    >
-                      {latestRules.members.map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.name} ({m.id}) — pk {shortHash(m.pubkey)}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                )}
-
-                <label className="field">
-                  <span>
-                    {ownKeyMode === 'json'
-                      ? t('advanced.jsonLabel')
-                      : t('advanced.hexLabel')}
-                  </span>
-                  <input
-                    type="password"
-                    name="zgg-ephemeral-secret"
-                    autoComplete="off"
-                    autoCorrect="off"
-                    autoCapitalize="off"
-                    spellCheck={false}
-                    className="input mono"
-                    data-testid="own-key-input"
-                    placeholder={
-                      ownKeyMode === 'json'
-                        ? t('advanced.jsonPlaceholder')
-                        : t('advanced.hexPlaceholder')
-                    }
-                    value={ownKeySecretInput}
-                    onChange={(e) => {
-                      setOwnKeySecretInput(e.target.value);
-                      if (ownKeyError) setOwnKeyError(null);
-                      if (ownKeySuccess) setOwnKeySuccess(null);
-                    }}
-                  />
-                </label>
-
-                {ownKeyInspection && (
-                  <div
-                    className={`key-status-bar ${ownKeyInspection.ok ? 'tone-success' : 'tone-danger'}`}
-                    data-testid="own-key-inspection"
-                  >
-                    {ownKeyInspection.ok ? (
-                      <span>
-                        {t('advanced.keyLoadedBefore')}
-                        <strong>{ownKeyInspection.member.name}</strong>
-                        {' ('}
-                        <code className="mono">{ownKeyInspection.member.id}</code>
-                        {t('advanced.keyLoadedAfter')}
-                      </span>
-                    ) : (
-                      <span>
-                        {
-                          formatOwnKeyInspectionError(
-                            ownKeyInspection.code,
-                            ownKeyInspection.reason,
-                            dict
-                          ).message
-                        }
-                      </span>
-                    )}
-                  </div>
-                )}
-
-                {isRulesPending ? (
-                  <p className="muted">{t('advanced.rulesPendingNote')}</p>
-                ) : (
-                  signDisabledReason && <p className="disabled-hint">{signDisabledReason}</p>
-                )}
-
-                {ownKeyError && (
-                  <div className="inline-error" role="alert" data-testid="own-key-error">
-                    <div>{ownKeyError.message}</div>
-                    <div className="error-tech mono">{ownKeyError.technical}</div>
-                  </div>
-                )}
-
-                {ownKeySuccess && (
-                  <div
-                    className="callout callout-success"
-                    role="status"
-                    data-testid="own-key-success"
-                  >
-                    {ownKeySuccess.kind === 'rules-signature' ? (
-                      <>
-                        <strong>
-                          {t('advanced.endorsedRulesTitle', { name: ownKeySuccess.memberName })}{' '}
-                          (<code className="mono">{ownKeySuccess.memberId}</code>)
-                        </strong>
-                        <p className="muted">{t('advanced.appendedJournal')}</p>
-                      </>
-                    ) : (
-                      <>
-                        <strong>
-                          {ownKeyApprovalFeedback?.title}{' '}
-                          (<code className="mono">{ownKeySuccess.memberId}</code>)
-                        </strong>
-                        <p className="muted">{ownKeyApprovalFeedback?.detail}</p>
-                      </>
-                    )}
-                  </div>
-                )}
-
-                {(() => {
-                  const ownKeyInvalid = Boolean(ownKeyInspection && !ownKeyInspection.ok);
-                  const ownKeySubmitDisabled = isRulesPending
-                    ? !canEndorseRules || ownKeySecretInput.trim().length === 0 || ownKeyInvalid
-                    : !canApprove || ownKeySecretInput.trim().length === 0 || ownKeyInvalid;
-                  const ownKeySubmitReason = ownKeyInvalid
-                    ? ownKeyInspection && !ownKeyInspection.ok
-                      ? formatOwnKeyInspectionError(
-                          ownKeyInspection.code,
-                          ownKeyInspection.reason,
-                          dict
-                        ).message
-                      : t('ownKeySubmit.keyMismatch')
-                    : ownKeySecretInput.trim().length === 0
-                      ? t('ownKeySubmit.pasteFirst')
-                      : isRulesPending
-                        ? !canEndorseRules
-                          ? endorseGate.ok
-                            ? undefined
-                            : endorseGate.reason
-                          : undefined
-                        : signDisabledReason ?? undefined;
-                  const ownKeyPrimary =
-                    !isDemoMode &&
-                    !ownKeySubmitDisabled &&
-                    (isRulesPending
-                      ? primaryAction === 'endorse-rules'
-                      : primaryAction === 'sign-vote');
-                  return (
-                    <>
-                      <div className="btn-row">
-                        {isRulesPending ? (
-                          <button
-                            type="submit"
-                            className={`btn btn-sm ${ownKeyPrimary ? 'btn-primary' : 'btn-secondary'}`}
-                            data-testid="own-key-endorse-submit"
-                            disabled={ownKeySubmitDisabled}
-                            title={ownKeySubmitReason}
-                          >
-                            {t('advanced.submitEndorse')}
-                          </button>
-                        ) : (
-                          <button
-                            type="submit"
-                            className={`btn btn-sm ${ownKeyPrimary ? 'btn-primary' : 'btn-secondary'}`}
-                            data-testid="own-key-sign-submit"
-                            disabled={ownKeySubmitDisabled}
-                            title={ownKeySubmitReason}
-                          >
-                            {t('advanced.submitSign')}
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm"
-                          data-testid="own-key-forget-btn"
-                          disabled={
-                            ownKeySecretInput.length === 0 && !ownKeyError && !ownKeySuccess
-                          }
-                          title={
-                            ownKeySecretInput.length === 0 && !ownKeyError && !ownKeySuccess
-                              ? t('advanced.noKeyTitle')
-                              : t('advanced.clearKeyTitle')
-                          }
-                          onClick={handleForgetOwnKey}
-                        >
-                          {t('advanced.forgetKey')}
-                        </button>
-                      </div>
-                      {ownKeySubmitDisabled && ownKeySubmitReason && (
-                        <p className="disabled-hint">{ownKeySubmitReason}</p>
-                      )}
-                    </>
-                  );
-                })()}
-              </form>
-            </details>
-
-            {/* Real-mode external signature panel (zgg sign-rules / zgg sign, auto-detected) */}
-            <details className="action-disclosure" open={!isDemoMode}>
-              <summary className="action-disclosure-summary">
-                <span>{t('advanced.submitExternal')}</span>
-                <span className="pill pill-info">zgg sign / sign-rules</span>
-              </summary>
-              <form
-                className="panel-form"
-                onSubmit={handleAddExternalApproval}
-                data-testid="external-approval-form"
-              >
-                <p className="muted">
-                  {t('advanced.externalHintBefore')}
-                  <code className="mono">RulesSignature</code>
-                  {t('advanced.externalHintJson1')}
-                  <code className="mono">zgg sign-rules</code>
-                  {t('advanced.externalHintOr')}
-                  <code className="mono">Approval</code>
-                  {t('advanced.externalHintJson2')}
-                  <code className="mono">zgg sign</code>
-                  {t('advanced.externalHintAfter')}
-                </p>
-                <label className="field">
-                  <span>
-                    {isRulesPending
-                      ? t('advanced.externalLabelRulesPending')
-                      : t('advanced.externalLabel')}
-                  </span>
-                  <textarea
-                    className="textarea mono"
-                    rows={4}
-                    data-testid="external-approval-input"
-                    placeholder={
-                      isRulesPending
-                        ? '{\n  "memberId": "boris",\n  "rulesHash": "...",\n  "sig": "..."\n}'
-                        : '{\n  "memberId": "boris",\n  "decisionHash": "...",\n  "sig": "..."\n}'
-                    }
-                    value={externalApprovalText}
-                    disabled={!canExternalSignature}
-                    onChange={(e) => {
-                      setExternalApprovalText(e.target.value);
-                      if (externalApprovalError) setExternalApprovalError(null);
-                      // R6-12: Clear previous signature success when input changes.
-                      if (externalApprovalSuccess) setExternalApprovalSuccess(null);
-                    }}
-                  />
-                </label>
-
-                {!canExternalSignature && (
-                  <p className="disabled-hint">
-                    {t('advanced.externalDisabled', { status: badge.label })}
-                  </p>
-                )}
-
-                {externalApprovalError && (
-                  <div
-                    className="inline-error"
-                    role="alert"
-                    data-testid="external-approval-error"
-                  >
-                    <div>{externalApprovalError.message}</div>
-                    <div className="error-tech mono">{externalApprovalError.technical}</div>
-                  </div>
-                )}
-
-                {externalApprovalSuccess && (
-                  <div
-                    className="callout callout-success"
-                    role="status"
-                    data-testid="external-approval-success"
-                  >
-                    {externalApprovalSuccess.kind === 'rules-signature' ? (
-                      <>
-                        <strong>
-                          {t('advanced.rulesEndorsementVerified', {
-                            name: externalApprovalSuccess.memberName,
-                          })}{' '}
-                          (<code className="mono">{externalApprovalSuccess.memberId}</code>)
-                        </strong>
-                        <p className="muted">{t('advanced.recordedCurrentPeriod')}</p>
-                      </>
-                    ) : (
-                      <>
-                        <strong>
-                          {externalApprovalFeedback?.title}{' '}
-                          (<code className="mono">{externalApprovalSuccess.memberId}</code>)
-                        </strong>
-                        <p className="muted">{externalApprovalFeedback?.detail}</p>
-                      </>
-                    )}
-                  </div>
-                )}
-
-                <div className="btn-row">
-                  <button
-                    type="submit"
-                    className="btn btn-secondary btn-sm"
-                    data-testid="external-approval-submit"
-                    disabled={!canExternalSignature}
-                    title={
-                      canExternalSignature
-                        ? undefined
-                        : t('advanced.externalDisabled', { status: badge.label })
-                    }
-                  >
-                    {isRulesPending
-                      ? t('advanced.submitRulesEndorsement')
-                      : t('advanced.submitExternal')}
-                  </button>
-                  {(externalApprovalText.length > 0 || externalApprovalSuccess || externalApprovalError) && (
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      onClick={() => {
-                        setExternalApprovalText('');
-                        setExternalApprovalError(null);
-                        // R6-12: Clear previous signature success on Clear.
-                        setExternalApprovalSuccess(null);
-                      }}
-                    >
-                      {t('common.clear')}
-                    </button>
+                    </Button>
+                  </Group>
+                  {!startGrantGate.ok && (
+                    <Text size="xs" c="dimmed" data-testid="start-grant-disabled-reason">
+                      {startGrantGate.reason}
+                    </Text>
                   )}
-                </div>
-              </form>
-            </details>
-          </div>
+                </Stack>
 
-          {/* Technical details: hash-chained journal & raw bundle JSON (always collapsed by default) */}
-          <details className="tech-details journal-details" data-testid="journal-technical-details">
-            <summary>
-              {t('footer.summary', {
-                count: data.journal.length,
-                word: t('common.entryWord', { count: data.journal.length }),
-              })}
-            </summary>
-            <div className="tech-details-body">
-              <dl className="kv-grid tech-kv">
-                <div className="kv-row">
-                  <dt>rulesHash</dt>
-                  <dd className="mono break-all">
-                    {currentRulesHash || '—'}{' '}
-                    {currentRulesHash && (
-                      <button
-                        type="button"
-                        className="btn-tiny"
-                        onClick={() => copyText(currentRulesHash, 'footer-rulesHash')}
-                      >
-                        {copiedKey === 'footer-rulesHash' ? t('common.copied') : t('common.copy')}
-                      </button>
-                    )}
-                  </dd>
-                </div>
-                {journalVerify.head && (
-                  <div className="kv-row">
-                    <dt>{t('footer.journalHead')}</dt>
-                    <dd className="mono break-all">
-                      seq {journalVerify.head.seq} · {journalVerify.head.hash}
-                    </dd>
-                  </div>
-                )}
-              </dl>
+                <Divider />
 
-              <table className="data-table journal-table">
-                <thead>
-                  <tr>
-                    <th>seq</th>
-                    <th>type</th>
-                    <th>details</th>
-                    <th>at</th>
-                    <th>entryHash</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.journal.map((entry, idx) => {
-                    let hash = '—';
-                    try {
-                      hash = shortHash(entryHash(entry));
-                    } catch {
-                      hash = 'invalid';
-                    }
-                    return (
-                      <tr key={idx}>
-                        <td className="mono">{entry.seq}</td>
-                        <td>
-                          <code className="mono">{entry.type}</code>
-                        </td>
-                        <td className="mono muted">{formatJournalEntryDetails(entry, t)}</td>
-                        <td className="mono muted">{entry.at}</td>
-                        <td className="mono">{hash}</td>
-                      </tr>
-                    );
+                {/* Committee keys & external signatures */}
+                <Stack gap="sm">
+                  <Stack gap={2}>
+                    <Title order={3} size="h6" tt="uppercase" c="dimmed">
+                      {t('advanced.keyToolsHeading')}
+                    </Title>
+                    <Text size="xs" c="dimmed">
+                      {t('advanced.keyToolsHelp')}
+                    </Text>
+                  </Stack>
+
+                  <Accordion
+                    variant="contained"
+                    radius="md"
+                    multiple
+                    defaultValue={isDemoMode ? [] : ['own-key', 'external']}
+                    keepMounted
+                    keepMountedMode="display-none"
+                  >
+                    {/* Sign with my key panel (in-memory only, never stored) */}
+                    <Accordion.Item value="own-key">
+                      <Accordion.Control>
+                        <Group justify="space-between" wrap="wrap" gap="xs" pr="xs">
+                          <Text size="sm" fw={600}>
+                            {t('advanced.signWithMyKey')}
+                          </Text>
+                          <Badge color="yellow" variant="light" size="xs">
+                            {t('advanced.inMemoryOnly')}
+                          </Badge>
+                        </Group>
+                      </Accordion.Control>
+                      <Accordion.Panel>
+                        <form
+                          onSubmit={handleSignWithOwnKey}
+                          data-testid="own-key-form"
+                          autoComplete="off"
+                        >
+                          <Stack gap="sm">
+                            <Alert
+                              color="yellow"
+                              variant="light"
+                              data-testid="own-key-vault-warning"
+                              title={t('advanced.vaultWarningTitle')}
+                            >
+                              <Text size="sm">{t('advanced.vaultWarning')}</Text>
+                            </Alert>
+
+                            <Group gap="xs" role="group" aria-label={t('advanced.keyFormatAria')}>
+                              <Button
+                                type="button"
+                                size="xs"
+                                variant={ownKeyMode === 'json' ? 'light' : 'default'}
+                                color={ownKeyMode === 'json' ? 'zcash' : undefined}
+                                aria-pressed={ownKeyMode === 'json'}
+                                onClick={() => handleSwitchOwnKeyMode('json')}
+                              >
+                                {t('advanced.keyJsonMode')}
+                              </Button>
+                              <Button
+                                type="button"
+                                size="xs"
+                                variant={ownKeyMode === 'hex' ? 'light' : 'default'}
+                                color={ownKeyMode === 'hex' ? 'zcash' : undefined}
+                                aria-pressed={ownKeyMode === 'hex'}
+                                onClick={() => handleSwitchOwnKeyMode('hex')}
+                              >
+                                {t('advanced.hexMode')}
+                              </Button>
+                            </Group>
+
+                            {ownKeyMode === 'hex' && (
+                              <NativeSelect
+                                label={t('advanced.memberSelect')}
+                                data-testid="own-key-member-select"
+                                value={effectiveOwnKeyMemberId}
+                                onChange={(e) => {
+                                  setOwnKeyMemberId(e.currentTarget.value);
+                                  if (ownKeyError) setOwnKeyError(null);
+                                  if (ownKeySuccess) setOwnKeySuccess(null);
+                                }}
+                                data={latestRules.members.map((m) => ({
+                                  value: m.id,
+                                  label: `${m.name} (${m.id}) — pk ${shortHash(m.pubkey)}`,
+                                }))}
+                              />
+                            )}
+
+                            <TextInput
+                              type="password"
+                              name="zgg-ephemeral-secret"
+                              autoComplete="off"
+                              autoCorrect="off"
+                              autoCapitalize="off"
+                              spellCheck={false}
+                              label={
+                                ownKeyMode === 'json'
+                                  ? t('advanced.jsonLabel')
+                                  : t('advanced.hexLabel')
+                              }
+                              classNames={{ input: 'mono' }}
+                              data-testid="own-key-input"
+                              placeholder={
+                                ownKeyMode === 'json'
+                                  ? t('advanced.jsonPlaceholder')
+                                  : t('advanced.hexPlaceholder')
+                              }
+                              value={ownKeySecretInput}
+                              onChange={(e) => {
+                                setOwnKeySecretInput(e.currentTarget.value);
+                                if (ownKeyError) setOwnKeyError(null);
+                                if (ownKeySuccess) setOwnKeySuccess(null);
+                              }}
+                            />
+
+                            {ownKeyInspection && (
+                              <Alert
+                                color={ownKeyInspection.ok ? 'teal' : 'red'}
+                                variant="light"
+                                data-testid="own-key-inspection"
+                              >
+                                {ownKeyInspection.ok ? (
+                                  <Text size="sm">
+                                    {t('advanced.keyLoadedBefore')}
+                                    <strong>{ownKeyInspection.member.name}</strong>
+                                    {' ('}
+                                    <code className="mono">{ownKeyInspection.member.id}</code>
+                                    {t('advanced.keyLoadedAfter')}
+                                  </Text>
+                                ) : (
+                                  <Text size="sm">
+                                    {
+                                      formatOwnKeyInspectionError(
+                                        ownKeyInspection.code,
+                                        ownKeyInspection.reason,
+                                        dict
+                                      ).message
+                                    }
+                                  </Text>
+                                )}
+                              </Alert>
+                            )}
+
+                            {isRulesPending ? (
+                              <Text size="xs" c="dimmed">
+                                {t('advanced.rulesPendingNote')}
+                              </Text>
+                            ) : (
+                              signDisabledReason && (
+                                <Text size="xs" c="dimmed">
+                                  {signDisabledReason}
+                                </Text>
+                              )
+                            )}
+
+                            {ownKeyError && (
+                              <Alert
+                                color="red"
+                                variant="light"
+                                role="alert"
+                                data-testid="own-key-error"
+                              >
+                                <Text size="sm">{ownKeyError.message}</Text>
+                                <Text size="xs" c="dimmed" className="mono break-all">
+                                  {ownKeyError.technical}
+                                </Text>
+                              </Alert>
+                            )}
+
+                            {ownKeySuccess && (
+                              <Alert
+                                color="teal"
+                                variant="light"
+                                role="status"
+                                data-testid="own-key-success"
+                              >
+                                {ownKeySuccess.kind === 'rules-signature' ? (
+                                  <Stack gap={2}>
+                                    <Text fw={700} size="sm">
+                                      {t('advanced.endorsedRulesTitle', {
+                                        name: ownKeySuccess.memberName,
+                                      })}{' '}
+                                      (<code className="mono">{ownKeySuccess.memberId}</code>)
+                                    </Text>
+                                    <Text size="xs" c="dimmed">
+                                      {t('advanced.appendedJournal')}
+                                    </Text>
+                                  </Stack>
+                                ) : (
+                                  <Stack gap={2}>
+                                    <Text fw={700} size="sm">
+                                      {ownKeyApprovalFeedback?.title}{' '}
+                                      (<code className="mono">{ownKeySuccess.memberId}</code>)
+                                    </Text>
+                                    <Text size="xs" c="dimmed">
+                                      {ownKeyApprovalFeedback?.detail}
+                                    </Text>
+                                  </Stack>
+                                )}
+                              </Alert>
+                            )}
+
+                            {(() => {
+                              const ownKeyInvalid = Boolean(ownKeyInspection && !ownKeyInspection.ok);
+                              const ownKeySubmitDisabled = isRulesPending
+                                ? !canEndorseRules ||
+                                  ownKeySecretInput.trim().length === 0 ||
+                                  ownKeyInvalid
+                                : !canApprove ||
+                                  ownKeySecretInput.trim().length === 0 ||
+                                  ownKeyInvalid;
+                              const ownKeySubmitReason = ownKeyInvalid
+                                ? ownKeyInspection && !ownKeyInspection.ok
+                                  ? formatOwnKeyInspectionError(
+                                      ownKeyInspection.code,
+                                      ownKeyInspection.reason,
+                                      dict
+                                    ).message
+                                  : t('ownKeySubmit.keyMismatch')
+                                : ownKeySecretInput.trim().length === 0
+                                  ? t('ownKeySubmit.pasteFirst')
+                                  : isRulesPending
+                                    ? !canEndorseRules
+                                      ? endorseGate.ok
+                                        ? undefined
+                                        : endorseGate.reason
+                                      : undefined
+                                    : signDisabledReason ?? undefined;
+                              const ownKeyPrimary =
+                                !isDemoMode &&
+                                !ownKeySubmitDisabled &&
+                                (isRulesPending
+                                  ? primaryAction === 'endorse-rules'
+                                  : primaryAction === 'sign-vote');
+                              return (
+                                <Stack gap={6}>
+                                  <Group gap="xs" wrap="wrap">
+                                    {isRulesPending ? (
+                                      <Button
+                                        type="submit"
+                                        size="xs"
+                                        variant={ownKeyPrimary ? 'filled' : 'default'}
+                                        data-testid="own-key-endorse-submit"
+                                        disabled={ownKeySubmitDisabled}
+                                        title={ownKeySubmitReason}
+                                      >
+                                        {t('advanced.submitEndorse')}
+                                      </Button>
+                                    ) : (
+                                      <Button
+                                        type="submit"
+                                        size="xs"
+                                        variant={ownKeyPrimary ? 'filled' : 'default'}
+                                        data-testid="own-key-sign-submit"
+                                        disabled={ownKeySubmitDisabled}
+                                        title={ownKeySubmitReason}
+                                      >
+                                        {t('advanced.submitSign')}
+                                      </Button>
+                                    )}
+                                    <Button
+                                      type="button"
+                                      variant="default"
+                                      size="xs"
+                                      data-testid="own-key-forget-btn"
+                                      disabled={
+                                        ownKeySecretInput.length === 0 &&
+                                        !ownKeyError &&
+                                        !ownKeySuccess
+                                      }
+                                      title={
+                                        ownKeySecretInput.length === 0 &&
+                                        !ownKeyError &&
+                                        !ownKeySuccess
+                                          ? t('advanced.noKeyTitle')
+                                          : t('advanced.clearKeyTitle')
+                                      }
+                                      onClick={handleForgetOwnKey}
+                                    >
+                                      {t('advanced.forgetKey')}
+                                    </Button>
+                                  </Group>
+                                  {ownKeySubmitDisabled && ownKeySubmitReason && (
+                                    <Text size="xs" c="dimmed">
+                                      {ownKeySubmitReason}
+                                    </Text>
+                                  )}
+                                </Stack>
+                              );
+                            })()}
+                          </Stack>
+                        </form>
+                      </Accordion.Panel>
+                    </Accordion.Item>
+
+                    {/* Real-mode external signature panel (zgg sign-rules / zgg sign, auto-detected) */}
+                    <Accordion.Item value="external">
+                      <Accordion.Control>
+                        <Group justify="space-between" wrap="wrap" gap="xs" pr="xs">
+                          <Text size="sm" fw={600}>
+                            {t('advanced.submitExternal')}
+                          </Text>
+                          <Badge color="blue" variant="light" size="xs">
+                            zgg sign / sign-rules
+                          </Badge>
+                        </Group>
+                      </Accordion.Control>
+                      <Accordion.Panel>
+                        <form
+                          onSubmit={handleAddExternalApproval}
+                          data-testid="external-approval-form"
+                        >
+                          <Stack gap="sm">
+                            <Text size="xs" c="dimmed">
+                              {t('advanced.externalHintBefore')}
+                              <code className="mono">RulesSignature</code>
+                              {t('advanced.externalHintJson1')}
+                              <code className="mono">zgg sign-rules</code>
+                              {t('advanced.externalHintOr')}
+                              <code className="mono">Approval</code>
+                              {t('advanced.externalHintJson2')}
+                              <code className="mono">zgg sign</code>
+                              {t('advanced.externalHintAfter')}
+                            </Text>
+
+                            <Textarea
+                              label={
+                                isRulesPending
+                                  ? t('advanced.externalLabelRulesPending')
+                                  : t('advanced.externalLabel')
+                              }
+                              classNames={{ input: 'mono' }}
+                              minRows={4}
+                              autosize
+                              data-testid="external-approval-input"
+                              placeholder={
+                                isRulesPending
+                                  ? '{\n  "memberId": "boris",\n  "rulesHash": "...",\n  "sig": "..."\n}'
+                                  : '{\n  "memberId": "boris",\n  "decisionHash": "...",\n  "sig": "..."\n}'
+                              }
+                              value={externalApprovalText}
+                              disabled={!canExternalSignature}
+                              onChange={(e) => {
+                                setExternalApprovalText(e.currentTarget.value);
+                                if (externalApprovalError) setExternalApprovalError(null);
+                                // R6-12: Clear previous signature success when input changes.
+                                if (externalApprovalSuccess) setExternalApprovalSuccess(null);
+                              }}
+                            />
+
+                            {!canExternalSignature && (
+                              <Text size="xs" c="dimmed">
+                                {t('advanced.externalDisabled', { status: badge.label })}
+                              </Text>
+                            )}
+
+                            {externalApprovalError && (
+                              <Alert
+                                color="red"
+                                variant="light"
+                                role="alert"
+                                data-testid="external-approval-error"
+                              >
+                                <Text size="sm">{externalApprovalError.message}</Text>
+                                <Text size="xs" c="dimmed" className="mono break-all">
+                                  {externalApprovalError.technical}
+                                </Text>
+                              </Alert>
+                            )}
+
+                            {externalApprovalSuccess && (
+                              <Alert
+                                color="teal"
+                                variant="light"
+                                role="status"
+                                data-testid="external-approval-success"
+                              >
+                                {externalApprovalSuccess.kind === 'rules-signature' ? (
+                                  <Stack gap={2}>
+                                    <Text fw={700} size="sm">
+                                      {t('advanced.rulesEndorsementVerified', {
+                                        name: externalApprovalSuccess.memberName,
+                                      })}{' '}
+                                      (<code className="mono">{externalApprovalSuccess.memberId}</code>)
+                                    </Text>
+                                    <Text size="xs" c="dimmed">
+                                      {t('advanced.recordedCurrentPeriod')}
+                                    </Text>
+                                  </Stack>
+                                ) : (
+                                  <Stack gap={2}>
+                                    <Text fw={700} size="sm">
+                                      {externalApprovalFeedback?.title}{' '}
+                                      (<code className="mono">{externalApprovalSuccess.memberId}</code>)
+                                    </Text>
+                                    <Text size="xs" c="dimmed">
+                                      {externalApprovalFeedback?.detail}
+                                    </Text>
+                                  </Stack>
+                                )}
+                              </Alert>
+                            )}
+
+                            <Group gap="xs" wrap="wrap">
+                              <Button
+                                type="submit"
+                                variant="default"
+                                size="xs"
+                                data-testid="external-approval-submit"
+                                disabled={!canExternalSignature}
+                                title={
+                                  canExternalSignature
+                                    ? undefined
+                                    : t('advanced.externalDisabled', { status: badge.label })
+                                }
+                              >
+                                {isRulesPending
+                                  ? t('advanced.submitRulesEndorsement')
+                                  : t('advanced.submitExternal')}
+                              </Button>
+                              {(externalApprovalText.length > 0 ||
+                                externalApprovalSuccess ||
+                                externalApprovalError) && (
+                                <Button
+                                  type="button"
+                                  variant="default"
+                                  size="xs"
+                                  onClick={() => {
+                                    setExternalApprovalText('');
+                                    setExternalApprovalError(null);
+                                    // R6-12: Clear previous signature success on Clear.
+                                    setExternalApprovalSuccess(null);
+                                  }}
+                                >
+                                  {t('common.clear')}
+                                </Button>
+                              )}
+                            </Group>
+                          </Stack>
+                        </form>
+                      </Accordion.Panel>
+                    </Accordion.Item>
+                  </Accordion>
+                </Stack>
+
+                {/* Technical details: hash-chained journal & raw bundle JSON (always collapsed by default) */}
+                <TechnicalDetailsAccordion
+                  label={t('footer.summary', {
+                    count: data.journal.length,
+                    word: t('common.entryWord', { count: data.journal.length }),
                   })}
-                </tbody>
-              </table>
+                  testId="journal-technical-details"
+                >
+                  <dl className="zgg-kv-grid">
+                    <div className="zgg-kv-row">
+                      <dt>rulesHash</dt>
+                      <dd>
+                        <Group gap="xs" wrap="wrap">
+                          <span className="mono break-all">{currentRulesHash || '—'}</span>
+                          {currentRulesHash && (
+                            <CopyActionButton
+                              value={currentRulesHash}
+                              label={t('common.copy')}
+                              copiedLabel={t('common.copied')}
+                              compact
+                            />
+                          )}
+                        </Group>
+                      </dd>
+                    </div>
+                    {journalVerify.head && (
+                      <div className="zgg-kv-row">
+                        <dt>{t('footer.journalHead')}</dt>
+                        <dd className="mono break-all">
+                          seq {journalVerify.head.seq} · {journalVerify.head.hash}
+                        </dd>
+                      </div>
+                    )}
+                  </dl>
 
-              {rawBundlePreview && (
-                <details className="tech-details">
-                  <summary>{t('footer.rawBundle')}</summary>
-                  <pre className="json-preview mono">{rawBundlePreview}</pre>
-                </details>
-              )}
-            </div>
-          </details>
-        </div>
-      </details>
+                  <Table.ScrollContainer minWidth={560}>
+                    <Table striped highlightOnHover withTableBorder>
+                      <Table.Thead>
+                        <Table.Tr>
+                          <Table.Th>seq</Table.Th>
+                          <Table.Th>type</Table.Th>
+                          <Table.Th>details</Table.Th>
+                          <Table.Th>at</Table.Th>
+                          <Table.Th>entryHash</Table.Th>
+                        </Table.Tr>
+                      </Table.Thead>
+                      <Table.Tbody>
+                        {data.journal.map((entry, idx) => {
+                          let hash = '—';
+                          try {
+                            hash = shortHash(entryHash(entry));
+                          } catch {
+                            hash = 'invalid';
+                          }
+                          return (
+                            <Table.Tr key={idx}>
+                              <Table.Td className="mono">{entry.seq}</Table.Td>
+                              <Table.Td>
+                                <code className="mono">{entry.type}</code>
+                              </Table.Td>
+                              <Table.Td className="mono">
+                                <Text size="xs" c="dimmed" className="mono">
+                                  {formatJournalEntryDetails(entry, t)}
+                                </Text>
+                              </Table.Td>
+                              <Table.Td className="mono">
+                                <Text size="xs" c="dimmed" className="mono">
+                                  {entry.at}
+                                </Text>
+                              </Table.Td>
+                              <Table.Td className="mono">{hash}</Table.Td>
+                            </Table.Tr>
+                          );
+                        })}
+                      </Table.Tbody>
+                    </Table>
+                  </Table.ScrollContainer>
 
-      {/* TRUST BOUNDARIES */}
-      <footer className="app-footer">
-        <p className="trust-note">{t('footer.trustNote')}</p>
-      </footer>
-    </div>
+                  {rawBundlePreview && (
+                    <TechnicalDetailsAccordion label={t('footer.rawBundle')}>
+                      <pre className="json-preview mono">{rawBundlePreview}</pre>
+                    </TechnicalDetailsAccordion>
+                  )}
+                </TechnicalDetailsAccordion>
+              </Stack>
+            </Accordion.Panel>
+          </Accordion.Item>
+        </Accordion>
+
+        {/* TRUST BOUNDARIES */}
+        <Box component="footer" py="xs">
+          <Text size="xs" c="dimmed" ta="center">
+            {t('footer.trustNote')}
+          </Text>
+        </Box>
+      </Stack>
+    </Container>
   );
 }
 
 interface MemoDisplayProps {
   memo: string;
-  copied: boolean;
-  onCopy: () => void;
   t: AppTranslate;
 }
 
-function MemoDisplay({ memo, copied, onCopy, t }: MemoDisplayProps) {
+function MemoDisplay({ memo, t }: MemoDisplayProps) {
   const { header, body } = splitPaymentMemo(memo);
   return (
-    <div className="memo-preview">
-      <div className="memo-preview-head">
-        <strong>{t('memo.title')}</strong>
-        <button type="button" className="btn-tiny" onClick={onCopy}>
-          {copied ? t('common.copied') : t('memo.copyButton')}
-        </button>
-      </div>
-      <div className="memo-box" data-testid="payment-memo">
-        {body ? (
-          <div className="memo-body">{body}</div>
-        ) : (
-          <div className="memo-body muted">{t('memo.noBody')}</div>
-        )}
-        <details className="tech-details">
-          <summary>{t('common.technicalDetails')}</summary>
-          <div className="tech-details-body">
-            <div className="memo-zgg-header mono">{header}</div>
-          </div>
-        </details>
-      </div>
-    </div>
+    <Paper withBorder p="sm" radius="md">
+      <Stack gap="xs">
+        <Group justify="space-between" align="center" wrap="wrap" gap="xs">
+          <Text fw={700} size="sm">
+            {t('memo.title')}
+          </Text>
+          <CopyActionButton
+            value={memo}
+            label={t('memo.copyButton')}
+            copiedLabel={t('common.copied')}
+            compact
+          />
+        </Group>
+        <Stack gap="xs" data-testid="payment-memo">
+          {body ? (
+            <Text size="sm">{body}</Text>
+          ) : (
+            <Text size="sm" c="dimmed">
+              {t('memo.noBody')}
+            </Text>
+          )}
+          <TechnicalDetailsAccordion label={t('common.technicalDetails')}>
+            <code className="mono break-all">{header}</code>
+          </TechnicalDetailsAccordion>
+        </Stack>
+      </Stack>
+    </Paper>
   );
 }

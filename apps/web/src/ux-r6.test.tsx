@@ -439,13 +439,16 @@ describe('UX guidance: stepper, next-step text, disabled reasons, collapsed deta
     expect(html).toContain('data-testid="open-request-disabled-reason"');
     expect(html).toContain('Needs 2 more approvals (0 of 2).');
 
-    // Every "Technical details" <details> block is closed by default (no `open` attribute)
-    const techDetailsTags = html.match(/<details[^>]*class="[^"]*tech-details[^"]*"[^>]*>/g) ?? [];
-    expect(techDetailsTags.length).toBeGreaterThanOrEqual(2);
-    for (const tag of techDetailsTags) {
-      expect(tag).not.toMatch(/\bopen(=| |>)/);
+    // Every "Technical details" Accordion block is closed by default (aria-expanded="false")
+    const techDetailsControls =
+      html.match(
+        /class="[^"]*tech-details[^"]*"[^>]*>[\s\S]*?<button[^>]*class="[^"]*mantine-Accordion-control[^"]*"[^>]*>/g
+      ) ?? [];
+    expect(techDetailsControls.length).toBeGreaterThanOrEqual(2);
+    for (const block of techDetailsControls) {
+      expect(block).toContain('aria-expanded="false"');
     }
-    expect(html).toContain('<summary>Technical details</summary>');
+    expect(html).toMatch(/mantine-Accordion-label[^>]*>[\s\S]*?Technical details/);
   });
 
   it('maps import, external signature, txid, memo check, and edit-copy errors to human guidance + technical code', () => {
@@ -580,8 +583,10 @@ describe('Codex R6b web regression fixes', () => {
     // and displays the Excluded / uncounted records section (R6-1)
     const htmlWithCountedBoris = renderAppWithStoredData(resubBoris.nextData);
     expect(htmlWithCountedBoris).toContain('data-testid="excluded-votes-section"');
-    expect(htmlWithCountedBoris).toMatch(/data-testid="demo-sign-boris"[^>]*disabled=""/);
-    expect(htmlWithCountedBoris).not.toMatch(/data-testid="demo-sign-dana"[^>]*disabled=""/);
+    const borisBtnTag = htmlWithCountedBoris.match(/<button[^>]*data-testid="demo-sign-boris"[^>]*>/)?.[0] ?? '';
+    const danaBtnTag = htmlWithCountedBoris.match(/<button[^>]*data-testid="demo-sign-dana"[^>]*>/)?.[0] ?? '';
+    expect(borisBtnTag).toContain('disabled=""');
+    expect(danaBtnTag).not.toContain('disabled=""');
 
     // Dana CAN resubmit via applyOwnKeyApproval and reach quorum!
     const resubDana = applyOwnKeyApproval({
@@ -776,7 +781,8 @@ describe('Codex R6b web regression fixes', () => {
     expect(html).toContain('data-testid="blocked-open-request-banner"');
     expect(html).toContain('Export bundle.json');
     expect(html).not.toContain('data-testid="zcash-link"');
-    expect(html).toMatch(/data-testid="start-new-grant-btn"[^>]*disabled=""/);
+    const startGrantBtnTag = html.match(/<button[^>]*data-testid="start-new-grant-btn"[^>]*>/)?.[0] ?? '';
+    expect(startGrantBtnTag).toContain('disabled=""');
   });
 
   it('R6-9: requires explicit confirmation before import discards user-recorded rules endorsements, allowing untouched demo and strict extensions', () => {
