@@ -544,6 +544,21 @@ textarea:disabled,
     align-items: stretch;
   }
 
+  .zgg-next-step-group > * {
+    flex: 0 0 auto !important;
+  }
+
+  .hero-collapsed > .mantine-Group-root {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .hero-collapsed > .mantine-Group-root > * {
+    flex: 0 0 auto !important;
+    width: 100%;
+  }
+
   /* Role tabs: compact segmented control bar, scrollable if localized labels are long */
   .zgg-role-tabs-list {
     display: flex;
@@ -569,7 +584,7 @@ textarea:disabled,
   .zgg-role-tab {
     flex: 1 0 auto;
     min-height: 44px;
-    padding: 8px 10px;
+    padding: 6px 8px;
     border-radius: var(--mantine-radius-md);
     border: 1px solid transparent;
     background: transparent;
@@ -598,19 +613,19 @@ textarea:disabled,
   .zgg-role-tab-inner {
     align-items: center;
     justify-content: center;
-    gap: 6px;
+    gap: 5px;
   }
 
   .zgg-role-tab-icon {
-    width: 24px;
-    height: 24px;
-    min-width: 24px;
-    min-height: 24px;
+    width: 22px;
+    height: 22px;
+    min-width: 22px;
+    min-height: 22px;
   }
 
   .zgg-role-tab-icon svg {
-    width: 14px;
-    height: 14px;
+    width: 13px;
+    height: 13px;
   }
 
   .zgg-role-tab-title-row {
@@ -620,7 +635,7 @@ textarea:disabled,
   }
 
   .zgg-role-tab-title {
-    font-size: 13px;
+    font-size: 12.5px;
     white-space: nowrap;
   }
 
@@ -643,6 +658,7 @@ textarea:disabled,
   }
 
   .zgg-payment-request-actions {
+    flex: 0 0 auto !important;
     width: 100%;
   }
 
