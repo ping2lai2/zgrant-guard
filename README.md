@@ -41,10 +41,29 @@ Reset with **Reset demo** (top right). Step-by-step manual checks are in Russian
 
 ```
 zgg verify <bundle.json> [--expect-rules <64hex>]   exit 0 ok · 1 check failed · 2 corrupt/usage
-zgg sign <decision.json> --key <key.json>          prints an Approval (real mode: each member signs on their own machine)
+zgg init --rules <rules.json> --decision <decision.json> [--decision ...] --out <bundle.json>
+                                                    new bundle: rules fixed in the journal, decisions attached
+zgg add-approval <bundle.json> <approval.json>... --out <new.json>
+                                                    append signatures made on other machines (checked against current rules)
+zgg sign <decision.json> --key <key.json>          prints an Approval for this member
 zgg keygen <memberId>                              new ed25519 key (keep secretKey private)
 zgg demo-keys                                      lists the public DEMO keys
 ```
+
+### Real mode (no DEMO keys)
+
+Each member keeps their own key; nobody shares a secret.
+
+```sh
+zgg keygen aliya > aliya.key.json            # on Aliya's machine; publish only "pubkey"
+# coordinator writes rules.json (members' pubkeys, threshold, recusals) and decision.json
+zgg init --rules rules.json --decision decision.json --out bundle.json
+zgg sign decision.json --key aliya.key.json > aliya.approval.json   # each member, own machine
+zgg add-approval bundle.json boris.approval.json dana.approval.json --out bundle.2.json
+node cli/zgg.ts verify bundle.2.json --expect-rules <published rulesHash>   # exit 0 approval-only
+```
+
+The bundle can then be imported into the web UI to open the payment request. In the UI, **Add external approval** accepts the same Approval JSON, and **Declare recusal** fixes new rules (votes of the previous period stop counting; with two of three recused the UI shows *Quorum unreachable — threshold is never lowered*). A non-demo txid must be a 64-character hex Zcash txid.
 
 Without `--expect-rules` the result is marked *internal consistency only*: compare the printed `rulesHash` with the published one.
 
