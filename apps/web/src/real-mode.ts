@@ -1264,7 +1264,13 @@ export function detectMemoPii(memo: string, dict: Dictionary = en): MemoPiiResul
 /** Map core Verdict (and optional rules-pending status) to the Committee UI verdict display text and tone. */
 export function formatVerdictDisplay(
   verdict: Verdict | undefined,
-  options?: { status?: PayoutStatus; endorsedCount?: number; threshold?: number },
+  options?: {
+    status?: PayoutStatus;
+    endorsedCount?: number;
+    threshold?: number;
+    /** R7-2: while pending, report votes for the selected (active) decision hash. */
+    activeDecisionHash?: Hex;
+  },
   dict: Dictionary = en
 ): { text: string; tone: 'success' | 'warn' | 'danger' } {
   if (!verdict) {
@@ -1289,9 +1295,11 @@ export function formatVerdictDisplay(
   if (verdict.status === 'unreachable') {
     return { text: translate(dict, 'verdict.unreachable'), tone: 'danger' };
   }
-  const maxCounted = verdict.tallies.reduce((acc, t) => Math.max(acc, t.counted), 0);
+  const counted = options?.activeDecisionHash
+    ? (verdict.tallies.find((t) => t.decisionHash === options.activeDecisionHash)?.counted ?? 0)
+    : verdict.tallies.reduce((acc, t) => Math.max(acc, t.counted), 0);
   return {
-    text: translate(dict, 'verdict.stopped', { count: maxCounted, threshold: verdict.threshold }),
+    text: translate(dict, 'verdict.stopped', { count: counted, threshold: verdict.threshold }),
     tone: 'warn',
   };
 }

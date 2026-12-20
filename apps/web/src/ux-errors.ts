@@ -6,12 +6,85 @@ import type {
 } from './real-mode.ts';
 import type { OwnKeyErrorCode } from './grant-flow.ts';
 import { en } from './i18n/en.ts';
-import type { Dictionary } from './i18n/en.ts';
+import type { Dictionary, Key } from './i18n/en.ts';
 import { translate } from './i18n/index.ts';
+import type { I18nArgs } from './i18n/index.ts';
 
 export interface ReadableError {
   message: string;
   technical: string;
+}
+
+/**
+ * R8-4: Language-independent error descriptor stored in React state and
+ * resolved against the active dictionary at render time so visible errors
+ * immediately re-translate when the user switches languages.
+ */
+export type ErrorDescriptor =
+  | {
+      kind: 'external-sig';
+      sigKind: 'rules-signature' | 'approval' | 'unknown';
+      code: ExternalRulesSignatureErrorCode | ExternalApprovalErrorCode;
+      reason: string;
+    }
+  | { kind: 'own-key'; code: OwnKeyErrorCode; reason: string }
+  | { kind: 'import'; importKind: ImportErrorKind; detail: string; localStatus?: PayoutStatus }
+  | {
+      kind: 'demo-endorse';
+      code:
+        | 'demo-disabled'
+        | 'not-allowed'
+        | 'unknown-member'
+        | 'key-mismatch'
+        | 'duplicate'
+        | 'invalid-signature'
+        | 'journal-error';
+      reason: string;
+    }
+  | { kind: 'txid'; rawError: string }
+  | { kind: 'taz'; rawError: string }
+  | { kind: 'decision'; rawError: string }
+  | { kind: 'rules'; rawError: string }
+  | { kind: 'i18n'; key: Key; args?: I18nArgs; technical?: string }
+  | { kind: 'raw'; message: string; technical?: string };
+
+export function resolveErrorDescriptor(
+  desc: ErrorDescriptor,
+  dict: Dictionary = en
+): ReadableError {
+  switch (desc.kind) {
+    case 'external-sig':
+      return formatExternalSignatureError(
+        { kind: desc.sigKind, code: desc.code, reason: desc.reason },
+        dict
+      );
+    case 'own-key':
+      return formatOwnKeyError(desc.code, desc.reason, dict);
+    case 'import':
+      return formatImportError(desc.importKind, desc.detail, dict, {
+        localStatus: desc.localStatus,
+      });
+    case 'demo-endorse':
+      return formatDemoEndorsementError(desc.code, desc.reason, dict);
+    case 'txid':
+      return formatTxidError(desc.rawError, dict);
+    case 'taz':
+      return formatTazError(desc.rawError, dict);
+    case 'decision':
+      return formatDecisionValidationError(desc.rawError, dict);
+    case 'rules':
+      return formatRulesValidationError(desc.rawError, dict);
+    case 'i18n':
+      return {
+        message: translate(dict, desc.key, desc.args),
+        technical: desc.technical ?? '',
+      };
+    case 'raw':
+      return {
+        message: desc.message,
+        technical: desc.technical ?? '',
+      };
+  }
 }
 
 export type ImportErrorKind =
@@ -68,9 +141,15 @@ export function formatImportError(
         technical: `code: import.local-closed · ${technicalDetail}`,
       };
     case 'not-extension':
-      // R7-6: while a payment request is open or claimed, only a strict extension
-      // can be imported — never recommend the disabled "Edit a copy".
-      if (options?.localStatus === 'request-open' || options?.localStatus === 'sent-claimed') {
+      // R7-6 / R8-2: while a payment request is open or sent-claimed, only a strict extension
+      // can be imported — never recommend the disabled "Edit a copy" or cancel-request after claim.
+      if (options?.localStatus === 'sent-claimed') {
+        return {
+          message: translate(dict, 'importErr.notExtensionSentClaimed'),
+          technical: `code: import.not-extension · ${technicalDetail}`,
+        };
+      }
+      if (options?.localStatus === 'request-open') {
         return {
           message: translate(dict, 'importErr.notExtensionRequest'),
           technical: `code: import.not-extension · ${technicalDetail}`,
@@ -367,11 +446,23 @@ export function formatRulesValidationError(rawError: string, dict: Dictionary = 
   if (/duplicate recusal/i.test(rawError)) {
     return { message: translate(dict, 'rulesErr.duplicateRecusal'), technical: tech };
   }
-  if (/invalid milestoneId/i.test(rawError)) {
+  if (/invalid milestoneId|Milestone ID must match/i.test(rawError)) {
     return { message: translate(dict, 'rulesErr.milestoneId'), technical: tech };
   }
   if (/invalid grantId/i.test(rawError)) {
     return { message: translate(dict, 'rulesErr.grantId'), technical: tech };
+  }
+  // R8-3: map duplicate member ID to the localized member ID explanation, retaining the 1-based row number.
+  if (/duplicate id/i.test(rawError)) {
+    const rowMatch = rawError.match(/members\[(\d+)\]/);
+    const detail = translate(dict, 'rulesErr.memberId');
+    const message = rowMatch
+      ? translate(dict, 'rulesErr.memberRowPrefix', {
+          row: Number(rowMatch[1]) + 1,
+          detail,
+        })
+      : detail;
+    return { message, technical: tech };
   }
   if (/invalid id/i.test(rawError)) {
     return { message: translate(dict, 'rulesErr.memberId'), technical: tech };
@@ -389,7 +480,10 @@ export function formatRulesValidationError(rawError: string, dict: Dictionary = 
     return { message: translate(dict, 'rulesErr.threshold'), technical: tech };
   }
   if (/members must be an array|must have between/i.test(rawError)) {
-    return { message: translate(dict, 'rulesErr.memberCount'), technical: tech };
+    return {
+      message: translate(dict, 'rulesErr.memberCount', { min: 1, max: 7 }),
+      technical: tech,
+    };
   }
   return { message: rawError, technical: tech };
 }

@@ -147,18 +147,13 @@ import {
 } from './ux-guidance.ts';
 import type { StepId } from './ux-guidance.ts';
 import {
-  formatDecisionValidationError,
-  formatDemoEndorsementError,
-  formatExternalSignatureError,
-  formatImportError,
   formatMemoCheckFeedback,
-  formatOwnKeyError,
   formatOwnKeyInspectionError,
-  formatRulesValidationError,
   formatTazError,
-  formatTxidError,
+  resolveErrorDescriptor,
 } from './ux-errors.ts';
-import type { ReadableError } from './ux-errors.ts';
+import type { ErrorDescriptor, ReadableError } from './ux-errors.ts';
+import { en as enDict } from './i18n/en.ts';
 import {
   DICTIONARIES,
   LANG_AUTONYMS,
@@ -404,8 +399,10 @@ function formatJournalEntryDetails(entry: JournalEntry, t: AppTranslate): string
 
 interface Notice {
   tone: 'info' | 'success' | 'warn' | 'error';
-  text: string;
+  text?: string;
   technical?: string;
+  /** R8-4: language-independent descriptor translated against the active dictionary at render time. */
+  descriptor?: ErrorDescriptor;
 }
 
 interface PendingImportReplacement {
@@ -755,11 +752,11 @@ function AppContent() {
   const [grantMilestoneIdInput, setGrantMilestoneIdInput] = useState('m1');
   const [grantThresholdInput, setGrantThresholdInput] = useState('2');
   const [grantMembers, setGrantMembers] = useState<NewGrantMemberInput[]>(emptyGrantMembers);
-  const [grantMemberPubkeyErrors, setGrantMemberPubkeyErrors] = useState<Record<number, string>>(
-    {}
-  );
+  const [grantMemberPubkeyErrors, setGrantMemberPubkeyErrors] = useState<
+    Record<number, ErrorDescriptor>
+  >({});
   const [grantRecusals, setGrantRecusals] = useState<NewGrantRecusalInput[]>([]);
-  const [grantFormErrors, setGrantFormErrors] = useState<string[]>([]);
+  const [grantFormErrors, setGrantFormErrors] = useState<ErrorDescriptor[]>([]);
 
   // Prominent "My committee key" panel state (default in-memory only; optional separate localStorage key)
   const [loadedCommitteeKey, setLoadedCommitteeKey] = useState<CommitteeKeyFile | null>(() =>
@@ -769,7 +766,7 @@ function AppContent() {
     () => readRememberedCommitteeKey() !== null
   );
   const [committeeKeyJustCreated, setCommitteeKeyJustCreated] = useState(false);
-  const [committeeKeyError, setCommitteeKeyError] = useState<ReadableError | null>(null);
+  const [committeeKeyError, setCommitteeKeyError] = useState<ErrorDescriptor | null>(null);
   const [committeeKeySuccess, setCommitteeKeySuccess] = useState<
     | {
         kind: 'approval';
@@ -801,13 +798,13 @@ function AppContent() {
   const [newDecisionRecipient, setNewDecisionRecipient] = useState('');
   const [newDecisionAmountTaz, setNewDecisionAmountTaz] = useState('');
   const [newDecisionMemo, setNewDecisionMemo] = useState('');
-  const [newDecisionErrors, setNewDecisionErrors] = useState<ReadableError[]>([]);
+  const [newDecisionErrors, setNewDecisionErrors] = useState<ErrorDescriptor[]>([]);
 
   // Committee "Sign with my key" state (secret stays ONLY in React memory, never storage/URL)
   const [ownKeyMode, setOwnKeyMode] = useState<'json' | 'hex'>('json');
   const [ownKeySecretInput, setOwnKeySecretInput] = useState('');
   const [ownKeyMemberId, setOwnKeyMemberId] = useState('');
-  const [ownKeyError, setOwnKeyError] = useState<ReadableError | null>(null);
+  const [ownKeyError, setOwnKeyError] = useState<ErrorDescriptor | null>(null);
   const [ownKeySuccess, setOwnKeySuccess] = useState<
     | {
         kind: 'approval';
@@ -832,11 +829,11 @@ function AppContent() {
   const [draftRecipient, setDraftRecipient] = useState('');
   const [draftAmountTaz, setDraftAmountTaz] = useState('');
   const [draftMemo, setDraftMemo] = useState('');
-  const [editErrors, setEditErrors] = useState<ReadableError[]>([]);
+  const [editErrors, setEditErrors] = useState<ErrorDescriptor[]>([]);
 
   // Committee "Add external signature" (Approval or RulesSignature) form state
   const [externalApprovalText, setExternalApprovalText] = useState('');
-  const [externalApprovalError, setExternalApprovalError] = useState<ReadableError | null>(null);
+  const [externalApprovalError, setExternalApprovalError] = useState<ErrorDescriptor | null>(null);
   const [externalApprovalSuccess, setExternalApprovalSuccess] = useState<
     | {
         kind: 'approval';
@@ -858,14 +855,14 @@ function AppContent() {
 
   // Committee "Declare recusal" form state
   const [recusalMemberId, setRecusalMemberId] = useState('');
-  const [recusalError, setRecusalError] = useState<string | null>(null);
+  const [recusalError, setRecusalError] = useState<ErrorDescriptor | null>(null);
 
   // Treasurer inputs
   const [txidInput, setTxidInput] = useState('');
   const [isDemoTxid, setIsDemoTxid] = useState(false);
-  const [txidError, setTxidError] = useState<ReadableError | null>(null);
+  const [txidError, setTxidError] = useState<ErrorDescriptor | null>(null);
   const [cancelReason, setCancelReason] = useState('');
-  const [treasurerError, setTreasurerError] = useState<string | null>(null);
+  const [treasurerError, setTreasurerError] = useState<ErrorDescriptor | null>(null);
 
   // Section 3: Verify memo input
   const [walletMemoInput, setWalletMemoInput] = useState('');
@@ -1293,7 +1290,7 @@ function AppContent() {
 
   const isRulesPending = state?.status === 'rules-pending';
 
-  // Verdict text required by the demo script & spec
+  // Verdict text required by the demo script & spec (R7-2: use active decision hash while pending)
   const verdictDisplay = useMemo(
     () =>
       formatVerdictDisplay(
@@ -1302,10 +1299,80 @@ function AppContent() {
           status: state?.status,
           endorsedCount: endorsements?.endorsedCount,
           threshold: endorsements?.threshold,
+          activeDecisionHash: activeEntry?.hash,
         },
         dict
       ),
-    [verdict, state?.status, endorsements?.endorsedCount, endorsements?.threshold, dict]
+    [
+      verdict,
+      state?.status,
+      endorsements?.endorsedCount,
+      endorsements?.threshold,
+      activeEntry?.hash,
+      dict,
+    ]
+  );
+
+  // R8-4: resolve language-independent error descriptors against the active dictionary at render time
+  const resolvedNotice = useMemo(() => {
+    if (!notice) return null;
+    if (notice.descriptor) {
+      const mapped = resolveErrorDescriptor(notice.descriptor, dict);
+      return {
+        tone: notice.tone,
+        text: mapped.message,
+        technical: mapped.technical || notice.technical,
+      };
+    }
+    return {
+      tone: notice.tone,
+      text: notice.text ?? '',
+      technical: notice.technical,
+    };
+  }, [notice, dict]);
+
+  const resolvedCommitteeKeyError = useMemo<ReadableError | null>(
+    () => (committeeKeyError ? resolveErrorDescriptor(committeeKeyError, dict) : null),
+    [committeeKeyError, dict]
+  );
+  const resolvedOwnKeyError = useMemo<ReadableError | null>(
+    () => (ownKeyError ? resolveErrorDescriptor(ownKeyError, dict) : null),
+    [ownKeyError, dict]
+  );
+  const resolvedExternalApprovalError = useMemo<ReadableError | null>(
+    () => (externalApprovalError ? resolveErrorDescriptor(externalApprovalError, dict) : null),
+    [externalApprovalError, dict]
+  );
+  const resolvedTxidError = useMemo<ReadableError | null>(
+    () => (txidError ? resolveErrorDescriptor(txidError, dict) : null),
+    [txidError, dict]
+  );
+  const resolvedNewDecisionErrors = useMemo<ReadableError[]>(
+    () => newDecisionErrors.map((e) => resolveErrorDescriptor(e, dict)),
+    [newDecisionErrors, dict]
+  );
+  const resolvedEditErrors = useMemo<ReadableError[]>(
+    () => editErrors.map((e) => resolveErrorDescriptor(e, dict)),
+    [editErrors, dict]
+  );
+  const resolvedGrantFormErrors = useMemo<string[]>(
+    () => grantFormErrors.map((e) => resolveErrorDescriptor(e, dict).message),
+    [grantFormErrors, dict]
+  );
+  const resolvedGrantMemberPubkeyErrors = useMemo<Record<number, string>>(() => {
+    const out: Record<number, string> = {};
+    for (const [k, v] of Object.entries(grantMemberPubkeyErrors)) {
+      out[Number(k)] = resolveErrorDescriptor(v, dict).message;
+    }
+    return out;
+  }, [grantMemberPubkeyErrors, dict]);
+  const resolvedRecusalError = useMemo<string | null>(
+    () => (recusalError ? resolveErrorDescriptor(recusalError, dict).message : null),
+    [recusalError, dict]
+  );
+  const resolvedTreasurerError = useMemo<string | null>(
+    () => (treasurerError ? resolveErrorDescriptor(treasurerError, dict).message : null),
+    [treasurerError, dict]
   );
 
   // Reconcile the open request (when present)
@@ -1798,8 +1865,10 @@ function AppContent() {
       at: new Date().toISOString(),
     });
     if (!result.ok) {
-      const mapped = formatDemoEndorsementError(result.code, result.reason, dict);
-      setNotice({ tone: 'error', text: mapped.message, technical: mapped.technical });
+      setNotice({
+        tone: 'error',
+        descriptor: { kind: 'demo-endorse', code: result.code, reason: result.reason },
+      });
       return;
     }
 
@@ -1947,7 +2016,7 @@ function AppContent() {
         at: new Date().toISOString(),
       });
       if (!result.ok) {
-        setOwnKeyError(formatOwnKeyError(result.code, result.reason, dict));
+        setOwnKeyError({ kind: 'own-key', code: result.code, reason: result.reason });
         return;
       }
 
@@ -1955,7 +2024,8 @@ function AppContent() {
       if (!saved.ok) {
         if (!saved.conflict) {
           setOwnKeyError({
-            message: t('notice.ownKeySaveEndorseFailed'),
+            kind: 'i18n',
+            key: 'notice.ownKeySaveEndorseFailed',
             technical: `code: storage.write-failed · ${saved.error}`,
           });
         }
@@ -1985,7 +2055,7 @@ function AppContent() {
       at: new Date().toISOString(),
     });
     if (!result.ok) {
-      setOwnKeyError(formatOwnKeyError(result.code, result.reason, dict));
+      setOwnKeyError({ kind: 'own-key', code: result.code, reason: result.reason });
       return;
     }
 
@@ -1993,7 +2063,8 @@ function AppContent() {
     if (!saved.ok) {
       if (!saved.conflict) {
         setOwnKeyError({
-          message: t('notice.ownKeySaveApprovalFailed'),
+          kind: 'i18n',
+          key: 'notice.ownKeySaveApprovalFailed',
           technical: `code: storage.write-failed · ${saved.error}`,
         });
       }
@@ -2018,10 +2089,11 @@ function AppContent() {
     const created = generateCommitteeKey(rawMemberId);
     if (!created.ok) {
       setCommitteeKeyError({
-        message:
+        kind: 'i18n',
+        key:
           created.code === 'crypto-unavailable'
-            ? t('myKey.cryptoUnavailable')
-            : t('myKey.invalidMemberId'),
+            ? 'myKey.cryptoUnavailable'
+            : 'myKey.invalidMemberId',
         technical: `code: my-key.${created.code} · ${created.reason}`,
       });
       return;
@@ -2049,7 +2121,8 @@ function AppContent() {
       buffer = await file.arrayBuffer();
     } catch {
       setCommitteeKeyError({
-        message: t('myKey.loadReadFailed'),
+        kind: 'i18n',
+        key: 'myKey.loadReadFailed',
         technical: 'code: my-key.read-failed',
       });
       return;
@@ -2057,7 +2130,8 @@ function AppContent() {
     const decoded = decodeUtf8Strict(buffer);
     if (!decoded.ok) {
       setCommitteeKeyError({
-        message: t('myKey.loadInvalidUtf8'),
+        kind: 'i18n',
+        key: 'myKey.loadInvalidUtf8',
         technical: 'code: my-key.invalid-utf8',
       });
       return;
@@ -2065,7 +2139,8 @@ function AppContent() {
     const parsed = parseCommitteeKeyFileText(decoded.text);
     if (!parsed.ok) {
       setCommitteeKeyError({
-        message: t('myKey.loadInvalidJson'),
+        kind: 'i18n',
+        key: 'myKey.loadInvalidJson',
         technical: `code: my-key.${parsed.code} · ${parsed.reason}`,
       });
       return;
@@ -2084,7 +2159,8 @@ function AppContent() {
     const parsed = parseCommitteeKeyFileText(rawText);
     if (!parsed.ok) {
       setCommitteeKeyError({
-        message: t('myKey.loadInvalidJson'),
+        kind: 'i18n',
+        key: 'myKey.loadInvalidJson',
         technical: `code: my-key.${parsed.code} · ${parsed.reason}`,
       });
       return false;
@@ -2112,7 +2188,8 @@ function AppContent() {
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch {
       setCommitteeKeyError({
-        message: t('myKey.loadReadFailed'),
+        kind: 'i18n',
+        key: 'myKey.loadReadFailed',
         technical: 'code: my-key.download-failed',
       });
     }
@@ -2163,7 +2240,7 @@ function AppContent() {
         at: new Date().toISOString(),
       });
       if (!result.ok) {
-        setCommitteeKeyError(formatOwnKeyError(result.code, result.reason, dict));
+        setCommitteeKeyError({ kind: 'own-key', code: result.code, reason: result.reason });
         return;
       }
 
@@ -2171,7 +2248,8 @@ function AppContent() {
       if (!saved.ok) {
         if (!saved.conflict) {
           setCommitteeKeyError({
-            message: t('notice.ownKeySaveEndorseFailed'),
+            kind: 'i18n',
+            key: 'notice.ownKeySaveEndorseFailed',
             technical: `code: storage.write-failed · ${saved.error}`,
           });
         }
@@ -2199,7 +2277,7 @@ function AppContent() {
       at: new Date().toISOString(),
     });
     if (!result.ok) {
-      setCommitteeKeyError(formatOwnKeyError(result.code, result.reason, dict));
+      setCommitteeKeyError({ kind: 'own-key', code: result.code, reason: result.reason });
       return;
     }
 
@@ -2207,7 +2285,8 @@ function AppContent() {
     if (!saved.ok) {
       if (!saved.conflict) {
         setCommitteeKeyError({
-          message: t('notice.ownKeySaveApprovalFailed'),
+          kind: 'i18n',
+          key: 'notice.ownKeySaveApprovalFailed',
           technical: `code: storage.write-failed · ${saved.error}`,
         });
       }
@@ -2290,7 +2369,7 @@ function AppContent() {
       );
       setGrantMemberPubkeyErrors((prev) => ({
         ...prev,
-        [index]: t('rulesErr.secretKeyRefused'),
+        [index]: { kind: 'i18n', key: 'rulesErr.secretKeyRefused' },
       }));
       return;
     }
@@ -2376,7 +2455,7 @@ function AppContent() {
     setNotice(null);
     setTreasurerError(null);
     if (!startGrantGate.ok) {
-      setGrantFormErrors([startGrantGate.reason]);
+      setGrantFormErrors([{ kind: 'raw', message: startGrantGate.reason }]);
       return;
     }
     if (!ensureFreshBeforeMutation()) return;
@@ -2393,17 +2472,19 @@ function AppContent() {
       new Date().toISOString(),
       state?.status,
       { openRequest: state?.openRequest, claim: state?.claim, journal: data.journal },
-      dict
+      enDict
     );
     if (!result.ok) {
-      setGrantFormErrors(result.errors.map((err) => formatRulesValidationError(err, dict).message));
+      setGrantFormErrors(result.errors.map((err) => ({ kind: 'rules', rawError: err })));
       return;
     }
 
     const saved = persistMutation(result.data, { suppressNotice: true });
     if (!saved.ok) {
       if (!saved.conflict) {
-        setGrantFormErrors([t('notice.grantStorageFailed', { error: saved.error })]);
+        setGrantFormErrors([
+          { kind: 'i18n', key: 'notice.grantStorageFailed', args: { error: saved.error } },
+        ]);
       }
       return;
     }
@@ -2464,7 +2545,7 @@ function AppContent() {
       data,
     });
     if (!result.ok) {
-      setNewDecisionErrors(result.errors.map((err) => formatDecisionValidationError(err, dict)));
+      setNewDecisionErrors(result.errors.map((err) => ({ kind: 'decision', rawError: err })));
       return;
     }
 
@@ -2473,7 +2554,8 @@ function AppContent() {
       if (!saved.conflict) {
         setNewDecisionErrors([
           {
-            message: t('notice.decisionSaveFailed'),
+            kind: 'i18n',
+            key: 'notice.decisionSaveFailed',
             technical: `code: storage.write-failed · ${saved.error}`,
           },
         ]);
@@ -2517,7 +2599,7 @@ function AppContent() {
 
     const convertedAmount = tazToZat(draftAmountTaz);
     if (!convertedAmount.ok) {
-      setEditErrors([formatTazError(convertedAmount.error, dict)]);
+      setEditErrors([{ kind: 'taz', rawError: convertedAmount.error }]);
       return;
     }
 
@@ -2529,7 +2611,7 @@ function AppContent() {
     });
     const checked = validateDecision(candidate, latestRules);
     if (!checked.ok) {
-      setEditErrors(checked.errors.map((err) => formatDecisionValidationError(err, dict)));
+      setEditErrors(checked.errors.map((err) => ({ kind: 'decision', rawError: err })));
       return;
     }
     const nextHash = decisionHash(checked.value);
@@ -2569,16 +2651,12 @@ function AppContent() {
       at: new Date().toISOString(),
     });
     if (!result.ok) {
-      setExternalApprovalError(
-        formatExternalSignatureError(
-          {
-            kind: result.kind,
-            code: result.code,
-            reason: result.reason,
-          },
-          dict
-        )
-      );
+      setExternalApprovalError({
+        kind: 'external-sig',
+        sigKind: result.kind,
+        code: result.code,
+        reason: result.reason,
+      });
       return;
     }
 
@@ -2586,11 +2664,11 @@ function AppContent() {
     if (!saved.ok) {
       if (!saved.conflict) {
         setExternalApprovalError({
-          message: t(
+          kind: 'i18n',
+          key:
             result.kind === 'rules-signature'
               ? 'notice.externalSaveEndorseFailed'
-              : 'notice.externalSaveApprovalFailed'
-          ),
+              : 'notice.externalSaveApprovalFailed',
           technical: `code: storage.write-failed · ${saved.error}`,
         });
       }
@@ -2627,7 +2705,7 @@ function AppContent() {
 
     const targetMemberId = effectiveRecusalMemberId;
     if (!targetMemberId) {
-      setRecusalError(t('notice.recusalSelectMember'));
+      setRecusalError({ kind: 'i18n', key: 'notice.recusalSelectMember' });
       return;
     }
 
@@ -2641,14 +2719,18 @@ function AppContent() {
       at: new Date().toISOString(),
     });
     if (!result.ok) {
-      setRecusalError(result.reason);
+      setRecusalError({ kind: 'raw', message: result.reason });
       return;
     }
 
     const saved = persistMutation(result.nextData, { suppressNotice: true });
     if (!saved.ok) {
       if (!saved.conflict) {
-        setRecusalError(t('notice.recusalStorageFailed', { error: saved.error }));
+        setRecusalError({
+          kind: 'i18n',
+          key: 'notice.recusalStorageFailed',
+          args: { error: saved.error },
+        });
       }
       return;
     }
@@ -2687,7 +2769,7 @@ function AppContent() {
       // Require independent ZIP-321 reconciliation to pass with zero issues BEFORE writing (R3-6).
       const recCheck = checkOpenRequestReconcile(uri, approvedEntry.decision);
       if (!recCheck.ok) {
-        setTreasurerError(recCheck.error);
+        setTreasurerError({ kind: 'raw', message: recCheck.error });
         return;
       }
 
@@ -2699,14 +2781,16 @@ function AppContent() {
       );
       const check = verifyJournal(nextJournal, data.decisions);
       if (!check.ok || check.state?.status !== 'request-open' || check.errors.length > 0) {
-        setTreasurerError(
-          t('notice.openRequestRefused', {
+        setTreasurerError({
+          kind: 'i18n',
+          key: 'notice.openRequestRefused',
+          args: {
             detail:
               check.errors.length > 0
                 ? check.errors.join('; ')
                 : t('notice.openRequestUnexpectedStatus', { status: check.state?.status ?? 'none' }),
-          })
-        );
+          },
+        });
         return;
       }
       const head = computeJournalHead(nextJournal);
@@ -2717,7 +2801,11 @@ function AppContent() {
       );
       if (!saved.ok) {
         if (!saved.conflict) {
-          setTreasurerError(t('notice.paymentRequestStorageFailed', { error: saved.error }));
+          setTreasurerError({
+            kind: 'i18n',
+            key: 'notice.paymentRequestStorageFailed',
+            args: { error: saved.error },
+          });
         }
         return;
       }
@@ -2726,9 +2814,11 @@ function AppContent() {
       clearTreasurerDrafts();
       setOpenedInThisSession(true);
     } catch (err) {
-      setTreasurerError(
-        t('notice.buildRequestFailed', { error: err instanceof Error ? err.message : String(err) })
-      );
+      setTreasurerError({
+        kind: 'i18n',
+        key: 'notice.buildRequestFailed',
+        args: { error: err instanceof Error ? err.message : String(err) },
+      });
     }
   }
 
@@ -2741,7 +2831,7 @@ function AppContent() {
 
     const checkedTxid = validateTxidInput(txidInput, isDemoTxid);
     if (!checkedTxid.ok) {
-      setTxidError(formatTxidError(checkedTxid.error, dict));
+      setTxidError({ kind: 'txid', rawError: checkedTxid.error });
       return;
     }
     try {
@@ -2753,7 +2843,10 @@ function AppContent() {
       );
       const check = verifyJournal(nextJournal, data.decisions);
       if (!check.ok || check.errors.length > 0) {
-        setTxidError(formatTxidError(t('notice.cannotRecordPayment', { errors: check.errors.join('; ') }), dict));
+        setTxidError({
+          kind: 'txid',
+          rawError: t('notice.cannotRecordPayment', { errors: check.errors.join('; ') }),
+        });
         return;
       }
       const head = computeJournalHead(nextJournal);
@@ -2763,12 +2856,12 @@ function AppContent() {
         setOpenedInThisSession(false);
       }
     } catch (err) {
-      setTxidError(
-        formatTxidError(
-          t('notice.failedRecordPaid', { error: err instanceof Error ? err.message : String(err) }),
-          dict
-        )
-      );
+      setTxidError({
+        kind: 'txid',
+        rawError: t('notice.failedRecordPaid', {
+          error: err instanceof Error ? err.message : String(err),
+        }),
+      });
     }
   }
 
@@ -2780,7 +2873,7 @@ function AppContent() {
 
     const reason = cancelReason.trim();
     if (reason.length === 0) {
-      setTreasurerError(t('notice.provideCancelReason'));
+      setTreasurerError({ kind: 'i18n', key: 'notice.provideCancelReason' });
       return;
     }
     try {
@@ -2792,7 +2885,11 @@ function AppContent() {
       );
       const check = verifyJournal(nextJournal, data.decisions);
       if (!check.ok || check.errors.length > 0) {
-        setTreasurerError(t('notice.cannotCancel', { errors: check.errors.join('; ') }));
+        setTreasurerError({
+          kind: 'i18n',
+          key: 'notice.cannotCancel',
+          args: { errors: check.errors.join('; ') },
+        });
         return;
       }
       const head = computeJournalHead(nextJournal);
@@ -2802,9 +2899,11 @@ function AppContent() {
         setOpenedInThisSession(false);
       }
     } catch (err) {
-      setTreasurerError(
-        t('notice.failedCancel', { error: err instanceof Error ? err.message : String(err) })
-      );
+      setTreasurerError({
+        kind: 'i18n',
+        key: 'notice.failedCancel',
+        args: { error: err instanceof Error ? err.message : String(err) },
+      });
     }
   }
 
@@ -2822,7 +2921,11 @@ function AppContent() {
       );
       const check = verifyJournal(nextJournal, data.decisions);
       if (!check.ok || check.errors.length > 0) {
-        setTreasurerError(t('notice.cannotClose', { errors: check.errors.join('; ') }));
+        setTreasurerError({
+          kind: 'i18n',
+          key: 'notice.cannotClose',
+          args: { errors: check.errors.join('; ') },
+        });
         return;
       }
       const head = computeJournalHead(nextJournal);
@@ -2834,9 +2937,11 @@ function AppContent() {
         setOpenedInThisSession(false);
       }
     } catch (err) {
-      setTreasurerError(
-        t('notice.failedClose', { error: err instanceof Error ? err.message : String(err) })
-      );
+      setTreasurerError({
+        kind: 'i18n',
+        key: 'notice.failedClose',
+        args: { error: err instanceof Error ? err.message : String(err) },
+      });
     }
   }
 
@@ -3016,21 +3121,25 @@ function AppContent() {
     });
     if (check.action === 'stale') {
       setPendingImport(null);
-      setNotice({ tone: 'warn', text: t('importConfirm.stale') });
+      setNotice({ tone: 'warn', descriptor: { kind: 'i18n', key: 'importConfirm.stale' } });
       return;
     }
     if (check.action === 'refuse') {
       setPendingImport(null);
-      const mapped = formatImportError(
-        check.code === 'local-corrupt'
-          ? 'local-corrupt'
-          : check.code === 'closed'
-            ? 'local-closed'
-            : 'not-extension',
-        check.reason,
-        dict
-      );
-      setNotice({ tone: 'error', text: mapped.message, technical: mapped.technical });
+      setNotice({
+        tone: 'error',
+        descriptor: {
+          kind: 'import',
+          importKind:
+            check.code === 'local-corrupt'
+              ? 'local-corrupt'
+              : check.code === 'closed'
+                ? 'local-closed'
+                : 'not-extension',
+          detail: check.reason,
+          localStatus: state?.status,
+        },
+      });
       return;
     }
     finalizeImportedData({
@@ -3060,36 +3169,66 @@ function AppContent() {
     try {
       const verified = verifyBundle(params.text);
       if (verified.code === 2) {
-        const mapped = formatImportError('corrupt-bundle', verified.reasons.join('; '), dict);
-        setNotice({ tone: 'error', text: mapped.message, technical: mapped.technical });
+        setNotice({
+          tone: 'error',
+          descriptor: {
+            kind: 'import',
+            importKind: 'corrupt-bundle',
+            detail: verified.reasons.join('; '),
+          },
+        });
         return;
       }
 
       const parsed = parseStrictJson(params.text) as Bundle;
       const importHeadCheck = verifyHeadMatchesJournal(parsed.journal, parsed.head);
       if (!importHeadCheck.ok) {
-        const mapped = formatImportError('head-mismatch', importHeadCheck.error, dict);
-        setNotice({ tone: 'error', text: mapped.message, technical: mapped.technical });
+        setNotice({
+          tone: 'error',
+          descriptor: {
+            kind: 'import',
+            importKind: 'head-mismatch',
+            detail: importHeadCheck.error,
+          },
+        });
         return;
       }
       const importCheck = verifyJournal(parsed.journal, parsed.decisions);
       if (!importCheck.ok) {
-        const mapped = formatImportError('invalid-journal', importCheck.errors.join('; '), dict);
-        setNotice({ tone: 'error', text: mapped.message, technical: mapped.technical });
+        setNotice({
+          tone: 'error',
+          descriptor: {
+            kind: 'import',
+            importKind: 'invalid-journal',
+            detail: importCheck.errors.join('; '),
+          },
+        });
         return;
       }
 
       // Enforce local-journal import policy against freshly read storage (R3-3, R6-9).
       if (!freshSnap.load.ok) {
-        const mapped = formatImportError('local-corrupt', freshSnap.load.error, dict);
-        setNotice({ tone: 'error', text: mapped.message, technical: mapped.technical });
+        setNotice({
+          tone: 'error',
+          descriptor: {
+            kind: 'import',
+            importKind: 'local-corrupt',
+            detail: freshSnap.load.error,
+          },
+        });
         return;
       }
       const localData = freshSnap.load.data;
       const localVerify = verifyJournal(localData.journal, localData.decisions);
       if (!localVerify.ok || !localVerify.state) {
-        const mapped = formatImportError('local-corrupt', localVerify.errors.join('; '), dict);
-        setNotice({ tone: 'error', text: mapped.message, technical: mapped.technical });
+        setNotice({
+          tone: 'error',
+          descriptor: {
+            kind: 'import',
+            importKind: 'local-corrupt',
+            detail: localVerify.errors.join('; '),
+          },
+        });
         return;
       }
 
@@ -3117,13 +3256,15 @@ function AppContent() {
           });
           return;
         }
-        const mapped = formatImportError(
-          policy.code === 'closed' ? 'local-closed' : 'not-extension',
-          policy.reason,
-          dict,
-          { localStatus: localVerify.state.status }
-        );
-        setNotice({ tone: 'error', text: mapped.message, technical: mapped.technical });
+        setNotice({
+          tone: 'error',
+          descriptor: {
+            kind: 'import',
+            importKind: policy.code === 'closed' ? 'local-closed' : 'not-extension',
+            detail: policy.reason,
+            localStatus: localVerify.state.status,
+          },
+        });
         return;
       }
 
@@ -3137,12 +3278,14 @@ function AppContent() {
         linkMember: params.linkMember ?? null,
       });
     } catch (err) {
-      const mapped = formatImportError(
-        'unexpected',
-        err instanceof Error ? err.message : String(err),
-        dict
-      );
-      setNotice({ tone: 'error', text: mapped.message, technical: mapped.technical });
+      setNotice({
+        tone: 'error',
+        descriptor: {
+          kind: 'import',
+          importKind: 'unexpected',
+          detail: err instanceof Error ? err.message : String(err),
+        },
+      });
     }
   }
 
@@ -3157,20 +3300,24 @@ function AppContent() {
     try {
       buffer = await file.arrayBuffer();
     } catch (err) {
-      const mapped = formatImportError(
-        'read-failed',
-        `${file.name}: ${err instanceof Error ? err.message : String(err)}`,
-        dict
-      );
-      setNotice({ tone: 'error', text: mapped.message, technical: mapped.technical });
+      setNotice({
+        tone: 'error',
+        descriptor: {
+          kind: 'import',
+          importKind: 'read-failed',
+          detail: `${file.name}: ${err instanceof Error ? err.message : String(err)}`,
+        },
+      });
       return;
     }
 
     // Strict UTF-8 decoding with fatal=true (R3-8).
     const decoded = decodeUtf8Strict(buffer);
     if (!decoded.ok) {
-      const mapped = formatImportError('invalid-utf8', `${file.name}: ${decoded.error}`, dict);
-      setNotice({ tone: 'error', text: mapped.message, technical: mapped.technical });
+      setNotice({
+        tone: 'error',
+        descriptor: { kind: 'import', importKind: 'invalid-utf8', detail: `${file.name}: ${decoded.error}` },
+      });
       return;
     }
 
@@ -3429,7 +3576,7 @@ function AppContent() {
       endorseDisabledReason={endorseGate.ok ? null : endorseGate.reason}
       isDemoMode={isDemoMode}
       highlightCreateWhenEmpty={entryRole === 'member' || !isDemoMode}
-      panelError={committeeKeyError}
+      panelError={resolvedCommitteeKeyError}
       panelSuccess={committeeKeySuccessDisplay}
       onCreateKey={handleCreateCommitteeKey}
       onLoadKeyFile={handleLoadCommitteeKeyFile}
@@ -3527,7 +3674,7 @@ function AppContent() {
             </Alert>
           )}
 
-          {newDecisionErrors.length > 0 && (
+          {resolvedNewDecisionErrors.length > 0 && (
             <Alert
               color="red"
               variant="light"
@@ -3535,7 +3682,7 @@ function AppContent() {
               data-testid="new-decision-errors"
             >
               <Stack gap="xs">
-                {newDecisionErrors.map((err, i) => (
+                {resolvedNewDecisionErrors.map((err, i) => (
                   <Box key={i}>
                     <Text size="sm">{err.message}</Text>
                     <Text size="xs" c="dimmed" className="mono break-all">
@@ -3667,16 +3814,16 @@ function AppContent() {
             </Stack>
           </Alert>
 
-          {notice && (
+          {resolvedNotice && (
             <Alert
-              color={toneToColor(notice.tone)}
+              color={toneToColor(resolvedNotice.tone)}
               variant="light"
               role="status"
               withCloseButton
               closeButtonLabel={t('common.dismiss')}
               onClose={() => setNotice(null)}
             >
-              <Text size="sm">{notice.text}</Text>
+              <Text size="sm">{resolvedNotice.text}</Text>
             </Alert>
           )}
 
@@ -4483,7 +4630,7 @@ function AppContent() {
                                 onChange={(e) =>
                                   handleUpdateGrantMember(idx, 'pubkey', e.currentTarget.value)
                                 }
-                                error={Boolean(grantMemberPubkeyErrors[idx])}
+                                error={Boolean(resolvedGrantMemberPubkeyErrors[idx])}
                                 required
                               />
                               <Button
@@ -4497,7 +4644,7 @@ function AppContent() {
                                 {t('common.remove')}
                               </Button>
                             </Group>
-                            {grantMemberPubkeyErrors[idx] && (
+                            {resolvedGrantMemberPubkeyErrors[idx] && (
                               <Alert
                                 color="red"
                                 variant="light"
@@ -4506,7 +4653,7 @@ function AppContent() {
                                 title={t('wizard.pubkeySecretRefusedTitle')}
                                 data-testid={`grant-member-pubkey-error-${idx}`}
                               >
-                                <Text size="xs">{grantMemberPubkeyErrors[idx]}</Text>
+                                <Text size="xs">{resolvedGrantMemberPubkeyErrors[idx]}</Text>
                               </Alert>
                             )}
                           </Stack>
@@ -4601,7 +4748,7 @@ function AppContent() {
                     )}
                   </Stack>
 
-                  {grantFormErrors.length > 0 && (
+                  {resolvedGrantFormErrors.length > 0 && (
                     <Alert
                       color="red"
                       variant="light"
@@ -4609,7 +4756,7 @@ function AppContent() {
                       data-testid="new-grant-errors"
                     >
                       <Stack gap={4}>
-                        {grantFormErrors.map((err, i) => (
+                        {resolvedGrantFormErrors.map((err, i) => (
                           <Text key={i} size="sm">
                             {err}
                           </Text>
@@ -4660,9 +4807,9 @@ function AppContent() {
         )}
 
         {/* TRANSIENT NOTICE */}
-        {notice && (
+        {resolvedNotice && (
           <Alert
-            color={toneToColor(notice.tone)}
+            color={toneToColor(resolvedNotice.tone)}
             variant="light"
             role="status"
             withCloseButton
@@ -4671,10 +4818,10 @@ function AppContent() {
             data-testid="app-notice"
           >
             <Stack gap={3}>
-              <Text size="sm">{notice.text}</Text>
-              {notice.technical && (
+              <Text size="sm">{resolvedNotice.text}</Text>
+              {resolvedNotice.technical && (
                 <Text size="xs" c="dimmed" className="mono break-all" data-testid="app-notice-technical">
-                  {notice.technical}
+                  {resolvedNotice.technical}
                 </Text>
               )}
             </Stack>
@@ -5421,7 +5568,7 @@ function AppContent() {
                               </Alert>
                             )}
 
-                            {editErrors.length > 0 && (
+                            {resolvedEditErrors.length > 0 && (
                               <Alert
                                 color="red"
                                 variant="light"
@@ -5429,7 +5576,7 @@ function AppContent() {
                                 data-testid="edit-copy-errors"
                               >
                                 <Stack gap="xs">
-                                  {editErrors.map((err, i) => (
+                                  {resolvedEditErrors.map((err, i) => (
                                     <Box key={i}>
                                       <Text size="sm">{err.message}</Text>
                                       <Text size="xs" c="dimmed" className="mono break-all">
@@ -5840,14 +5987,14 @@ function AppContent() {
                               </Text>
                             )}
 
-                            {recusalError && (
+                            {resolvedRecusalError && (
                               <Alert
                                 color="red"
                                 variant="light"
                                 role="alert"
                                 data-testid="recusal-error"
                               >
-                                <Text size="sm">{recusalError}</Text>
+                                <Text size="sm">{resolvedRecusalError}</Text>
                               </Alert>
                             )}
 
@@ -5929,9 +6076,9 @@ function AppContent() {
 
                   <Divider />
 
-                  {treasurerError && (
+                  {resolvedTreasurerError && (
                     <Alert color="red" variant="light" role="alert">
-                      <Text size="sm">{treasurerError}</Text>
+                      <Text size="sm">{resolvedTreasurerError}</Text>
                     </Alert>
                   )}
 
@@ -6360,16 +6507,16 @@ function AppContent() {
                                   if (txidError) setTxidError(null);
                                 }}
                               />
-                              {txidError && (
+                              {resolvedTxidError && (
                                 <Alert
                                   color="red"
                                   variant="light"
                                   role="alert"
                                   data-testid="txid-error"
                                 >
-                                  <Text size="sm">{txidError.message}</Text>
+                                  <Text size="sm">{resolvedTxidError.message}</Text>
                                   <Text size="xs" c="dimmed" className="mono break-all">
-                                    {txidError.technical}
+                                    {resolvedTxidError.technical}
                                   </Text>
                                 </Alert>
                               )}
@@ -7016,16 +7163,16 @@ function AppContent() {
                               )
                             )}
 
-                            {ownKeyError && (
+                            {resolvedOwnKeyError && (
                               <Alert
                                 color="red"
                                 variant="light"
                                 role="alert"
                                 data-testid="own-key-error"
                               >
-                                <Text size="sm">{ownKeyError.message}</Text>
+                                <Text size="sm">{resolvedOwnKeyError.message}</Text>
                                 <Text size="xs" c="dimmed" className="mono break-all">
-                                  {ownKeyError.technical}
+                                  {resolvedOwnKeyError.technical}
                                 </Text>
                               </Alert>
                             )}
@@ -7217,16 +7364,16 @@ function AppContent() {
                               </Text>
                             )}
 
-                            {externalApprovalError && (
+                            {resolvedExternalApprovalError && (
                               <Alert
                                 color="red"
                                 variant="light"
                                 role="alert"
                                 data-testid="external-approval-error"
                               >
-                                <Text size="sm">{externalApprovalError.message}</Text>
+                                <Text size="sm">{resolvedExternalApprovalError.message}</Text>
                                 <Text size="xs" c="dimmed" className="mono break-all">
-                                  {externalApprovalError.technical}
+                                  {resolvedExternalApprovalError.technical}
                                 </Text>
                               </Alert>
                             )}
