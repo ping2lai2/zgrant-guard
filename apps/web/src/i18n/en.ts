@@ -888,6 +888,37 @@ export const en = {
   'roleView.auditor.statusLabel': 'Status',
   'roleView.auditor.txidLabel': 'Payment txid',
   'roleView.auditor.notPaidYet': 'Not recorded yet',
+
+  // role-aware stepper Next step lines (never mention tools hidden in that role)
+  'next.role.coordinator.blocked': 'Payout is blocked — export the grant file to preserve evidence.',
+  'next.role.coordinator.startGrant': 'Click {action} to fix committee rules for a real grant.',
+  'next.role.coordinator.addFirstDecision': 'Fill out the payout fields below and click {action}.',
+  'next.role.coordinator.collectSigned': 'Send the grant file to committee members and import their signed files.',
+  'next.role.coordinator.quorumReached': 'Quorum reached — export the grant file and send it to the treasurer.',
+  'next.role.coordinator.handedOff': 'Export the grant file to share the latest payout record.',
+
+  'next.role.member.blocked': 'Payout is blocked — export the grant file to preserve evidence.',
+  'next.role.member.loadKey': 'Create or load your committee key below, then open the grant file.',
+  'next.role.member.openMatchingGrant': 'Open the grant file that registers {id}, or load the matching key file.',
+  'next.role.member.endorse': 'Click {action} below, then send the grant file to the next person.',
+  'next.role.member.waitDecision': 'Waiting for the coordinator to add the first payout decision.',
+  'next.role.member.recused': 'You are recused on this milestone — send the grant file to eligible committee members.',
+  'next.role.member.approve': 'Click {action} below, then send the grant file to the next person.',
+  'next.role.member.sendNext': 'Export the grant file and send it to the next person.',
+  'next.role.member.done': 'Quorum reached — send the grant file to the next person.',
+
+  'next.role.treasurer.blocked': 'Payout is blocked — export the grant file to preserve the record.',
+  'next.role.treasurer.waitingQuorum': 'Waiting for committee quorum — open an approved grant file when ready.',
+  'next.role.treasurer.openRequest': 'Click {action} below to generate the verified ZIP-321 link and QR.',
+  'next.role.treasurer.cancelFailed': 'Enter a reason and click {action} below.',
+  'next.role.treasurer.reconcile': 'Needs reconciliation — enter the txid and click {action}, or enter a reason and click {cancelAction}.',
+  'next.role.treasurer.pay': 'Pay via {walletAction} or {copyAction}, then enter the txid and click {action}.',
+  'next.role.treasurer.close': 'Click {action} below to finalize the payout.',
+  'next.role.treasurer.closed': 'Milestone closed. Export the grant file to share with the recipient and auditor.',
+
+  'next.role.auditor.blocked': 'Payout is blocked — export the grant file and inspect it with zgg verify.',
+  'next.role.auditor.memoVerified': 'Memo verified. Export bundle.json and verify offline with zgg verify.',
+  'next.role.auditor.verify': 'Open the grant file, paste the wallet memo to check the fingerprint, and verify offline with zgg verify.',
 } as const;
 
 export type Dictionary = { [K in keyof typeof en]: Phrase };

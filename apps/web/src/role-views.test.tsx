@@ -21,6 +21,7 @@ import type { Key } from './i18n/en.ts';
 import type { I18nArgs, Lang } from './i18n/index.ts';
 import {
   buildAuditorOutcomeLine,
+  buildRoleNextStepText,
   formatRoleBadgeLabel,
   roleOwnsStep,
 } from './RoleViews.tsx';
@@ -448,6 +449,152 @@ describe('Strict role views: isolation, visibility, badges, stepper, and collaps
         saveStoredLang(lang, store);
       });
       expect(html).toContain(expectedBadgeByLang[lang]);
+    }
+  });
+
+  it('renders role-aware stepper Next step lines that never mention tools hidden in that role', () => {
+    const { aliyaKey, borisKey, noDecisionData, rulesPendingWithDecisionData, votingData } =
+      createRealGrantFixtures();
+
+    function extractNextStep(html: string): string {
+      const m = html.match(/data-testid="next-step-guidance"[^>]*>([\s\S]*?)<\/p>/);
+      expect(m, 'expected next-step-guidance element').not.toBeNull();
+      return m![1]!;
+    }
+
+    // 1. Member view (voting, boris loaded)
+    const memberVotingHtml = renderApp(votingData, (store) => {
+      saveStoredEntryRole('member', store);
+      saveRememberedCommitteeKey(borisKey, store);
+    });
+    const memberVotingStep = extractNextStep(memberVotingHtml);
+    expect(memberVotingStep).toBe(
+      'Next step: Click Approve this decision as boris below, then send the grant file to the next person.'
+    );
+    expect(memberVotingStep).not.toMatch(
+      /Sign with my key|Add external signature|Open payment request|Reset demo/i
+    );
+
+    // 2. Member view (rules-pending, boris loaded)
+    const memberEndorseHtml = renderApp(rulesPendingWithDecisionData, (store) => {
+      saveStoredEntryRole('member', store);
+      saveRememberedCommitteeKey(borisKey, store);
+    });
+    const memberEndorseStep = extractNextStep(memberEndorseHtml);
+    expect(memberEndorseStep).toBe(
+      'Next step: Click Endorse rules as boris below, then send the grant file to the next person.'
+    );
+    expect(memberEndorseStep).not.toMatch(/Sign with my key|Add external signature/i);
+
+    // 3. Member view (recused aliya)
+    const memberRecusedHtml = renderApp(votingData, (store) => {
+      saveStoredEntryRole('member', store);
+      saveRememberedCommitteeKey(aliyaKey, store);
+    });
+    expect(extractNextStep(memberRecusedHtml)).toContain('recused');
+
+    // 4. Coordinator view (0 decisions -> add first decision; voting -> send & import signed files)
+    const coordNoDecHtml = renderApp(noDecisionData, (store) =>
+      saveStoredEntryRole('coordinator', store)
+    );
+    expect(extractNextStep(coordNoDecHtml)).toContain('Add first decision');
+
+    const coordVotingHtml = renderApp(votingData, (store) =>
+      saveStoredEntryRole('coordinator', store)
+    );
+    const coordVotingStep = extractNextStep(coordVotingHtml);
+    expect(coordVotingStep).toBe(
+      'Next step: Send the grant file to committee members and import their signed files.'
+    );
+    expect(coordVotingStep).not.toMatch(
+      /Sign with my key|Add external signature|Open payment request|Reset demo/i
+    );
+
+    // 5. Treasurer view (approved -> Open payment request; voting -> waiting for quorum)
+    const approvedDemo = signDemo(
+      signDemo(createInitialDemoData(), DEMO_DECISION, 'boris', '2026-12-20T21:50:01.000Z'),
+      DEMO_DECISION,
+      'dana',
+      '2026-12-20T21:50:02.000Z'
+    );
+    const treasApprovedHtml = renderApp(approvedDemo, (store) =>
+      saveStoredEntryRole('treasurer', store)
+    );
+    const treasApprovedStep = extractNextStep(treasApprovedHtml);
+    expect(treasApprovedStep).toContain('Open payment request');
+    expect(treasApprovedStep).not.toMatch(/Sign with my key|Sign as|Endorse rules|Reset demo/i);
+
+    const treasVotingHtml = renderApp(votingData, (store) =>
+      saveStoredEntryRole('treasurer', store)
+    );
+    const treasVotingStep = extractNextStep(treasVotingHtml);
+    expect(treasVotingStep).toContain('Waiting for committee quorum');
+    expect(treasVotingStep).not.toMatch(/Sign with my key|Add external signature|Sign as/i);
+
+    // 6. Auditor view -> never mentions signing or payment-request opening tools
+    const auditorHtml = renderApp(approvedDemo, (store) =>
+      saveStoredEntryRole('auditor', store)
+    );
+    const auditorStep = extractNextStep(auditorHtml);
+    expect(auditorStep).toContain('zgg verify');
+    expect(auditorStep).not.toMatch(/Sign with my key|Open payment request|Reset demo/i);
+
+    // 7. Pure helper sanity for member without key
+    const tEn = (key: Key, args?: I18nArgs) => translate(DICTIONARIES.en, key, args);
+    expect(
+      buildRoleNextStepText(
+        {
+          role: 'member',
+          status: 'voting',
+          isDemoMode: false,
+          needsFirstDecision: false,
+          isRulesPending: false,
+          hasLoadedKey: false,
+          loadedMemberId: null,
+          loadedKeyMatchesGrant: false,
+          memberIsRecused: false,
+          memberAlreadyEndorsed: false,
+          memberAlreadyApproved: false,
+          openedInThisSession: false,
+          canShowOpenRequestVisual: false,
+          requestFailedReconcile: false,
+          memoMatches: false,
+        },
+        tEn
+      )
+    ).toBe('Next step: Create or load your committee key below, then open the grant file.');
+  });
+
+  it('shows Reset demo in header only for demo/default, and moves it into collapsed Advanced for all real roles', () => {
+    const initial = createInitialDemoData();
+
+    function extractHeader(html: string): string {
+      const m = html.match(/<header[\s\S]*?<\/header>/);
+      expect(m, 'expected <header> element').not.toBeNull();
+      return m![0];
+    }
+
+    // Demo role -> Reset demo is in header, not duplicated inside Advanced
+    const demoHtml = renderApp(initial, (store) => saveStoredEntryRole('demo', store));
+    expect(extractHeader(demoHtml)).toContain('data-testid="header-reset-demo-btn"');
+    expect(extractHeader(demoHtml)).toContain('Reset demo');
+    expect(demoHtml).not.toContain('data-testid="advanced-reset-demo-btn"');
+
+    // Every real role -> Reset demo is hidden from header and reachable inside collapsed Advanced
+    for (const role of ['coordinator', 'member', 'treasurer', 'auditor'] as const) {
+      const html = renderApp(initial, (store) => saveStoredEntryRole(role, store));
+      const header = extractHeader(html);
+      expect(header, `${role} header must not contain header-reset-demo-btn`).not.toContain(
+        'data-testid="header-reset-demo-btn"'
+      );
+      expect(header, `${role} header must not show Reset demo`).not.toContain('Reset demo');
+
+      // Reachable inside Advanced (which starts collapsed)
+      const advStart = html.indexOf('data-testid="advanced-area"');
+      expect(advStart).toBeGreaterThan(-1);
+      expect(html.slice(advStart)).toContain('data-testid="advanced-reset-demo-btn"');
+      expect(html.slice(advStart)).toContain('Reset demo');
+      expectAdvancedCollapsed(html);
     }
   });
 });

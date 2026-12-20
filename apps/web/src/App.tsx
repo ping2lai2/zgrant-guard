@@ -211,6 +211,7 @@ import {
   CoordinatorView,
   MemberView,
   TreasurerApprovalSummary,
+  buildRoleNextStepText,
   formatRoleBadgeLabel,
   roleBadgeColor,
   roleOwnsStep,
@@ -3069,6 +3070,59 @@ function AppContent() {
 
   const isStrictRoleView = entryRole !== null && entryRole !== 'demo';
 
+  const stepperNextStepText = useMemo(() => {
+    if (!entryRole || entryRole === 'demo') {
+      return flowStepper.nextStepText;
+    }
+    return buildRoleNextStepText(
+      {
+        role: entryRole,
+        status: state?.status,
+        isDemoMode,
+        needsFirstDecision,
+        isRulesPending,
+        hasLoadedKey: loadedCommitteeKey !== null,
+        loadedMemberId: loadedCommitteeKey?.memberId ?? null,
+        loadedKeyMatchesGrant: Boolean(loadedKeyMatch?.ok),
+        memberIsRecused: Boolean(
+          loadedCommitteeKey && recusedSet.has(loadedCommitteeKey.memberId)
+        ),
+        memberAlreadyEndorsed: Boolean(
+          loadedCommitteeKey &&
+            endorsements?.endorsedMemberIds.includes(loadedCommitteeKey.memberId)
+        ),
+        memberAlreadyApproved: Boolean(
+          loadedCommitteeKey && countedMembersForActive.has(loadedCommitteeKey.memberId)
+        ),
+        openedInThisSession,
+        canShowOpenRequestVisual,
+        requestFailedReconcile: Boolean(
+          openReconcile && (!openReconcile.ok || openReconcile.problems.length > 0)
+        ),
+        memoMatches: walletMemoResult?.status === 'matches',
+      },
+      t
+    );
+  }, [
+    isStrictRoleView,
+    entryRole,
+    flowStepper.nextStepText,
+    state?.status,
+    isDemoMode,
+    needsFirstDecision,
+    isRulesPending,
+    loadedCommitteeKey,
+    loadedKeyMatch,
+    recusedSet,
+    endorsements,
+    countedMembersForActive,
+    openedInThisSession,
+    canShowOpenRequestVisual,
+    openReconcile,
+    walletMemoResult,
+    t,
+  ]);
+
   function handleSelectEntryRole(role: EntryRole) {
     setEntryRole(role);
     saveStoredEntryRole(role);
@@ -3699,19 +3753,22 @@ function AppContent() {
                 </Button>
                 <LangSwitcher lang={lang} onSelect={setLang} ariaLabel={t('lang.switcherAria')} />
                 <ThemeToggle t={t} />
-                <Button
-                  type="button"
-                  color="red"
-                  variant="light"
-                  size="xs"
-                  className="zgg-reset-btn"
-                  onClick={() => {
-                    setConfirmNewGrant(false);
-                    setConfirmReset(true);
-                  }}
-                >
-                  {t('action.resetDemo')}
-                </Button>
+                {!isStrictRoleView && (
+                  <Button
+                    type="button"
+                    color="red"
+                    variant="light"
+                    size="xs"
+                    className="zgg-reset-btn"
+                    data-testid="header-reset-demo-btn"
+                    onClick={() => {
+                      setConfirmNewGrant(false);
+                      setConfirmReset(true);
+                    }}
+                  >
+                    {t('action.resetDemo')}
+                  </Button>
+                )}
               </Group>
               <Group gap="xs" wrap="wrap" justify="flex-end" className="zgg-header-status-row">
                 <Badge
@@ -4045,7 +4102,7 @@ function AppContent() {
             <Paper withBorder radius="sm" p="xs" px="sm" className="zgg-next-step-bar">
               <Group justify="space-between" align="center" wrap="wrap" gap="sm" className="zgg-next-step-group">
                 <Text size="sm" fw={600} data-testid="next-step-guidance" style={{ flex: '1 1 200px', minWidth: 0 }}>
-                  {flowStepper.nextStepText}
+                  {stepperNextStepText}
                 </Text>
                 {!isStrictRoleView && activeRole !== recommendedRole && (
                   <Button
@@ -6566,6 +6623,22 @@ function AppContent() {
                     >
                       {t('action.exportBundle')}
                     </Button>
+
+                    {isStrictRoleView && (
+                      <Button
+                        type="button"
+                        color="red"
+                        variant="light"
+                        size="xs"
+                        data-testid="advanced-reset-demo-btn"
+                        onClick={() => {
+                          setConfirmNewGrant(false);
+                          setConfirmReset(true);
+                        }}
+                      >
+                        {t('action.resetDemo')}
+                      </Button>
+                    )}
                   </Group>
                   {!startGrantGate.ok && (
                     <Text size="xs" c="dimmed" data-testid="start-grant-disabled-reason">
