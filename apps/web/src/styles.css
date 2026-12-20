@@ -261,6 +261,62 @@ code,
   color: var(--mantine-color-dimmed);
 }
 
+/* ---------- Shared choice/role cards ----------
+ * Contract for the top-level role chooser and any card that mirrors the
+ * role tabs (antigravity builds these in App.tsx): apply `.zgg-role-card`
+ * plus `data-active="true"` / `.role-locked` / `disabled` and the states
+ * below inherit the Linear/Vercel language: neutral surface, thin border,
+ * accent ring only when active, 45% opacity + lock icon when locked. */
+.zgg-role-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: var(--mantine-radius-md);
+  border: 1px solid var(--mantine-color-default-border);
+  background: transparent;
+  color: var(--mantine-color-text);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease, box-shadow 0.14s ease,
+    opacity 0.14s ease;
+}
+
+.zgg-role-card:hover:not(:disabled):not([aria-disabled='true']) {
+  border-color: var(--mantine-color-dimmed);
+}
+
+.zgg-role-card[data-active='true'] {
+  border-color: #f4b728;
+  box-shadow: 0 0 0 1px rgba(244, 183, 40, 0.4);
+  background: var(--mantine-color-zcash-light);
+}
+
+.zgg-role-card.role-locked,
+.zgg-role-card.role-locked:hover:not(:disabled):not([aria-disabled='true']) {
+  opacity: 0.45;
+  border-color: var(--mantine-color-default-border);
+  cursor: not-allowed;
+}
+
+.zgg-role-card-title {
+  font-weight: 600;
+  font-size: var(--mantine-font-size-sm);
+  color: var(--mantine-color-text);
+}
+
+.zgg-role-card-subtitle {
+  font-size: var(--mantine-font-size-xs);
+  color: var(--mantine-color-dimmed);
+}
+
+/* Generic inline lock marker for locked cards/tabs/steps */
+.zgg-lock-icon {
+  flex-shrink: 0;
+  color: var(--mantine-color-dimmed);
+}
+
+
 /* Key-value definition grid */
 .zgg-kv-grid {
   margin: 0;
@@ -650,6 +706,22 @@ textarea:disabled,
 
   [data-mantine-color-scheme='light'] .zgg-role-tab[data-active='true'] {
     background: #ffffff;
+  }
+
+  /* Shared role chooser cards: compact stacked rows on mobile */
+  .zgg-role-card {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    padding: 10px 12px;
+    min-height: 44px;
+    justify-content: center;
+  }
+
+  .zgg-role-card-inner {
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
   }
 
   .zgg-role-tab-inner {
