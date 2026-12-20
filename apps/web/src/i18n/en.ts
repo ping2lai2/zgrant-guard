@@ -598,6 +598,7 @@ export const en = {
   'rulesErr.recusalMilestone': 'Recusal milestone ID must match [a-z0-9-]{1,32}.',
   'rulesErr.recusalMember': 'Recusal member ID must exist in the committee.',
   'rulesErr.duplicateRecusal': 'Each member can be recused only once per milestone.',
+  'rulesErr.secretKeyRefused': 'Refused: input contains a secret key (secretKey). A coordinator must never receive secret keys — ask the member to send only their public key.',
   'rulesErr.generic': 'Could not validate the committee rules — check the fields above.',
 
   // demo endorsement errors
@@ -731,6 +732,47 @@ export const en = {
   'advanced.grantToolsHelp': 'Create a grant with your own committee public keys, or import/export a signed bundle file.',
   'advanced.keyToolsHeading': 'Committee keys & external signatures',
   'advanced.keyToolsHelp': 'Sign in memory with your own key, or paste a signature JSON generated offline with the CLI.',
+
+  // coordinator new-grant public key guidance & secretKey refusal
+  'wizard.pubkeyHint': 'Ask the member to create a key in Guard and send you the public key',
+  'wizard.membersHintInBrowser': 'Ask each committee member to create a key in Guard (Committee → My committee key) and send you only their 64-hex public key — never a secret key file.',
+  'wizard.pubkeySecretRefusedTitle': 'Secret key refused',
+
+  // My committee key panel (Committee tab)
+  'myKey.title': 'My committee key',
+  'myKey.subtitle': 'Create or load your committee key file in the browser — no terminal or pasting secrets needed.',
+  'myKey.badgeNone': 'No key loaded',
+  'myKey.badgeInMemory': 'In-memory only',
+  'myKey.badgeRemembered': 'Remembered on this device',
+  'myKey.memberIdLabel': 'Your member ID',
+  'myKey.memberIdPlaceholder': 'e.g. boris',
+  'myKey.createButton': 'Create my key',
+  'myKey.loadFileButton': 'Load my key file',
+  'myKey.loadAnotherButton': 'Load another key file',
+  'myKey.pasteFallbackToggle': 'Paste key JSON (fallback)',
+  'myKey.pasteFallbackLabel': 'Paste key JSON ({ memberId, secretKey, pubkey }) — masked',
+  'myKey.pasteFallbackLoad': 'Load pasted key',
+  'myKey.signedInAs': 'Signed in as {id} (key {short})',
+  'myKey.registeredMatch': 'Matches registered member {name} in the active grant.',
+  'myKey.downloadButton': 'Download key file',
+  'myKey.fileLabel': 'Key file: {filename}',
+  'myKey.privateWarning': 'Keep this file private; anyone with it can sign as you',
+  'myKey.pubkeyLabel': 'Public key',
+  'myKey.sendOnlyPubkey': 'Send only this public key to the coordinator',
+  'myKey.rememberCheckbox': 'Remember on this device',
+  'myKey.rememberHint': 'Off by default (in memory only). If checked, saved in this browser under a separate local key — never inside the grant journal or exported bundle.',
+  'myKey.forgetButton': 'Forget key',
+  'myKey.approveDecisionAs': 'Approve this decision as {id}',
+  'myKey.endorseRulesAs': 'Endorse rules as {id}',
+  'myKey.alreadyEndorsed': '{id} has already endorsed the current rules.',
+  'myKey.alreadyApproved': '{id} has already approved this decision.',
+  'myKey.invalidMemberId': 'Enter a valid member ID: lowercase letters, numbers, and hyphens (1–32 chars, e.g. boris).',
+  'myKey.cryptoUnavailable': 'Browser randomness (Web Crypto) is unavailable here — generate a key offline with zgg keygen.',
+  'myKey.createdNotice': 'Key created for {id}. Download {filename} and keep it private, then send only your public key to the coordinator.',
+  'myKey.loadReadFailed': 'Could not read the selected key file — choose a .zgg-key.json file again.',
+  'myKey.loadInvalidUtf8': 'This key file is not valid UTF-8 text — choose a .zgg-key.json file created in Guard or by zgg keygen.',
+  'myKey.loadInvalidJson': 'Invalid key file — expected JSON { memberId, secretKey, pubkey } from Guard or zgg keygen.',
+  'myKey.notRegisteredWarning': 'This key is not registered in the active grant rules — signing is refused until you load a grant that registers this public key for {id}.',
 } as const;
 
 export type Dictionary = { [K in keyof typeof en]: Phrase };

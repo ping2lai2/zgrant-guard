@@ -352,6 +352,9 @@ export function formatTazError(rawError: string, dict: Dictionary = en): Readabl
  */
 export function formatRulesValidationError(rawError: string, dict: Dictionary = en): ReadableError {
   const tech = `code: rules.invalid · ${rawError}`;
+  if (/secretKey|secret key/i.test(rawError)) {
+    return { message: translate(dict, 'rulesErr.secretKeyRefused'), technical: tech };
+  }
   if (/recusals must be an array|not an object/i.test(rawError)) {
     return { message: translate(dict, 'rulesErr.generic'), technical: tech };
   }
