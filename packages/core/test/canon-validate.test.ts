@@ -110,8 +110,9 @@ describe('validate', () => {
     expect(validateDecision({ ...decision, amountZat: '2100000000000000' }).ok).toBe(true);
     expect(validateDecision({ ...decision, amountZat: '1' }).ok).toBe(true);
   });
-  it('limits the final memo (with ZGG1 header) to 511 UTF-8 bytes, multibyte-aware', () => {
-    const header = formatPaymentMemo(decision.grantId, decision.milestoneId, '0'.repeat(32), '');
+  it('limits the final memo (with ZGG2 64-hex header) to 511 UTF-8 bytes, multibyte-aware (K2)', () => {
+    const header = formatPaymentMemo(decision.grantId, decision.milestoneId, '0'.repeat(64), '');
+    expect(header.startsWith('ZGG2;')).toBe(true);
     const room = MAX_MEMO_BYTES - new TextEncoder().encode(header).length;
     expect(validateDecision({ ...decision, memo: 'a'.repeat(room) }).ok).toBe(true);
     expect(validateDecision({ ...decision, memo: 'a'.repeat(room + 1) }).ok).toBe(false);

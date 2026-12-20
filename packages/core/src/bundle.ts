@@ -1,6 +1,6 @@
 // T3 (dsh): bundle export and verification (ARCHITECTURE.md §6).
 import { isHex, parseStrictJson, rulesHash as computeRulesHash } from './canon.ts';
-import { entryHash, verifyJournal } from './journal.ts';
+import { endorsementSummary, entryHash, verifyJournal } from './journal.ts';
 import { validateRules } from './validate.ts';
 import type {
   Bundle,
@@ -170,7 +170,14 @@ export function verifyBundle(input: string, opts?: { expectRules?: Hex }): Bundl
       failed = true;
       reasons.push(...journalResult.errors);
     }
-    if (state.verdict.status !== 'approved') {
+    if (state.status === 'rules-pending') {
+      // Contract v2 (K1): fewer than threshold members endorsed the current rules.
+      failed = true;
+      const summary = endorsementSummary(journal);
+      const endorsed = summary?.endorsed ?? 0;
+      const threshold = summary?.threshold ?? state.verdict.threshold;
+      reasons.push(`rules not endorsed: ${endorsed} of ${threshold}`);
+    } else if (state.verdict.status !== 'approved') {
       failed = true;
       reasons.push(`quorum verdict is ${state.verdict.status}`);
     }

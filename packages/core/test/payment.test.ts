@@ -242,7 +242,7 @@ describe('reconcile', () => {
     const wrongDecisionMemo = reconcile(`zcash:${decision.recipient}?amount=0.01&memo=${otherMemo}`, decision);
     expect(wrongDecisionMemo).toEqual({ ok: false, problems: ['memo'] });
 
-    // Same ZGG1 header, altered free text
+    // Same ZGG2 header, altered free text
     const alteredText = `${paymentMemo(decision)}!`;
     const alteredMemo = encodeMemo(UTF8_ENCODER.encode(alteredText));
     const alteredRes = reconcile(`zcash:${decision.recipient}?amount=0.01&memo=${alteredMemo}`, decision);
@@ -319,7 +319,7 @@ describe('checkWalletMemo', () => {
     // Both sides normalize CRLF -> LF identically: signed 'a\r\nb' matches pasted 'a\nb' by design.
     const crlfDecision: Decision = { ...decision, memo: 'a\r\nb' };
     const crlfFp = fingerprintOf(decisionHash(crlfDecision));
-    const pastedLf = `ZGG1;g=${crlfDecision.grantId};m=${crlfDecision.milestoneId};d=${crlfFp}\na\nb`;
+    const pastedLf = `ZGG2;g=${crlfDecision.grantId};m=${crlfDecision.milestoneId};d=${crlfFp}\na\nb`;
     expect(checkWalletMemo(pastedLf, crlfDecision)).toEqual({
       status: 'matches',
       header: { grantId: crlfDecision.grantId, milestoneId: crlfDecision.milestoneId, fingerprint: crlfFp },
@@ -327,7 +327,7 @@ describe('checkWalletMemo', () => {
 
     const decisionFp = fingerprintOf(decisionHash(decision));
     const wrongGrant = checkWalletMemo(
-      `ZGG1;g=other-grant;m=${decision.milestoneId};d=${decisionFp}\n${decision.memo}`,
+      `ZGG2;g=other-grant;m=${decision.milestoneId};d=${decisionFp}\n${decision.memo}`,
       decision
     );
     expect(wrongGrant).toEqual({
@@ -336,12 +336,27 @@ describe('checkWalletMemo', () => {
     });
 
     const wrongMilestone = checkWalletMemo(
-      `ZGG1;g=${decision.grantId};m=m2;d=${decisionFp}\n${decision.memo}`,
+      `ZGG2;g=${decision.grantId};m=m2;d=${decisionFp}\n${decision.memo}`,
       decision
     );
     expect(wrongMilestone).toEqual({
       status: 'fingerprint-mismatch',
       header: { grantId: decision.grantId, milestoneId: 'm2', fingerprint: decisionFp },
     });
+  });
+
+  it('K2: treats ZGG1 memos and truncated 32-hex fingerprints as malformed', () => {
+    const full = decisionHash(decision);
+    const short = full.slice(0, 32);
+    const zgg1 = `ZGG1;g=${decision.grantId};m=${decision.milestoneId};d=${short}\n${decision.memo}`;
+    expect(checkWalletMemo(zgg1, decision)).toEqual({ status: 'malformed' });
+
+    // A ZGG2 header with the v1 32-hex fingerprint does not parse either.
+    const shortZgg2 = `ZGG2;g=${decision.grantId};m=${decision.milestoneId};d=${short}\n${decision.memo}`;
+    expect(checkWalletMemo(shortZgg2, decision)).toEqual({ status: 'malformed' });
+
+    // Any other prefix fails as malformed.
+    expect(checkWalletMemo('ZGG3;g=x;m=y;d=' + '0'.repeat(64), decision)).toEqual({ status: 'malformed' });
+    expect('header' in checkWalletMemo(zgg1, decision)).toBe(false);
   });
 });

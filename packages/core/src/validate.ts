@@ -9,8 +9,11 @@ export const ID_RE = /^[a-z0-9-]{1,32}$/;
 export const MAX_MEMO_BYTES = 511;
 export const MAX_MEMBERS = 16;
 export const MAX_ZAT = 21_000_000n * 100_000_000n;
-export const MEMO_PREFIX = 'ZGG1';
-const FINGERPRINT_PLACEHOLDER: Hex = '0'.repeat(32);
+/** Contract v2 (K2): full-hash memo header. ZGG1 memos are treated as malformed. */
+export const MEMO_PREFIX = 'ZGG2';
+// Contract v2 (K2): the fingerprint is the full 64-hex decisionHash, so the pre-hash byte
+// budget is computed with a 64-hex placeholder.
+const FINGERPRINT_PLACEHOLDER: Hex = '0'.repeat(64);
 const AMOUNT_RE = /^[1-9][0-9]{0,15}$/;
 
 const utf8Length = (s: string): number => new TextEncoder().encode(s).length;
@@ -25,9 +28,9 @@ function exactKeys(obj: Record<string, unknown>, keys: string[], where: string, 
   for (const k of actual) if (!keys.includes(k)) errors.push(`${where}: unexpected "${k.slice(0, 32)}"`);
 }
 
-/** First 16 bytes of the decision hash, as 32 hex chars. */
+/** Contract v2 (K2): the full 64-hex decisionHash (was the first 32 hex chars in contract v1). */
 export function fingerprintOf(decisionHash: Hex): Hex {
-  return decisionHash.slice(0, 32);
+  return decisionHash.slice(0, 64);
 }
 
 /** The exact text that goes into the ZIP-321 memo (D-09). */

@@ -14,7 +14,9 @@ import {
   decisionHash,
   exportBundle,
   hexToBytes,
+  rulesHash,
   signDecision,
+  signRules,
   verifyBundle,
   verifyJournal,
 } from '../src/index.ts';
@@ -33,6 +35,8 @@ const approve = (memberId: 'boris' | 'dana'): Approval =>
 
 function requestedJournal(): JournalEntry[] {
   let journal = appendEntry([], 'rules-fixed', { rules }, AT);
+  journal = appendEntry(journal, 'rules-signature', signRules(rulesHash(rules), 'boris', hexToBytes(keys.boris.secretKey)), AT);
+  journal = appendEntry(journal, 'rules-signature', signRules(rulesHash(rules), 'dana', hexToBytes(keys.dana.secretKey)), AT);
   journal = appendEntry(journal, 'approval', approve('boris'), AT);
   journal = appendEntry(journal, 'approval', approve('dana'), AT);
   journal = appendEntry(

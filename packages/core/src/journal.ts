@@ -1,7 +1,9 @@
 // T3 (dsh): hash-chained journal, invariants and payout state (ARCHITECTURE.md §5).
-import { decisionHash, hashObject, isHex, ZERO_HASH } from './canon.ts';
+// Contract v2 (K1): rules-signature entries and per-period endorsement gating (§9).
+import { decisionHash, hashObject, isHex, rulesHash, ZERO_HASH } from './canon.ts';
 import { buildRequest, reconcile } from './payment.ts';
 import { evaluate } from './quorum.ts';
+import { verifyRulesSignature } from './sign.ts';
 import { validateDecision, validateRules } from './validate.ts';
 import type {
   Approval,
@@ -15,11 +17,13 @@ import type {
   PayoutState,
   PayoutStatus,
   Rules,
+  RulesSignature,
   Verdict,
 } from './types.ts';
 
 const ENTRY_TYPES: readonly JournalEntryType[] = [
   'rules-fixed',
+  'rules-signature',
   'approval',
   'request-opened',
   'paid-claimed',
@@ -102,6 +106,15 @@ function validateEntryPayload(type: JournalEntryType, payload: unknown): string 
       if (!isHex(payload.sig, 64)) return 'approval.sig must be 128 lowercase hex';
       return null;
     }
+    case 'rules-signature': {
+      if (!hasExactKeys(payload, ['memberId', 'rulesHash', 'sig'])) {
+        return 'rules-signature payload must have only memberId, rulesHash and sig';
+      }
+      if (typeof payload.memberId !== 'string') return 'rules-signature.memberId must be a string';
+      if (!isHex(payload.rulesHash, 32)) return 'rules-signature.rulesHash must be 64 lowercase hex';
+      if (!isHex(payload.sig, 64)) return 'rules-signature.sig must be 128 lowercase hex';
+      return null;
+    }
     case 'request-opened': {
       if (!hasExactKeys(payload, ['decisionHash', 'uri'])) {
         return 'request-opened payload must have only decisionHash and uri';
@@ -178,6 +191,9 @@ function checkTransition(state: TransitionState, type: JournalEntryType, index: 
       return null;
     case 'approval':
       if (state.requestOpen) return 'approval is not allowed while a request is open';
+      return null;
+    case 'rules-signature':
+      if (state.requestOpen) return 'rules-signature is not allowed while a request is open';
       return null;
     case 'request-opened':
       if (state.requestOpen) return 'request-opened is not allowed while a request is already open';
@@ -388,6 +404,9 @@ export function verifyJournal(journal: JournalEntry[], decisions: Decision[]): J
     // Semantic pass: every approval in the whole journal must reference a decision present in the
     // bundle (independent of the rules period it was cast in), and every request-opened must have
     // a quorum approved decision and matching URI.
+    // Contract v2 (K1): rules-signature entries must endorse the rules fixed in their own period,
+    // and an approval counts only if, at its own journal position, >= threshold distinct members
+    // of the current rules had valid rules-signatures recorded earlier in the same period.
     const semanticErrors: string[] = [];
     for (let i = 0; i < journal.length; i++) {
       const entry = journal[i]!;
@@ -397,18 +416,53 @@ export function verifyJournal(journal: JournalEntry[], decisions: Decision[]): J
         );
       }
     }
-    const approvalsSoFar: Approval[] = [];
+    let currentRules: Rules = rules;
+    let currentRulesHash: Hex = rulesHash(rules);
+    const endorsedMembers = new Set<string>();
+    const countableApprovals: Approval[] = [];
     for (let i = 0; i < journal.length; i++) {
       const entry = journal[i]!;
       if (entry.type === 'rules-fixed') {
-        approvalsSoFar.length = 0;
+        currentRules = entry.payload.rules;
+        try {
+          currentRulesHash = rulesHash(currentRules);
+        } catch (error) {
+          return { ok: false, errors: [`cannot hash rules: ${errorMessage(error)}`] };
+        }
+        // A new rules-fixed resets the endorsement set: the new rules need their own quorum.
+        endorsedMembers.clear();
+        countableApprovals.length = 0;
+      } else if (entry.type === 'rules-signature') {
+        const signature = entry.payload;
+        if (signature.rulesHash !== currentRulesHash) {
+          semanticErrors.push(
+            `entry ${i} (rules-signature): rulesHash does not match the current rules`
+          );
+        } else if (!currentRules.members.some((member) => member.id === signature.memberId)) {
+          semanticErrors.push(
+            `entry ${i} (rules-signature): member ${signature.memberId} is not a member of the current rules`
+          );
+        } else if (!verifyRulesSignature(signature, currentRules)) {
+          semanticErrors.push(
+            `entry ${i} (rules-signature): signature does not verify for member ${signature.memberId}`
+          );
+        } else {
+          // Duplicate endorsements count once.
+          endorsedMembers.add(signature.memberId);
+        }
       } else if (entry.type === 'approval') {
-        approvalsSoFar.push(entry.payload);
+        if (endorsedMembers.size >= currentRules.threshold) countableApprovals.push(entry.payload);
+        // Otherwise the approval is recorded but does not count, even if endorsements come later.
       } else if (entry.type === 'request-opened') {
         const payload = entry.payload;
+        if (endorsedMembers.size < currentRules.threshold) {
+          semanticErrors.push(
+            `entry ${i} (request-opened): rules are not endorsed (${endorsedMembers.size} of ${currentRules.threshold})`
+          );
+        }
         let verdictAt: Verdict;
         try {
-          verdictAt = evaluate(rules, decisions, approvalsSoFar.slice());
+          verdictAt = evaluate(currentRules, decisions, countableApprovals.slice());
         } catch (error) {
           semanticErrors.push(
             `entry ${i} (request-opened): quorum evaluation failed: ${errorMessage(error)}`
@@ -451,10 +505,12 @@ export function verifyJournal(journal: JournalEntry[], decisions: Decision[]): J
         }
       }
     }
+    const endorsed = endorsedMembers.size;
+    const threshold = currentRules.threshold;
 
     let verdict: Verdict;
     try {
-      verdict = evaluate(rules, decisions, replay.approvals.slice());
+      verdict = evaluate(rules, decisions, countableApprovals.slice());
     } catch (error) {
       return { ok: false, errors: [`quorum evaluation failed: ${errorMessage(error)}`] };
     }
@@ -469,11 +525,15 @@ export function verifyJournal(journal: JournalEntry[], decisions: Decision[]): J
     else if (state.closed) status = 'closed';
     else if (state.requestOpen && state.paidClaimed) status = 'sent-claimed';
     else if (state.requestOpen) status = 'request-open';
+    else if (endorsed < threshold) status = 'rules-pending';
     else if (verdict.status === 'approved') status = 'approved';
     else status = 'voting';
 
     let allowed: PayoutAction[];
     switch (status) {
+      case 'rules-pending':
+        allowed = ['endorse-rules'];
+        break;
       case 'voting':
         allowed = ['approve'];
         break;
@@ -507,5 +567,53 @@ export function verifyJournal(journal: JournalEntry[], decisions: Decision[]): J
     };
   } catch (error) {
     return { ok: false, errors: [`journal verification failed: ${errorMessage(error)}`] };
+  }
+}
+
+export interface EndorsementSummary {
+  /** Distinct members with a valid rules-signature for the current rules. */
+  endorsed: number;
+  /** Threshold of the current rules (endorsed >= threshold means the period is endorsed). */
+  threshold: number;
+}
+
+/** Endorsement state of the final rules period, for readable verify diagnostics (K1).
+ *  Counts only valid signatures for the current rulesHash (same counting as verifyJournal).
+ *  Returns undefined when the journal is structurally unusable. */
+export function endorsementSummary(journal: JournalEntry[]): EndorsementSummary | undefined {
+  try {
+    if (!Array.isArray(journal) || journal.length === 0) return undefined;
+    let rules: Rules | undefined;
+    let currentHash: Hex | undefined;
+    const endorsed = new Set<string>();
+    for (const raw of journal) {
+      if (!isPlainObject(raw)) return undefined;
+      const entry = raw as JournalEntry;
+      if (entry.type === 'rules-fixed') {
+        if (!isPlainObject(entry.payload) || !isPlainObject(entry.payload.rules)) return undefined;
+        const checked = validateRules(entry.payload.rules);
+        if (!checked.ok) return undefined;
+        rules = checked.value;
+        currentHash = rulesHash(checked.value);
+        endorsed.clear();
+      } else if (entry.type === 'rules-signature') {
+        if (rules === undefined || currentHash === undefined) return undefined;
+        const payload = entry.payload as unknown;
+        if (!isPlainObject(payload)) return undefined;
+        const { memberId, rulesHash: hash, sig } = payload;
+        if (typeof memberId !== 'string' || typeof hash !== 'string' || typeof sig !== 'string') {
+          return undefined;
+        }
+        if (!isHex(hash, 32) || !isHex(sig, 64)) return undefined;
+        if (hash !== currentHash) continue;
+        if (!rules.members.some((member) => member.id === memberId)) continue;
+        const signature: RulesSignature = { memberId, rulesHash: hash, sig };
+        if (verifyRulesSignature(signature, rules)) endorsed.add(memberId);
+      }
+    }
+    if (rules === undefined) return undefined;
+    return { endorsed: endorsed.size, threshold: rules.threshold };
+  } catch {
+    return undefined;
   }
 }
