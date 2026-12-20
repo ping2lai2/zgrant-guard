@@ -1,0 +1,11 @@
+<link rel=stylesheet href=base.css><div class=s>
+<div class=kick>Tested on Zcash testnet</div>
+<h2>Real shielded payment from a Guard request</h2>
+<ul>
+<li><span class=ok>✓</span><span><b>Zingo PC 3.1.1</b> opened the request unchanged: 0.01 TAZ + full decision hash in the memo</span></li>
+<li><span class=ok>✓</span><span>Recipient's wallet memo → <b>"Memo matches the approved decision"</b></span></li>
+<li><span class=ok>✓</span><span><span class=mono>zgg verify bundle.testnet.json</span> → <b>exit 0</b> &nbsp;·&nbsp; tampered recipient → <b class=bad>exit 1</b></span></li>
+<li><span class=ok>✓</span><span>260+ automated tests · 3 rounds of independent code review</span></li>
+</ul>
+<p class=mono style="margin-top:36px">txid 031569672252bcbd2080f35b437e7a93d6e62353fb786466347c3e66dfbac4ec</p>
+<div class=foot><span>Testnet only · DEMO keys are public fixtures</span><span>github.com/ping2lai2/zgrant-guard</span></div></div>

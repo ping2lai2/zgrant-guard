@@ -1,0 +1,1 @@
+On the recipient's side, the memo in the wallet matches the approved decision. That proves which decision authorized the payment — the wallet shows that the funds arrived.
