@@ -93,6 +93,22 @@ export const ru: Dictionary = {
   'action.openWallet': 'Открыть в Zcash-кошельке (zcash:)',
   'action.copyUri': 'Копировать URI',
 
+  // share links (bundle as URL fragment)
+  'share.sendToNext': 'Отправить следующему',
+  'share.sendToNextTitle': 'Отправить этот грант ссылкой вместо файла',
+  'share.target.member': 'Члену комитета…',
+  'share.target.treasurer': 'Казначей',
+  'share.target.auditor': 'Получатель / аудитор',
+  'share.target.coordinator': 'Координатор',
+  'share.memberLabel': '{name} ({id})',
+  'share.forMember': 'Член комитета {id}',
+  'share.modalTitle': 'Отправить ссылку на грант',
+  'share.modalTarget': 'Кому: {target}',
+  'share.note': 'Отправьте эту ссылку в мессенджере. Она содержит файл гранта; любой, у кого есть ссылка, сможет его прочитать.',
+  'share.openedNotice': 'Грант открыт по ссылке (записей в журнале: {count})',
+  'share.importFailed': 'Не удалось открыть ссылку на грант: {error}',
+  'share.linkName': 'ссылка на грант',
+
   // stepper
   'stepper.ariaLabel': 'Прогресс выплаты по гранту',
   'stepper.rulesLabel': 'Правила утверждены',

@@ -92,6 +92,22 @@ export const kk: Dictionary = {
   'action.openWallet': 'Zcash әмиянында ашу (zcash:)',
   'action.copyUri': 'URI көшіру',
 
+  // share links (bundle as URL fragment)
+  'share.sendToNext': 'Келесі адамға жіберу',
+  'share.sendToNextTitle': 'Бұл грантты файл орнына сілтемемен жіберу',
+  'share.target.member': 'Комитет мүшесі…',
+  'share.target.treasurer': 'Қазынашы',
+  'share.target.auditor': 'Алушы / аудитор',
+  'share.target.coordinator': 'Үйлестіруші',
+  'share.memberLabel': '{name} ({id})',
+  'share.forMember': 'Комитет мүшесі {id}',
+  'share.modalTitle': 'Грант сілтемесін жіберу',
+  'share.modalTarget': 'Кімге: {target}',
+  'share.note': 'Бұл сілтемені мессенджерде жіберіңіз. Ол грант файлын қамтиды; сілтемесі бар кез келген адам оны оқи алады.',
+  'share.openedNotice': 'Грант сілтемеден ашылды (журнал жазбалары: {count})',
+  'share.importFailed': 'Грант сілтемесін ашу мүмкін болмады: {error}',
+  'share.linkName': 'грант сілтемесі',
+
   // stepper
   'stepper.ariaLabel': 'Грант төлемінің барысы',
   'stepper.rulesLabel': 'Ережелер мақұлданды',

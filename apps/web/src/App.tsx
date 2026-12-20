@@ -205,7 +205,12 @@ import {
 import type { EntryRole, RoleTab } from './ui-prefs.ts';
 import { syncThemeColorMeta } from './pwa.ts';
 import { CommitteeKeyPanel } from './CommitteeKeyPanel.tsx';
-import { RoleChecklistCard, RoleEntryChooser, buildRoleChecklist } from './RoleEntry.tsx';
+import {
+  RoleChecklistCard,
+  RoleEntryChooser,
+  SendToNextButton,
+  buildRoleChecklist,
+} from './RoleEntry.tsx';
 import {
   AuditorOutcomeSummary,
   CoordinatorView,
@@ -227,6 +232,13 @@ import {
   serializeCommitteeKeyFile,
 } from './committee-keys.ts';
 import type { CommitteeKeyFile } from './committee-keys.ts';
+import {
+  clearShareLinkFragment,
+  decodeBundleLink,
+  encodeBundleLink,
+  readShareLinkHash,
+} from './share-link.ts';
+import type { ShareRole, ShareTarget } from './share-link.ts';
 
 function shortHash(hex: string): string {
   if (hex.length <= 18) return hex;
@@ -236,6 +248,10 @@ function shortHash(hex: string): string {
 function memberShortName(name: string): string {
   return name.replace(/\s*\(DEMO\)$/i, '');
 }
+
+// Last share-link fragment that started an import on this page load. Prevents a
+// double import when React StrictMode re-runs mount effects in development.
+let lastHandledShareHash: string | null = null;
 
 type AppTranslate = (key: Key, args?: I18nArgs) => string;
 
@@ -399,9 +415,20 @@ interface PendingImportReplacement {
   verifiedKind: string;
   verifiedReasons: string[];
   reason: string;
+  /** Share link origin (set when the import came from #zgg=...). */
+  linkRole: ShareRole | null;
+  linkMember: string | null;
   /** R7-1: snapshot identity captured when the confirmation prompt was shown. */
   boundToken: string;
   boundRaw: string | null;
+}
+
+interface ImportFromTextParams {
+  text: string;
+  fileName: string;
+  /** Set when the import came from a share link (#zgg=...). */
+  linkRole?: ShareRole | null;
+  linkMember?: string | null;
 }
 
 interface SnapshotViewState {
@@ -715,6 +742,9 @@ function AppContent() {
   // R6-9: Pending import confirmation when an import would discard user-recorded rules endorsements
   const [pendingImport, setPendingImport] = useState<PendingImportReplacement | null>(null);
 
+  // "Send to next person" share link (URL fragment copy modal)
+  const [shareLink, setShareLink] = useState<{ url: string; targetLabel: string } | null>(null);
+
   // Inline two-step reset confirmation (never use window.confirm)
   const [confirmReset, setConfirmReset] = useState(false);
 
@@ -981,6 +1011,58 @@ function AppContent() {
     return () => window.removeEventListener('storage', handleStorageEvent);
   }, [applyLoadedSnapshot, t]);
 
+  // Share links (#zgg=...): keep the latest import implementation reachable from
+  // the one-time hash effect below without re-running it on every render.
+  const importFromTextRef = useRef<((params: ImportFromTextParams) => void) | null>(null);
+  useEffect(() => {
+    importFromTextRef.current = importFromText;
+  });
+
+  // Open a grant from a share link on load and on hashchange: decode the fragment,
+  // then run the EXISTING import path (same verification, extension policy and
+  // confirmation prompts as Import bundle.json — no bypass). The fragment is
+  // cleared only after a successful import so a reload does not re-import.
+  useEffect(() => {
+    function handleShareHash() {
+      if (
+        typeof window === 'undefined' ||
+        !window.location ||
+        typeof window.location.hash !== 'string'
+      ) {
+        return;
+      }
+      const hash = readShareLinkHash(window.location.hash);
+      if (!hash || lastHandledShareHash === hash) return;
+      lastHandledShareHash = hash;
+      void (async () => {
+        try {
+          const decoded = await decodeBundleLink(hash);
+          if (!decoded.ok) {
+            setNotice({
+              tone: 'error',
+              text: t('share.importFailed', { error: decoded.error }),
+            });
+            return;
+          }
+          importFromTextRef.current?.({
+            text: JSON.stringify(decoded.bundle),
+            fileName: t('share.linkName'),
+            linkRole: decoded.role,
+            linkMember: decoded.member,
+          });
+        } finally {
+          lastHandledShareHash = null;
+        }
+      })();
+    }
+    handleShareHash();
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('hashchange', handleShareHash);
+      return () => window.removeEventListener('hashchange', handleShareHash);
+    }
+    return undefined;
+  }, [t]);
+
   // Always derive verification & payout state strictly from the journal and verify stored head.
   const journalVerify: JournalVerifyResult = useMemo(() => {
     if (storageError) {
@@ -1028,6 +1110,12 @@ function AppContent() {
     if (isCorrupt) return DEMO_RULES;
     return getLatestRules(data.journal) ?? DEMO_RULES;
   }, [isCorrupt, data.journal]);
+
+  // Committee members offered in the "Send to next person → Committee member…" submenu.
+  const shareMemberOptions = useMemo(
+    () => latestRules.members.map((member) => ({ id: member.id, name: member.name })),
+    [latestRules]
+  );
 
   const isDemoMode = useMemo(
     () => !isCorrupt && isDemoModeRules(latestRules),
@@ -2790,12 +2878,42 @@ function AppContent() {
     }
   }
 
+  // "Send to next person": same verified export as Export bundle.json, but as a
+  // URL fragment copied to the clipboard (the bundle never leaves the browser).
+  async function handlePickShareTarget(target: ShareTarget) {
+    setNotice(null);
+    if (!journalVerify.ok) return;
+    if (!ensureFreshBeforeMutation()) return;
+    const built = buildVerifiedExportBundle(data);
+    if (!built.ok) {
+      setNotice({ tone: 'error', text: built.error });
+      return;
+    }
+    try {
+      const url = await encodeBundleLink(built.bundle, target.kind, {
+        member: target.kind === 'member' ? target.memberId : null,
+      });
+      const targetLabel =
+        target.kind === 'member'
+          ? t('share.forMember', { id: target.memberId })
+          : t(`share.target.${target.kind}`);
+      setShareLink({ url, targetLabel });
+    } catch (err) {
+      setNotice({
+        tone: 'error',
+        text: t('notice.exportFailed', { error: err instanceof Error ? err.message : String(err) }),
+      });
+    }
+  }
+
   function finalizeImportedData(params: {
     fileName: string;
     importedData: StoredData;
     verifiedCode: 0 | 1;
     verifiedKind: string;
     verifiedReasons: string[];
+    linkRole?: ShareRole | null;
+    linkMember?: string | null;
   }) {
     // Persist through the single compare-and-set path (re-checks freshness right before write, R3-5/R4-3).
     const saved = persistMutation(params.importedData);
@@ -2833,24 +2951,48 @@ function AppContent() {
     setSelectedHash(safeFirstDecisionHash(params.importedData.decisions));
     const importedVerify = verifyJournal(params.importedData.journal, params.importedData.decisions);
     const importedState = importedVerify.ok ? importedVerify.state : undefined;
-    setActiveRole(
-      entryRole && entryRole !== 'demo'
-        ? entryRoleToTab(entryRole)
-        : getRecommendedRole({
-            status: importedState?.status,
-            hasBlockedOpenRequest: Boolean(
-              importedState?.status === 'blocked' &&
-                importedState.openRequest &&
-                !importedState.claim
-            ),
-          })
-    );
+    if (params.linkRole) {
+      // A share link names its role explicitly: select it (and hint the member id).
+      setEntryRole(params.linkRole);
+      saveStoredEntryRole(params.linkRole);
+      setShowRoleChooser(false);
+      setActiveRole(entryRoleToTab(params.linkRole));
+      if (
+        params.linkRole === 'member' &&
+        params.linkMember &&
+        importedRules?.members.some((member) => member.id === params.linkMember)
+      ) {
+        setOwnKeyMemberId(params.linkMember);
+      }
+      // The fragment has been consumed: a reload must not re-import the same link.
+      clearShareLinkFragment();
+    } else {
+      setActiveRole(
+        entryRole && entryRole !== 'demo'
+          ? entryRoleToTab(entryRole)
+          : getRecommendedRole({
+              status: importedState?.status,
+              hasBlockedOpenRequest: Boolean(
+                importedState?.status === 'blocked' &&
+                  importedState.openRequest &&
+                  !importedState.claim
+              ),
+            })
+      );
+    }
 
     if (params.verifiedCode === 0) {
-      setNotice({
-        tone: 'success',
-        text: t('notice.imported', { filename: params.fileName, kind: params.verifiedKind }),
-      });
+      setNotice(
+        params.linkRole
+          ? {
+              tone: 'success',
+              text: t('share.openedNotice', { count: params.importedData.journal.length }),
+            }
+          : {
+              tone: 'success',
+              text: t('notice.imported', { filename: params.fileName, kind: params.verifiedKind }),
+            }
+      );
     } else {
       setNotice({
         tone: 'warn',
@@ -2897,51 +3039,33 @@ function AppContent() {
       verifiedCode: pendingImport.verifiedCode,
       verifiedKind: pendingImport.verifiedKind,
       verifiedReasons: pendingImport.verifiedReasons,
+      linkRole: pendingImport.linkRole,
+      linkMember: pendingImport.linkMember,
     });
   }
 
-  async function handleImportBundle(e: ChangeEvent<HTMLInputElement>) {
+  /**
+   * Shared import path for both bundle.json files and share links (#zgg=...):
+   * identical verification, extension policy and confirmation prompts, no bypass.
+   */
+  function importFromText(params: ImportFromTextParams) {
     setNotice(null);
     setPendingImport(null);
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
 
-    let buffer: ArrayBuffer;
-    try {
-      buffer = await file.arrayBuffer();
-    } catch (err) {
-      const mapped = formatImportError(
-        'read-failed',
-        `${file.name}: ${err instanceof Error ? err.message : String(err)}`,
-        dict
-      );
-      setNotice({ tone: 'error', text: mapped.message, technical: mapped.technical });
-      return;
-    }
-
-    // Strict UTF-8 decoding with fatal=true (R3-8).
-    const decoded = decodeUtf8Strict(buffer);
-    if (!decoded.ok) {
-      const mapped = formatImportError('invalid-utf8', `${file.name}: ${decoded.error}`, dict);
-      setNotice({ tone: 'error', text: mapped.message, technical: mapped.technical });
-      return;
-    }
-    const text = decoded.text;
-
-    // Re-check rendered snapshot freshness synchronously AFTER awaiting file read (R4-3).
+    // Re-check rendered snapshot freshness synchronously AFTER awaiting the async
+    // input read (file read or link decode) (R4-3).
     const freshSnap = ensureFreshBeforeMutation();
     if (!freshSnap) return;
 
     try {
-      const verified = verifyBundle(text);
+      const verified = verifyBundle(params.text);
       if (verified.code === 2) {
         const mapped = formatImportError('corrupt-bundle', verified.reasons.join('; '), dict);
         setNotice({ tone: 'error', text: mapped.message, technical: mapped.technical });
         return;
       }
 
-      const parsed = parseStrictJson(text) as Bundle;
+      const parsed = parseStrictJson(params.text) as Bundle;
       const importHeadCheck = verifyHeadMatchesJournal(parsed.journal, parsed.head);
       if (!importHeadCheck.ok) {
         const mapped = formatImportError('head-mismatch', importHeadCheck.error, dict);
@@ -2979,12 +3103,14 @@ function AppContent() {
         if (policy.requiresConfirmation) {
           // R6-9: Offer Export bundle.json and require explicit confirmation before discarding local endorsements.
           setPendingImport({
-            fileName: file.name,
+            fileName: params.fileName,
             data: importedData,
             verifiedCode: verified.code,
             verifiedKind: verified.kind,
             verifiedReasons: verified.reasons,
             reason: policy.reason,
+            linkRole: params.linkRole ?? null,
+            linkMember: params.linkMember ?? null,
             // R7-1: bind the prompt to the exact snapshot the policy was checked against.
             boundToken: freshSnap.token,
             boundRaw: freshSnap.raw,
@@ -3002,11 +3128,13 @@ function AppContent() {
       }
 
       finalizeImportedData({
-        fileName: file.name,
+        fileName: params.fileName,
         importedData,
         verifiedCode: verified.code,
         verifiedKind: verified.kind,
         verifiedReasons: verified.reasons,
+        linkRole: params.linkRole ?? null,
+        linkMember: params.linkMember ?? null,
       });
     } catch (err) {
       const mapped = formatImportError(
@@ -3016,6 +3144,37 @@ function AppContent() {
       );
       setNotice({ tone: 'error', text: mapped.message, technical: mapped.technical });
     }
+  }
+
+  async function handleImportBundle(e: ChangeEvent<HTMLInputElement>) {
+    setNotice(null);
+    setPendingImport(null);
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    let buffer: ArrayBuffer;
+    try {
+      buffer = await file.arrayBuffer();
+    } catch (err) {
+      const mapped = formatImportError(
+        'read-failed',
+        `${file.name}: ${err instanceof Error ? err.message : String(err)}`,
+        dict
+      );
+      setNotice({ tone: 'error', text: mapped.message, technical: mapped.technical });
+      return;
+    }
+
+    // Strict UTF-8 decoding with fatal=true (R3-8).
+    const decoded = decodeUtf8Strict(buffer);
+    if (!decoded.ok) {
+      const mapped = formatImportError('invalid-utf8', `${file.name}: ${decoded.error}`, dict);
+      setNotice({ tone: 'error', text: mapped.message, technical: mapped.technical });
+      return;
+    }
+
+    importFromText({ text: decoded.text, fileName: file.name });
   }
 
   const loadedKeyMatch = useMemo(
@@ -3651,6 +3810,38 @@ function AppContent() {
           )}
         </Modal>
 
+        {/* SEND TO NEXT PERSON — SHARE LINK (bundle in the URL fragment) */}
+        <Modal
+          opened={shareLink !== null}
+          onClose={() => setShareLink(null)}
+          title={t('share.modalTitle')}
+          size="lg"
+          data-testid="share-link-modal"
+        >
+          {shareLink && (
+            <Stack gap="sm">
+              <Text size="sm" c="dimmed">
+                {t('share.modalTarget', { target: shareLink.targetLabel })}
+              </Text>
+              <TextInput
+                readOnly
+                value={shareLink.url}
+                classNames={{ input: 'mono break-all' }}
+                aria-label={t('share.modalTitle')}
+                data-testid="share-link-field"
+              />
+              <CopyActionButton
+                value={shareLink.url}
+                label={t('common.copy')}
+                copiedLabel={t('common.copied')}
+              />
+              <Text size="xs" c="dimmed">
+                {t('share.note')}
+              </Text>
+            </Stack>
+          )}
+        </Modal>
+
         {/* START A NEW GRANT CONFIRMATION MODAL */}
         <Modal
           opened={confirmNewGrant}
@@ -3811,6 +4002,8 @@ function AppContent() {
               }}
               onImportGrantFile={() => fileInputRef.current?.click()}
               onExportBundle={handleExportBundle}
+              onPickShareTarget={handlePickShareTarget}
+              shareMemberOptions={shareMemberOptions}
               onResetDemo={() => {
                 setConfirmNewGrant(false);
                 setConfirmReset(true);
@@ -4175,6 +4368,11 @@ function AppContent() {
                     <Button type="button" variant="default" size="xs" onClick={handleExportBundle}>
                       {t('wizard.exportFirstButton')}
                     </Button>
+                    <SendToNextButton
+                      t={t}
+                      memberOptions={shareMemberOptions}
+                      onPick={handlePickShareTarget}
+                    />
                   </Group>
                 </Stack>
               </Alert>
@@ -5758,6 +5956,11 @@ function AppContent() {
                           >
                             {t('action.exportBundle')}
                           </Button>
+                          <SendToNextButton
+                            t={t}
+                            memberOptions={shareMemberOptions}
+                            onPick={handlePickShareTarget}
+                          />
                         </Group>
                         <Text size="xs" c="dimmed">
                           {t('treasurer.blockedOpenFooterBefore')}
@@ -6491,6 +6694,11 @@ function AppContent() {
                         >
                           {t('action.exportBundle')}
                         </Button>
+                        <SendToNextButton
+                          t={t}
+                          memberOptions={shareMemberOptions}
+                          onPick={handlePickShareTarget}
+                        />
                       </Group>
                     </Stack>
                   </Card>
@@ -6624,6 +6832,11 @@ function AppContent() {
                       {t('action.exportBundle')}
                     </Button>
 
+                    <SendToNextButton
+                      t={t}
+                      memberOptions={shareMemberOptions}
+                      onPick={handlePickShareTarget}
+                    />
                     {isStrictRoleView && (
                       <Button
                         type="button"
