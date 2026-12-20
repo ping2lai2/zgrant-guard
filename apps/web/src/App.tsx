@@ -129,6 +129,7 @@ import {
   inspectOwnKey,
   isDemoModeRules,
   tazToZat,
+  verifyOwnKeyMatchesMember,
   zatToTaz,
 } from './grant-flow.ts';
 import type { NewGrantMemberInput, NewGrantRecusalInput } from './grant-flow.ts';
@@ -192,14 +193,18 @@ import {
 } from './Icons.tsx';
 import {
   createSafeColorSchemeManager,
+  entryRoleToTab,
   getRecommendedRole,
   getRoleForStep,
   readIntroCollapsed,
+  readStoredEntryRole,
   saveIntroCollapsed,
+  saveStoredEntryRole,
 } from './ui-prefs.ts';
-import type { RoleTab } from './ui-prefs.ts';
+import type { EntryRole, RoleTab } from './ui-prefs.ts';
 import { syncThemeColorMeta } from './pwa.ts';
 import { CommitteeKeyPanel } from './CommitteeKeyPanel.tsx';
+import { RoleChecklistCard, RoleEntryChooser, buildRoleChecklist } from './RoleEntry.tsx';
 import {
   clearRememberedCommitteeKey,
   committeeKeyFilename,
@@ -793,8 +798,16 @@ function AppContent() {
   const [introCollapsed, setIntroCollapsed] = useState<boolean>(readIntroCollapsed);
   const guidedStartRef = useRef<HTMLElement | null>(null);
 
-  // Active role tab: initialized from verified status so reloads open the right role panel directly
+  // Top-level role chooser ("What do you want to do?"), persisted in its own UI-only storage key
+  const [entryRole, setEntryRole] = useState<EntryRole | null>(readStoredEntryRole);
+  const [showRoleChooser, setShowRoleChooser] = useState<boolean>(
+    () => readStoredEntryRole() === null
+  );
+
+  // Active role tab: initialized from chosen entry role or verified status so reloads open the right panel
   const [activeRole, setActiveRole] = useState<RoleTab>(() => {
+    const savedEntry = readStoredEntryRole();
+    if (savedEntry) return entryRoleToTab(savedEntry);
     if (viewState.storageError) return 'committee';
     const v = verifyJournal(viewState.data.journal, viewState.data.decisions);
     const s = v.ok ? v.state : undefined;
@@ -2733,12 +2746,16 @@ function AppContent() {
     const importedVerify = verifyJournal(params.importedData.journal, params.importedData.decisions);
     const importedState = importedVerify.ok ? importedVerify.state : undefined;
     setActiveRole(
-      getRecommendedRole({
-        status: importedState?.status,
-        hasBlockedOpenRequest: Boolean(
-          importedState?.status === 'blocked' && importedState.openRequest && !importedState.claim
-        ),
-      })
+      entryRole && entryRole !== 'demo'
+        ? entryRoleToTab(entryRole)
+        : getRecommendedRole({
+            status: importedState?.status,
+            hasBlockedOpenRequest: Boolean(
+              importedState?.status === 'blocked' &&
+                importedState.openRequest &&
+                !importedState.claim
+            ),
+          })
     );
 
     if (params.verifiedCode === 0) {
@@ -2911,6 +2928,74 @@ function AppContent() {
       );
       setNotice({ tone: 'error', text: mapped.message, technical: mapped.technical });
     }
+  }
+
+  const loadedKeyMatch = useMemo(
+    () =>
+      loadedCommitteeKey
+        ? verifyOwnKeyMatchesMember({
+            memberId: loadedCommitteeKey.memberId,
+            derivedPubkey: loadedCommitteeKey.pubkey,
+            currentRules: latestRules,
+          })
+        : null,
+    [loadedCommitteeKey, latestRules]
+  );
+
+  const roleChecklistSteps = useMemo(() => {
+    if (!entryRole) return [];
+    return buildRoleChecklist(
+      entryRole,
+      {
+        status: state?.status,
+        isDemoMode,
+        needsFirstDecision,
+        isRulesPending,
+        endorsedCount: endorsements?.endorsedCount ?? 0,
+        hasLoadedKey: loadedCommitteeKey !== null,
+        loadedMemberId: loadedCommitteeKey?.memberId ?? null,
+        loadedKeyMatchesGrant: Boolean(loadedKeyMatch?.ok),
+        memberAlreadyEndorsed: Boolean(
+          loadedCommitteeKey &&
+            endorsements?.endorsedMemberIds.includes(loadedCommitteeKey.memberId)
+        ),
+        memberAlreadyApproved: Boolean(
+          loadedCommitteeKey && countedMembersForActive.has(loadedCommitteeKey.memberId)
+        ),
+        memoMatches: walletMemoResult?.status === 'matches',
+      },
+      t
+    );
+  }, [
+    entryRole,
+    state?.status,
+    isDemoMode,
+    needsFirstDecision,
+    isRulesPending,
+    endorsements,
+    loadedCommitteeKey,
+    loadedKeyMatch,
+    countedMembersForActive,
+    walletMemoResult,
+    t,
+  ]);
+
+  function handleSelectEntryRole(role: EntryRole) {
+    setEntryRole(role);
+    saveStoredEntryRole(role);
+    setShowRoleChooser(false);
+    setActiveRole(entryRoleToTab(role));
+    if (role === 'coordinator') {
+      handleOpenNewGrantForm();
+    } else {
+      setCreatingGrant(false);
+      setGrantFormErrors([]);
+      setGrantMemberPubkeyErrors({});
+    }
+  }
+
+  function handleSwitchRole() {
+    setShowRoleChooser(true);
   }
 
   function handleToggleIntro(nextCollapsed: boolean) {
@@ -3345,6 +3430,15 @@ function AppContent() {
 
             <Stack align="flex-end" gap="xs" className="zgg-header-controls">
               <Group gap="xs" wrap="wrap" justify="flex-end" className="zgg-header-actions">
+                <Button
+                  type="button"
+                  variant="default"
+                  size="xs"
+                  data-testid="switch-role-btn"
+                  onClick={handleSwitchRole}
+                >
+                  {t('header.switchRole')}
+                </Button>
                 <LangSwitcher lang={lang} onSelect={setLang} ariaLabel={t('lang.switcherAria')} />
                 <ThemeToggle t={t} />
                 <Button
@@ -3380,6 +3474,36 @@ function AppContent() {
             </Stack>
           </Group>
         </Paper>
+
+        {/* TOP-LEVEL ROLE ENTRY CHOOSER / PER-ROLE CHECKLIST (RIGHT UNDER HEADER, ABOVE DEMO STEPPER) */}
+        {showRoleChooser ? (
+          <RoleEntryChooser
+            selectedRole={entryRole}
+            onSelectRole={handleSelectEntryRole}
+            t={t}
+          />
+        ) : (
+          entryRole && (
+            <RoleChecklistCard
+              role={entryRole}
+              steps={roleChecklistSteps}
+              canStartNewGrant={startGrantGate.ok}
+              startGrantDisabledReason={startGrantGate.ok ? undefined : startGrantGate.reason}
+              onSwitchRole={handleSwitchRole}
+              onStartNewGrant={() => {
+                setConfirmReset(false);
+                handleOpenNewGrantForm();
+              }}
+              onImportGrantFile={() => fileInputRef.current?.click()}
+              onExportBundle={handleExportBundle}
+              onResetDemo={() => {
+                setConfirmNewGrant(false);
+                setConfirmReset(true);
+              }}
+              t={t}
+            />
+          )
+        )}
 
         {/* EXPLICIT DEMO MODE BANNER */}
         {isDemoMode && (

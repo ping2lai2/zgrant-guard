@@ -49,6 +49,13 @@ import { zggCssVariablesResolver, zggTheme } from './theme.ts';
 import { DICTIONARIES, saveStoredLang, translate } from './i18n/index.ts';
 import type { Key } from './i18n/en.ts';
 import type { I18nArgs, Lang } from './i18n/index.ts';
+import {
+  UI_ENTRY_ROLE_KEY,
+  entryRoleToTab,
+  readStoredEntryRole,
+  saveStoredEntryRole,
+} from './ui-prefs.ts';
+import { buildRoleChecklist } from './RoleEntry.tsx';
 
 const CLI_PATH = fileURLToPath(new URL('../../../cli/zgg.ts', import.meta.url));
 
@@ -571,6 +578,141 @@ describe('In-browser committee keys', () => {
       for (const phrase of expectedByLang[lang]) {
         expect(html).toContain(phrase);
       }
+    }
+  });
+});
+
+describe('Top-level role entry chooser and per-role checklists', () => {
+  it('stores chosen entry role in a UI-only key separate from journal and committee key storage', () => {
+    expect(UI_ENTRY_ROLE_KEY).not.toBe(STORAGE_KEY);
+    expect(UI_ENTRY_ROLE_KEY).not.toBe(COMMITTEE_KEY_STORAGE_KEY);
+    expect(UI_ENTRY_ROLE_KEY).not.toBe(MILESTONE_DRAFT_KEY);
+
+    const store = createMemoryStorage();
+    expect(readStoredEntryRole(store)).toBeNull();
+
+    saveStoredEntryRole('member', store);
+    expect(readStoredEntryRole(store)).toBe('member');
+    expect(store.getItem(STORAGE_KEY)).toBeNull();
+    expect(store.getItem(COMMITTEE_KEY_STORAGE_KEY)).toBeNull();
+
+    expect(entryRoleToTab('demo')).toBe('committee');
+    expect(entryRoleToTab('coordinator')).toBe('committee');
+    expect(entryRoleToTab('member')).toBe('committee');
+    expect(entryRoleToTab('treasurer')).toBe('treasurer');
+    expect(entryRoleToTab('auditor')).toBe('auditor');
+
+    saveStoredEntryRole(null, store);
+    expect(readStoredEntryRole(store)).toBeNull();
+  });
+
+  it('renders the 5-card "What do you want to do?" chooser right under the header (above the stepper) and a Switch role button in the header', () => {
+    const store = createMemoryStorage();
+    saveStoredData(createInitialDemoData(), null, store);
+    const html = renderAppWithStorage(store);
+
+    const switchBtnIdx = html.indexOf('data-testid="switch-role-btn"');
+    const chooserIdx = html.indexOf('data-testid="role-entry-chooser"');
+    const stepperIdx = html.indexOf('data-testid="progress-stepper"');
+    expect(switchBtnIdx).toBeGreaterThan(-1);
+    expect(chooserIdx).toBeGreaterThan(switchBtnIdx);
+    expect(chooserIdx).toBeLessThan(stepperIdx);
+
+    expect(html).toContain('What do you want to do?');
+    expect(html).toContain('Switch role');
+    for (const id of [
+      'entry-card-demo',
+      'entry-card-coordinator',
+      'entry-card-member',
+      'entry-card-treasurer',
+      'entry-card-auditor',
+    ]) {
+      expect(html).toContain(`data-testid="${id}"`);
+    }
+  });
+
+  it('renders the "What you do here" checklist with done/next/locked states and primary role actions when a role is chosen', () => {
+    const t = (key: Key, args?: I18nArgs) => translate(DICTIONARIES.en, key, args);
+
+    // Pure checklist state transitions for committee member
+    const memberInitial = buildRoleChecklist(
+      'member',
+      {
+        status: 'voting',
+        isDemoMode: true,
+        needsFirstDecision: false,
+        isRulesPending: false,
+        endorsedCount: 3,
+        hasLoadedKey: false,
+        loadedMemberId: null,
+        loadedKeyMatchesGrant: false,
+        memberAlreadyEndorsed: false,
+        memberAlreadyApproved: false,
+        memoMatches: false,
+      },
+      t
+    );
+    expect(memberInitial.map((s) => s.state)).toEqual(['next', 'locked', 'locked', 'locked']);
+
+    const memberReadyToEndorse = buildRoleChecklist(
+      'member',
+      {
+        status: 'rules-pending',
+        isDemoMode: false,
+        needsFirstDecision: false,
+        isRulesPending: true,
+        endorsedCount: 0,
+        hasLoadedKey: true,
+        loadedMemberId: 'boris',
+        loadedKeyMatchesGrant: true,
+        memberAlreadyEndorsed: false,
+        memberAlreadyApproved: false,
+        memoMatches: false,
+      },
+      t
+    );
+    expect(memberReadyToEndorse.map((s) => s.state)).toEqual(['done', 'done', 'next', 'locked']);
+
+    // SSR with remembered "member" role renders checklist + Open the grant file button
+    const storeMember = createMemoryStorage();
+    saveStoredData(createInitialDemoData(), null, storeMember);
+    saveStoredEntryRole('member', storeMember);
+    const memberHtml = renderAppWithStorage(storeMember);
+    expect(memberHtml).toContain('data-testid="role-checklist-card"');
+    expect(memberHtml).toContain('What you do here');
+    expect(memberHtml).toContain('Open the grant file you received');
+    expect(memberHtml).not.toContain('data-testid="role-entry-chooser"');
+
+    // SSR with remembered "coordinator" role renders Start a new grant right at top level
+    const storeCoord = createMemoryStorage();
+    saveStoredData(createInitialDemoData(), null, storeCoord);
+    saveStoredEntryRole('coordinator', storeCoord);
+    const coordHtml = renderAppWithStorage(storeCoord);
+    expect(coordHtml).toContain('data-testid="role-start-new-grant-btn"');
+
+    // SSR with remembered "treasurer" role opens Treasurer tab first
+    const storeTreas = createMemoryStorage();
+    saveStoredData(createInitialDemoData(), null, storeTreas);
+    saveStoredEntryRole('treasurer', storeTreas);
+    const treasHtml = renderAppWithStorage(storeTreas);
+    expect(treasHtml).toContain('data-testid="role-import-bundle-btn"');
+    const treasTabTag =
+      treasHtml.match(/<button[^>]*data-testid="role-tab-treasurer"[^>]*>/)?.[0] ?? '';
+    expect(treasTabTag).toContain('aria-selected="true"');
+  });
+
+  it('translates the role entry chooser in en, ru, and kk', () => {
+    const expected: Record<Lang, string> = {
+      en: 'What do you want to do?',
+      ru: 'Что вы хотите сделать?',
+      kk: 'Не істегіңіз келеді?',
+    };
+    for (const lang of ['en', 'ru', 'kk'] as const) {
+      const store = createMemoryStorage();
+      saveStoredData(createInitialDemoData(), null, store);
+      saveStoredLang(lang, store);
+      const html = renderAppWithStorage(store);
+      expect(html).toContain(expected[lang]);
     }
   });
 });
