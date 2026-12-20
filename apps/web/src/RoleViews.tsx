@@ -106,6 +106,142 @@ export function joinNamesNaturally(names: string[], andJoin: string): string {
   return `${names.slice(0, -1).join(', ')}${andJoin}${names[names.length - 1]}`;
 }
 
+export interface RoleNextStepInput {
+  role: Exclude<EntryRole, 'demo'>;
+  status?: PayoutStatus;
+  isDemoMode: boolean;
+  needsFirstDecision: boolean;
+  isRulesPending: boolean;
+  hasLoadedKey: boolean;
+  loadedMemberId: string | null;
+  loadedKeyMatchesGrant: boolean;
+  memberIsRecused: boolean;
+  memberAlreadyEndorsed: boolean;
+  memberAlreadyApproved: boolean;
+  openedInThisSession: boolean;
+  canShowOpenRequestVisual: boolean;
+  requestFailedReconcile: boolean;
+  memoMatches: boolean;
+}
+
+/**
+ * Role-aware stepper "Next step" line for strict real-role views.
+ * Never mentions tools or buttons that are hidden in the active role.
+ */
+export function buildRoleNextStepText(input: RoleNextStepInput, t: TranslateFn): string {
+  const prefix = t('next.prefix');
+
+  switch (input.role) {
+    case 'coordinator': {
+      if (input.status === 'blocked') {
+        return `${prefix}${t('next.role.coordinator.blocked')}`;
+      }
+      if (input.isDemoMode) {
+        return `${prefix}${t('next.role.coordinator.startGrant', {
+          action: t('action.startNewGrant'),
+        })}`;
+      }
+      if (input.needsFirstDecision) {
+        return `${prefix}${t('next.role.coordinator.addFirstDecision', {
+          action: t('action.addFirstDecision'),
+        })}`;
+      }
+      if (input.isRulesPending || input.status === 'voting') {
+        return `${prefix}${t('next.role.coordinator.collectSigned')}`;
+      }
+      if (input.status === 'approved') {
+        return `${prefix}${t('next.role.coordinator.quorumReached')}`;
+      }
+      return `${prefix}${t('next.role.coordinator.handedOff')}`;
+    }
+
+    case 'member': {
+      if (input.status === 'blocked') {
+        return `${prefix}${t('next.role.member.blocked')}`;
+      }
+      if (!input.hasLoadedKey || !input.loadedMemberId) {
+        return `${prefix}${t('next.role.member.loadKey')}`;
+      }
+      if (!input.loadedKeyMatchesGrant) {
+        return `${prefix}${t('next.role.member.openMatchingGrant', {
+          id: input.loadedMemberId,
+        })}`;
+      }
+      if (input.isRulesPending) {
+        if (input.memberAlreadyEndorsed) {
+          return `${prefix}${t('next.role.member.sendNext')}`;
+        }
+        return `${prefix}${t('next.role.member.endorse', {
+          action: t('myKey.endorseRulesAs', { id: input.loadedMemberId }),
+        })}`;
+      }
+      if (input.needsFirstDecision) {
+        return `${prefix}${t('next.role.member.waitDecision')}`;
+      }
+      if (input.status === 'voting') {
+        if (input.memberIsRecused) {
+          return `${prefix}${t('next.role.member.recused')}`;
+        }
+        if (input.memberAlreadyApproved) {
+          return `${prefix}${t('next.role.member.sendNext')}`;
+        }
+        return `${prefix}${t('next.role.member.approve', {
+          action: t('myKey.approveDecisionAs', { id: input.loadedMemberId }),
+        })}`;
+      }
+      return `${prefix}${t('next.role.member.done')}`;
+    }
+
+    case 'treasurer': {
+      if (input.status === 'blocked') {
+        return `${prefix}${t('next.role.treasurer.blocked')}`;
+      }
+      if (input.status === 'rules-pending' || input.status === 'voting' || input.needsFirstDecision) {
+        return `${prefix}${t('next.role.treasurer.waitingQuorum')}`;
+      }
+      if (input.status === 'approved') {
+        return `${prefix}${t('next.role.treasurer.openRequest', {
+          action: t('action.openPaymentRequest'),
+        })}`;
+      }
+      if (input.status === 'request-open') {
+        if (input.requestFailedReconcile) {
+          return `${prefix}${t('next.role.treasurer.cancelFailed', {
+            action: t('action.cancelRequest'),
+          })}`;
+        }
+        if (!input.openedInThisSession || !input.canShowOpenRequestVisual) {
+          return `${prefix}${t('next.role.treasurer.reconcile', {
+            action: t('action.markSent'),
+            cancelAction: t('action.cancelRequest'),
+          })}`;
+        }
+        return `${prefix}${t('next.role.treasurer.pay', {
+          walletAction: t('action.openWallet'),
+          copyAction: t('action.copyUri'),
+          action: t('action.markSent'),
+        })}`;
+      }
+      if (input.status === 'sent-claimed') {
+        return `${prefix}${t('next.role.treasurer.close', {
+          action: t('action.closeMilestone'),
+        })}`;
+      }
+      return `${prefix}${t('next.role.treasurer.closed')}`;
+    }
+
+    case 'auditor': {
+      if (input.status === 'blocked') {
+        return `${prefix}${t('next.role.auditor.blocked')}`;
+      }
+      if (input.memoMatches) {
+        return `${prefix}${t('next.role.auditor.memoVerified')}`;
+      }
+      return `${prefix}${t('next.role.auditor.verify')}`;
+    }
+  }
+}
+
 export interface AuditorOutcomeInput {
   rules: Rules;
   milestoneId: string;

@@ -890,4 +890,35 @@ export const kk: Dictionary = {
   'roleView.auditor.statusLabel': 'Мәртебе',
   'roleView.auditor.txidLabel': 'Төлем txid',
   'roleView.auditor.notPaidYet': 'Әлі жазылмаған',
+
+  // role-aware stepper Next step lines (never mention tools hidden in that role)
+  'next.role.coordinator.blocked': 'Төлем бұғатталды — дәлелді сақтау үшін грант файлын экспорттаңыз.',
+  'next.role.coordinator.startGrant': 'Нақты грант үшін комиссия ережелерін бекітуге «{action}» батырмасын басыңыз.',
+  'next.role.coordinator.addFirstDecision': 'Төмендегі төлем өрістерін толтырып, «{action}» батырмасын басыңыз.',
+  'next.role.coordinator.collectSigned': 'Грант файлын комиссия мүшелеріне жіберіп, олардың қол қойылған файлдарын импорттаңыз.',
+  'next.role.coordinator.quorumReached': 'Кворумға жетті — грант файлын экспорттап, қазынашыға жіберіңіз.',
+  'next.role.coordinator.handedOff': 'Соңғы төлем жазбасын бөлісу үшін грант файлын экспорттаңыз.',
+
+  'next.role.member.blocked': 'Төлем бұғатталды — дәлелді сақтау үшін грант файлын экспорттаңыз.',
+  'next.role.member.loadKey': 'Төменде комиссия кілтіңізді жасаңыз немесе жүктеңіз, содан кейін грант файлын ашыңыз.',
+  'next.role.member.openMatchingGrant': '{id} тіркелген грант файлын ашыңыз немесе сәйкес кілт файлын жүктеңіз.',
+  'next.role.member.endorse': 'Төменде «{action}» батырмасын басыңыз, содан кейін грант файлын келесі адамға жіберіңіз.',
+  'next.role.member.waitDecision': 'Үйлестірушінің бірінші төлем шешімін қосуын күтіп тұр.',
+  'next.role.member.recused': 'Сіз осы кезеңде шеттетілгенсіз — грант файлын дауыс беруге құқылы мүшелерге жіберіңіз.',
+  'next.role.member.approve': 'Төменде «{action}» батырмасын басыңыз, содан кейін грант файлын келесі адамға жіберіңіз.',
+  'next.role.member.sendNext': 'Грант файлын экспорттап, келесі адамға жіберіңіз.',
+  'next.role.member.done': 'Кворумға жетті — грант файлын келесі адамға жіберіңіз.',
+
+  'next.role.treasurer.blocked': 'Төлем бұғатталды — жазбаны сақтау үшін грант файлын экспорттаңыз.',
+  'next.role.treasurer.waitingQuorum': 'Комиссия кворумы күтілуде — дайын болғанда мақұлданған грант файлын ашыңыз.',
+  'next.role.treasurer.openRequest': 'Тексерілген ZIP-321 сілтемесі мен QR-кодын жасау үшін төменде «{action}» батырмасын басыңыз.',
+  'next.role.treasurer.cancelFailed': 'Себебін енгізіп, төменде «{action}» батырмасын басыңыз.',
+  'next.role.treasurer.reconcile': 'Салыстырып тексеру қажет — txid енгізіп «{action}» басыңыз, не себебін жазып «{cancelAction}» басыңыз.',
+  'next.role.treasurer.pay': '«{walletAction}» немесе «{copyAction}» арқылы төлеп, txid енгізіп «{action}» батырмасын басыңыз.',
+  'next.role.treasurer.close': 'Төлемді аяқтау үшін төменде «{action}» батырмасын басыңыз.',
+  'next.role.treasurer.closed': 'Кезең жабылды. Алушы мен аудиторға беру үшін грант файлын экспорттаңыз.',
+
+  'next.role.auditor.blocked': 'Төлем бұғатталды — грант файлын экспорттап, zgg verify арқылы тексеріңіз.',
+  'next.role.auditor.memoVerified': 'Мемо расталды. bundle.json экспорттап, zgg verify арқылы офлайн тексеріңіз.',
+  'next.role.auditor.verify': 'Грант файлын ашыңыз, ізді тексеру үшін әмиян мемосын қойыңыз және zgg verify арқылы офлайн тексеріңіз.',
 };

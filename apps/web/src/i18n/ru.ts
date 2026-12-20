@@ -891,4 +891,35 @@ export const ru: Dictionary = {
   'roleView.auditor.statusLabel': 'Статус',
   'roleView.auditor.txidLabel': 'txid платежа',
   'roleView.auditor.notPaidYet': 'Ещё не записан',
+
+  // role-aware stepper Next step lines (never mention tools hidden in that role)
+  'next.role.coordinator.blocked': 'Выплата заблокирована — экспортируйте файл гранта для сохранения доказательств.',
+  'next.role.coordinator.startGrant': 'Нажмите «{action}», чтобы задать правила комитета для реального гранта.',
+  'next.role.coordinator.addFirstDecision': 'Заполните поля выплаты ниже и нажмите «{action}».',
+  'next.role.coordinator.collectSigned': 'Отправьте файл гранта участникам комитета и импортируйте их подписанные файлы.',
+  'next.role.coordinator.quorumReached': 'Кворум достигнут — экспортируйте файл гранта и отправьте его казначею.',
+  'next.role.coordinator.handedOff': 'Экспортируйте файл гранта, чтобы поделиться актуальной записью о выплате.',
+
+  'next.role.member.blocked': 'Выплата заблокирована — экспортируйте файл гранта для сохранения доказательств.',
+  'next.role.member.loadKey': 'Создайте или загрузите ключ комитета ниже, затем откройте файл гранта.',
+  'next.role.member.openMatchingGrant': 'Откройте файл гранта, где зарегистрирован(а) {id}, или загрузите подходящий файл ключа.',
+  'next.role.member.endorse': 'Нажмите «{action}» ниже, затем отправьте файл гранта следующему участнику.',
+  'next.role.member.waitDecision': 'Ожидание, пока координатор добавит первое решение о выплате.',
+  'next.role.member.recused': 'Вы в отводе на этом этапе — передайте файл гранта участникам с правом голоса.',
+  'next.role.member.approve': 'Нажмите «{action}» ниже, затем отправьте файл гранта следующему участнику.',
+  'next.role.member.sendNext': 'Экспортируйте файл гранта и отправьте его следующему участнику.',
+  'next.role.member.done': 'Кворум достигнут — отправьте файл гранта следующему участнику.',
+
+  'next.role.treasurer.blocked': 'Выплата заблокирована — экспортируйте файл гранта для сохранения записи.',
+  'next.role.treasurer.waitingQuorum': 'Ожидание кворума комитета — откройте одобренный файл гранта, когда он будет готов.',
+  'next.role.treasurer.openRequest': 'Нажмите «{action}» ниже, чтобы создать проверенную ссылку ZIP-321 и QR-код.',
+  'next.role.treasurer.cancelFailed': 'Введите причину и нажмите «{action}» ниже.',
+  'next.role.treasurer.reconcile': 'Требуется сверка — введите txid и нажмите «{action}», или укажите причину и нажмите «{cancelAction}».',
+  'next.role.treasurer.pay': 'Оплатите через «{walletAction}» или «{copyAction}», затем введите txid и нажмите «{action}».',
+  'next.role.treasurer.close': 'Нажмите «{action}» ниже, чтобы завершить выплату.',
+  'next.role.treasurer.closed': 'Этап закрыт. Экспортируйте файл гранта для получателя и аудитора.',
+
+  'next.role.auditor.blocked': 'Выплата заблокирована — экспортируйте файл гранта и проверьте его через zgg verify.',
+  'next.role.auditor.memoVerified': 'Мемо подтверждено. Экспортируйте bundle.json и проверьте офлайн через zgg verify.',
+  'next.role.auditor.verify': 'Откройте файл гранта, вставьте мемо из кошелька для проверки отпечатка и проверьте офлайн через zgg verify.',
 };
