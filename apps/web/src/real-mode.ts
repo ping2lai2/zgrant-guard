@@ -2,7 +2,6 @@ import {
   ID_RE,
   appendEntry,
   decisionHash,
-  evaluate,
   hexToBytes,
   isHex,
   parseStrictJson,
@@ -270,49 +269,20 @@ export function hasCountedVoteInCurrentPeriod(params: {
   decisionHash: Hex;
   verdict?: Verdict;
 }): boolean {
+  // R7-9: core verifyJournal's verdict.perVote is the sole source of truth.
+  // Premature (pre-endorsement), rejected, rules-mismatch, or recused approvals are
+  // never counted, so they never block submitting a valid vote. No synthetic
+  // evaluate fallback: a journal without a properly endorsed rules period simply
+  // has no counted votes.
   const verdict = params.verdict ?? verifyJournal(params.journal, params.decisions).state?.verdict;
-  if (
+  return Boolean(
     verdict?.perVote.some(
       (v) =>
         v.memberId === params.memberId &&
         v.decisionHash === params.decisionHash &&
         v.status === 'counted'
     )
-  ) {
-    return true;
-  }
-
-  // Fallback for synthetic unit tests that invoke approval helpers with allowed=['approve']
-  // on a journal with zero rules-signature entries in the current period.
-  // Once any rules-signature exists or rules are endorsed, core verifyJournal's verdict.perVote
-  // is the sole source of truth so premature approvals never block post-endorsement resubmission.
-  let latestRulesIndex = -1;
-  for (let i = params.journal.length - 1; i >= 0; i--) {
-    if (params.journal[i]?.type === 'rules-fixed') {
-      latestRulesIndex = i;
-      break;
-    }
-  }
-  const hasAnyRulesSigInPeriod = params.journal
-    .slice(latestRulesIndex + 1)
-    .some((e) => e && e.type === 'rules-signature');
-  if (!hasAnyRulesSigInPeriod) {
-    const endorsements = getCurrentPeriodEndorsements(params.journal, params.currentRules);
-    if (!endorsements.isEndorsed) {
-      const synthetic = evaluate(
-        params.currentRules,
-        params.decisions,
-        getCurrentPeriodApprovals(params.journal)
-      );
-      return synthetic.perVote.some(
-        (v) =>
-          v.memberId === params.memberId &&
-          v.decisionHash === params.decisionHash &&
-          v.status === 'counted'
-      );
-    }
-  }
-  return false;
+  );
 }
 
 /**
@@ -1173,6 +1143,9 @@ export function applyDeclareRecusal(params: {
     journal: params.data.journal,
     currentRules: params.currentRules,
     milestoneId: params.milestoneId,
+    // R6-11: refuse with zero decisions so the milestone cannot diverge before
+    // the first decision locks it.
+    hasDecisions: params.data.decisions.length > 0,
   });
   if (!gate.ok) return gate;
 

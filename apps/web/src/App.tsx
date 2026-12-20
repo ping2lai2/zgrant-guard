@@ -47,12 +47,16 @@ import {
   checkMemberDemoKeyMatch,
   checkOpenRequestReconcile,
   checkRenderedSnapshotFresh,
+  clearMilestoneDraft,
   commitSnapshotMutation,
   computeJournalHead,
   countApprovalsByRulesPeriod,
   createInitialDemoData,
   decodeUtf8Strict,
+  evaluatePendingImportConfirmation,
+  readMilestoneDraft,
   readStorageSnapshot,
+  saveMilestoneDraft,
   saveStoredData,
   verifyHeadMatchesJournal,
 } from './storage.ts';
@@ -96,9 +100,12 @@ import type { NewGrantMemberInput, NewGrantRecusalInput } from './grant-flow.ts'
 import {
   buildFlowStepper,
   formatCommitteePlainSummary,
+  formatApprovalSuccess,
   formatRulesEndorsedLabel,
   getCommitteeSignDisabledReason,
   getEditCopyDisabledReason,
+  getEditCopySource,
+  getMarkSentDisabledReason,
   getOpenRequestDisabledReason,
   getPrimaryAction,
 } from './ux-guidance.ts';
@@ -274,6 +281,9 @@ interface PendingImportReplacement {
   verifiedKind: string;
   verifiedReasons: string[];
   reason: string;
+  /** R7-1: snapshot identity captured when the confirmation prompt was shown. */
+  boundToken: string;
+  boundRaw: string | null;
 }
 
 interface SnapshotViewState {
@@ -443,7 +453,13 @@ export function App() {
   // First decision form state (when a newly started grant has 0 decisions; R6-11 single milestone source)
   const [newDecisionMilestoneId, setNewDecisionMilestoneId] = useState(() => {
     const initialRules = getLatestRules(viewState.data.journal);
-    return initialRules?.recusals[0]?.milestoneId ?? 'm1';
+    // R6-11: restore the persisted first-decision milestone draft across reloads
+    // (bound to the current rulesHash so a stale draft is never applied).
+    return (
+      readMilestoneDraft(initialRules, viewState.data.decisions) ??
+      initialRules?.recusals[0]?.milestoneId ??
+      'm1'
+    );
   });
   const [newDecisionRecipient, setNewDecisionRecipient] = useState('');
   const [newDecisionAmountTaz, setNewDecisionAmountTaz] = useState('');
@@ -570,7 +586,10 @@ export function App() {
         const nextData = snap.load.data;
         const nextRules = getLatestRules(nextData.journal);
         setNewDecisionMilestoneId(
-          nextData.decisions[0]?.milestoneId ?? nextRules?.recusals[0]?.milestoneId ?? 'm1'
+          nextData.decisions[0]?.milestoneId ??
+            readMilestoneDraft(nextRules, nextData.decisions) ??
+            nextRules?.recusals[0]?.milestoneId ??
+            'm1'
         );
         setViewState({
           data: nextData,
@@ -734,6 +753,12 @@ export function App() {
     ? decisionEntries.find((d) => d.hash === state.openRequest?.decisionHash)
     : undefined;
 
+  // Pre-existing fix: "Edit a copy" seeds from the SELECTED entry and labels its source.
+  const editCopySource = useMemo(
+    () => getEditCopySource(decisionEntries, selectedHash, dict),
+    [decisionEntries, selectedHash, dict]
+  );
+
   // R6-11: Single milestone source for header, first decision, and recusal.
   const milestoneId =
     originalEntry?.decision.milestoneId ??
@@ -753,6 +778,40 @@ export function App() {
     }
     return map;
   }, [latestRules]);
+
+  // R7-3: approval success feedback names the actual signed version (short hash).
+  const ownKeyApprovalFeedback = useMemo(
+    () =>
+      ownKeySuccess?.kind === 'approval'
+        ? formatApprovalSuccess(
+            {
+              scope: 'own-key',
+              memberName: ownKeySuccess.memberName,
+              decisionHash: ownKeySuccess.decisionHash,
+              isRecused: ownKeySuccess.isRecused,
+              milestoneId,
+            },
+            dict
+          )
+        : null,
+    [ownKeySuccess, milestoneId, dict]
+  );
+  const externalApprovalFeedback = useMemo(
+    () =>
+      externalApprovalSuccess?.kind === 'approval'
+        ? formatApprovalSuccess(
+            {
+              scope: 'external',
+              memberName: externalApprovalSuccess.memberName,
+              decisionHash: externalApprovalSuccess.decisionHash,
+              isRecused: externalApprovalSuccess.isRecused,
+              milestoneId,
+            },
+            dict
+          )
+        : null,
+    [externalApprovalSuccess, milestoneId, dict]
+  );
 
   const tallyByHash = useMemo(() => {
     const map = new Map<Hex, { counted: number; memberIds: string[] }>();
@@ -1034,10 +1093,20 @@ export function App() {
           endorsements,
           needsFirstDecision: journalVerify.ok && decisionEntries.length === 0 && Boolean(currentRulesHash),
           canOpenRequest,
+          // R7-2: vote counts follow the selected decision version while voting.
+          activeDecisionHash: activeEntry?.hash,
         },
         dict
       ),
-    [journalVerify, endorsements, decisionEntries.length, currentRulesHash, canOpenRequest, dict]
+    [
+      journalVerify,
+      endorsements,
+      decisionEntries.length,
+      currentRulesHash,
+      canOpenRequest,
+      activeEntry?.hash,
+      dict,
+    ]
   );
 
   const signDisabledReason = useMemo(
@@ -1126,13 +1195,13 @@ export function App() {
 
   // Live memo byte length & non-blocking PII warning for Edit a copy form
   const draftMemoBytes = useMemo(() => {
-    if (!editingCopy || !canEditCopy || !originalEntry) return 0;
+    if (!editingCopy || !canEditCopy || !editCopySource) return 0;
     return estimatePaymentMemoBytes(
-      originalEntry.decision.grantId,
-      originalEntry.decision.milestoneId,
+      editCopySource.decision.grantId,
+      editCopySource.decision.milestoneId,
       draftMemo
     );
-  }, [editingCopy, canEditCopy, originalEntry, draftMemo]);
+  }, [editingCopy, canEditCopy, editCopySource, draftMemo]);
 
   const draftMemoPii = useMemo(
     () =>
@@ -1204,6 +1273,8 @@ export function App() {
       snapshotToken: res.token,
       snapshotRaw: res.raw,
     });
+    // R7-1: any successful mutation invalidates a pending import confirmation.
+    setPendingImport(null);
     return { ok: true };
   }
 
@@ -1330,6 +1401,16 @@ export function App() {
     setOwnKeySecretInput('');
     setOwnKeyError(null);
     setOwnKeySuccess(null);
+  }
+
+  // R7-3: signature success messages are scoped to the version they signed.
+  function handleSelectVersion(hash: Hex) {
+    setExternalApprovalSuccess(null);
+    setExternalApprovalError(null);
+    setOwnKeySuccess(null);
+    setOwnKeyError(null);
+    setSelectedHash(hash);
+    setEditingCopy(false);
   }
 
   function handleSwitchOwnKeyMode(nextMode: 'json' | 'hex') {
@@ -1547,6 +1628,8 @@ export function App() {
     setEditingCopy(false);
     setEditErrors([]);
     setNewDecisionMilestoneId(result.milestoneId);
+    // R6-11: persist the milestone draft so it survives reloads until the first decision.
+    saveMilestoneDraft(result.rulesHash, result.milestoneId);
     setNewDecisionRecipient('');
     setNewDecisionAmountTaz('');
     setNewDecisionMemo('');
@@ -1606,6 +1689,8 @@ export function App() {
     }
 
     setSelectedHash(result.decisionHash);
+    // R6-11: the first decision locks the milestone; the draft is no longer needed.
+    clearMilestoneDraft();
     setNewDecisionRecipient('');
     setNewDecisionAmountTaz('');
     setNewDecisionMemo('');
@@ -1623,21 +1708,22 @@ export function App() {
   }
 
   function handleStartEditCopy() {
-    if (!canEditCopy || !originalEntry) return;
-    setDraftRecipient(originalEntry.decision.recipient);
-    setDraftAmountZat(originalEntry.decision.amountZat);
-    setDraftMemo(originalEntry.decision.memo);
+    // Pre-existing fix: seed from the SELECTED entry, not always the original.
+    if (!canEditCopy || !editCopySource) return;
+    setDraftRecipient(editCopySource.decision.recipient);
+    setDraftAmountZat(editCopySource.decision.amountZat);
+    setDraftMemo(editCopySource.decision.memo);
     setEditErrors([]);
     setEditingCopy(true);
   }
 
   function handleSaveCopy(e: FormEvent) {
     e.preventDefault();
-    if (!canEditCopy || !originalEntry || !currentRulesHash) return;
+    if (!canEditCopy || !editCopySource || !currentRulesHash) return;
     if (!ensureFreshBeforeMutation()) return;
 
     // Bind new copies to the current rulesHash (R3-7).
-    const candidate: Decision = buildCopyDecision(originalEntry.decision, currentRulesHash, {
+    const candidate: Decision = buildCopyDecision(editCopySource.decision, currentRulesHash, {
       recipient: draftRecipient.trim(),
       amountZat: draftAmountZat.trim(),
       memo: draftMemo,
@@ -1650,8 +1736,7 @@ export function App() {
     const nextHash = decisionHash(checked.value);
     const alreadyExists = decisionEntries.some((d) => d.hash === nextHash);
     if (alreadyExists) {
-      setSelectedHash(nextHash);
-      setEditingCopy(false);
+      handleSelectVersion(nextHash);
       setEditErrors([]);
       return;
     }
@@ -1662,8 +1747,7 @@ export function App() {
       head: data.head,
     });
     if (saved.ok) {
-      setSelectedHash(nextHash);
-      setEditingCopy(false);
+      handleSelectVersion(nextHash);
       setEditErrors([]);
     }
   }
@@ -2008,6 +2092,8 @@ export function App() {
 
     const importedRules = getLatestRules(params.importedData.journal);
     setPendingImport(null);
+    // R6-11: import replaces the grant; a stale milestone draft must not leak in.
+    clearMilestoneDraft();
     setOpenedInThisSession(false);
     setEditingCopy(false);
     setEditErrors([]);
@@ -2049,7 +2135,35 @@ export function App() {
 
   function handleConfirmImportReplace() {
     if (!pendingImport) return;
-    if (!ensureFreshBeforeMutation()) return;
+    const fresh = ensureFreshBeforeMutation();
+    if (!fresh) return; // reloaded; applyLoadedSnapshot already cleared the prompt
+
+    // R7-1: re-check against the snapshot the prompt was bound to, re-run the import
+    // policy, and reject the replacement if anything changed since the prompt.
+    const check = evaluatePendingImportConfirmation({
+      current: fresh,
+      bound: { token: pendingImport.boundToken, raw: pendingImport.boundRaw },
+      importedData: pendingImport.data,
+    });
+    if (check.action === 'stale') {
+      setPendingImport(null);
+      setNotice({ tone: 'warn', text: t('importConfirm.stale') });
+      return;
+    }
+    if (check.action === 'refuse') {
+      setPendingImport(null);
+      const mapped = formatImportError(
+        check.code === 'local-corrupt'
+          ? 'local-corrupt'
+          : check.code === 'closed'
+            ? 'local-closed'
+            : 'not-extension',
+        check.reason,
+        dict
+      );
+      setNotice({ tone: 'error', text: mapped.message, technical: mapped.technical });
+      return;
+    }
     finalizeImportedData({
       fileName: pendingImport.fileName,
       importedData: pendingImport.data,
@@ -2144,13 +2258,17 @@ export function App() {
             verifiedKind: verified.kind,
             verifiedReasons: verified.reasons,
             reason: policy.reason,
+            // R7-1: bind the prompt to the exact snapshot the policy was checked against.
+            boundToken: freshSnap.token,
+            boundRaw: freshSnap.raw,
           });
           return;
         }
         const mapped = formatImportError(
           policy.code === 'closed' ? 'local-closed' : 'not-extension',
           policy.reason,
-          dict
+          dict,
+          { localStatus: localVerify.state.status }
         );
         setNotice({ tone: 'error', text: mapped.message, technical: mapped.technical });
         return;
@@ -2186,6 +2304,7 @@ export function App() {
       return;
     }
     setSelectedHash(safeFirstDecisionHash(fresh.decisions));
+    clearMilestoneDraft();
     setOpenedInThisSession(false);
     setPendingImport(null);
     setConfirmReset(false);
@@ -2622,6 +2741,16 @@ export function App() {
             data-testid="stepper-blocked-reason"
           >
             <strong>{t('stepper.blockedPrefix')}</strong> {flowStepper.blockedReason}
+          </div>
+        )}
+
+        {flowStepper.equivocationNote && (
+          <div
+            className="stepper-alert stepper-alert-warn"
+            role="status"
+            data-testid="equivocation-note"
+          >
+            {flowStepper.equivocationNote}
           </div>
         )}
 
@@ -3144,9 +3273,16 @@ export function App() {
               >
                 <strong>{t('committee.mismatchTitle')}</strong>
                 <p>
-                  {t('committee.mismatchTextBefore')}
-                  <strong>{t('action.editCopy')}</strong>
-                  {t('committee.mismatchTextAfter')}
+                  {canEditCopy ? (
+                    <>
+                      {t('committee.mismatchTextBefore')}
+                      <strong>{t('action.editCopy')}</strong>
+                      {t('committee.mismatchTextAfter')}
+                    </>
+                  ) : (
+                    // R7-6: never recommend the disabled Edit a copy in terminal states.
+                    t('committee.mismatchTerminalText')
+                  )}
                 </p>
                 {canEditCopy && !editingCopy && verdict?.status !== 'unreachable' && (
                   <div className="btn-row">
@@ -3251,8 +3387,7 @@ export function App() {
                     type="button"
                     className="btn btn-secondary btn-sm"
                     onClick={() => {
-                      setSelectedHash(originalEntry.hash);
-                      setEditingCopy(false);
+                      handleSelectVersion(originalEntry.hash);
                     }}
                   >
                     {t('committee.backToOriginal')}
@@ -3300,7 +3435,14 @@ export function App() {
                       type="text"
                       className="input mono"
                       value={newDecisionMilestoneId}
-                      onChange={(e) => setNewDecisionMilestoneId(e.target.value)}
+                      onChange={(e) => {
+                        const value = e.target.value;
+                        setNewDecisionMilestoneId(value);
+                        // R6-11: persist the draft so it survives reloads until the first decision.
+                        if (needsFirstDecision && currentRulesHash) {
+                          saveMilestoneDraft(currentRulesHash, value);
+                        }
+                      }}
                       required
                     />
                   </label>
@@ -3410,8 +3552,7 @@ export function App() {
                       aria-selected={isSelected}
                       className={`version-tab ${isSelected ? 'active' : ''}`}
                       onClick={() => {
-                        setSelectedHash(entry.hash);
-                        setEditingCopy(false);
+                        handleSelectVersion(entry.hash);
                       }}
                     >
                       <span className="version-tab-title">{label}</span>
@@ -3434,7 +3575,18 @@ export function App() {
             {editingCopy && canEditCopy && (
               <form className="edit-form" onSubmit={handleSaveCopy}>
                 <div className="edit-form-head">
-                  <strong>{t('editCopy.title')}</strong>
+                  <div>
+                    <strong>{t('editCopy.title')}</strong>
+                    {editCopySource && (
+                      <span
+                        className="pill pill-info edit-copy-source"
+                        data-testid="edit-copy-source"
+                      >
+                        {t('editCopy.sourceLabel', { label: editCopySource.label })} ·{' '}
+                        {shortHash(editCopySource.hash)}
+                      </span>
+                    )}
+                  </div>
                   {isDemoMode && (
                     <button
                       type="button"
@@ -3445,9 +3597,9 @@ export function App() {
                     </button>
                   )}
                 </div>
-                {originalEntry &&
+                {editCopySource &&
                   currentRulesHash &&
-                  originalEntry.decision.rulesHash !== currentRulesHash && (
+                  editCopySource.decision.rulesHash !== currentRulesHash && (
                     <p className="muted">{t('editCopy.bindNote')}</p>
                   )}
 
@@ -3579,20 +3731,40 @@ export function App() {
                         </dd>
                       </div>
                       <div className="kv-row">
-                        <dt>rulesHash</dt>
+                        <dt>{t('decision.boundRulesHash')}</dt>
+                        <dd className="mono break-all">
+                          {activeEntry.decision.rulesHash || '—'}{' '}
+                          {activeEntry.decision.rulesHash && (
+                            <button
+                              type="button"
+                              className="btn-tiny"
+                              onClick={() => copyText(activeEntry.decision.rulesHash, 'boundRulesHash')}
+                            >
+                              {copiedKey === 'boundRulesHash' ? t('common.copied') : t('common.copy')}
+                            </button>
+                          )}
+                        </dd>
+                      </div>
+                      <div className="kv-row">
+                        <dt>{t('decision.currentRulesHash')}</dt>
                         <dd className="mono break-all">
                           {currentRulesHash || '—'}{' '}
                           {currentRulesHash && (
                             <button
                               type="button"
                               className="btn-tiny"
-                              onClick={() => copyText(currentRulesHash, 'rulesHash')}
+                              onClick={() => copyText(currentRulesHash, 'currentRulesHash')}
                             >
-                              {copiedKey === 'rulesHash' ? t('common.copied') : t('common.copy')}
+                              {copiedKey === 'currentRulesHash' ? t('common.copied') : t('common.copy')}
                             </button>
                           )}
                         </dd>
                       </div>
+                      {activeRulesMismatch && (
+                        <p className="muted" data-testid="bound-rules-mismatch-note">
+                          {t('decision.rulesHashMismatchNote')}
+                        </p>
+                      )}
                       <div className="kv-row">
                         <dt>{t('decision.memberKeys')}</dt>
                         <dd className="mono break-all">
@@ -3903,14 +4075,10 @@ export function App() {
                     ) : (
                       <>
                         <strong>
-                          {t('advanced.signedTitle', { name: ownKeySuccess.memberName })}{' '}
+                          {ownKeyApprovalFeedback?.title}{' '}
                           (<code className="mono">{ownKeySuccess.memberId}</code>)
                         </strong>
-                        <p className="muted">
-                          {ownKeySuccess.isRecused
-                            ? t('advanced.recusedRecorded', { milestone: milestoneId })
-                            : t('advanced.appendedJournal')}
-                        </p>
+                        <p className="muted">{ownKeyApprovalFeedback?.detail}</p>
                       </>
                     )}
                   </div>
@@ -4078,16 +4246,10 @@ export function App() {
                     ) : (
                       <>
                         <strong>
-                          {t('advanced.externalApprovalVerified', {
-                            name: externalApprovalSuccess.memberName,
-                          })}{' '}
+                          {externalApprovalFeedback?.title}{' '}
                           (<code className="mono">{externalApprovalSuccess.memberId}</code>)
                         </strong>
-                        <p className="muted">
-                          {externalApprovalSuccess.isRecused
-                            ? t('advanced.recusedRecorded', { milestone: milestoneId })
-                            : t('advanced.recordedCurrentPeriod')}
-                        </p>
+                        <p className="muted">{externalApprovalFeedback?.detail}</p>
                       </>
                     )}
                   </div>
@@ -4366,6 +4528,50 @@ export function App() {
                   </div>
                 )}
 
+                {/* R7-5: read-only identity of the outstanding payment during reconciliation */}
+                {!openedInThisSession && openRequestEntry && (
+                  <div className="open-request-summary" data-testid="open-request-summary">
+                    <strong>{t('treasurer.openRequestSummaryTitle')}</strong>
+                    <div className="approved-details">
+                      <div>
+                        <span className="meta-label">{t('treasurer.amountMeta')}</span>
+                        <strong>{formatTaz(openRequestEntry.decision.amountZat)}</strong>{' '}
+                        <span className="muted">
+                          ({openRequestEntry.decision.amountZat} zat)
+                        </span>
+                      </div>
+                      <div>
+                        <span className="meta-label">{t('treasurer.recipientMeta')}</span>
+                        <code className="mono break-all">{openRequestEntry.decision.recipient}</code>
+                      </div>
+                      <div>
+                        <span className="meta-label">{t('treasurer.requestDecisionLabel')}</span>
+                        <code className="mono">{shortHash(openRequestEntry.hash)}</code>
+                      </div>
+                    </div>
+                    <details className="tech-details">
+                      <summary>{t('common.technicalDetails')}</summary>
+                      <div className="tech-details-body">
+                        <span className="meta-label">decisionHash</span>
+                        <code className="mono break-all">{openRequestEntry.hash}</code>
+                      </div>
+                    </details>
+                    {activeEntry && activeEntry.hash !== openRequestEntry.hash && (
+                      <div
+                        className="callout callout-warn"
+                        data-testid="open-request-mismatch-warn"
+                      >
+                        <strong>{t('treasurer.openRequestMismatchTitle')}</strong>
+                        <p>
+                          {t('treasurer.openRequestMismatchText', {
+                            hash: shortHash(openRequestEntry.hash),
+                          })}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {canShowOpenRequestVisual && (
                   <>
                     <div className="request-visual">
@@ -4538,18 +4744,23 @@ export function App() {
                     {(() => {
                       const markSentDisabled =
                         !state.allowed.includes('claim-paid') || txidInput.trim().length === 0;
-                      const markSentReason = !state.allowed.includes('claim-paid')
-                        ? t('treasurer.markSentNeedOpen')
-                        : txidInput.trim().length === 0
-                          ? t('treasurer.markSentNeedTxid')
-                          : undefined;
+                      // R7-7: ticking "demo txid" alone is not enough — an identifier
+                      // must also be entered.
+                      const markSentReason = getMarkSentDisabledReason(
+                        {
+                          allowedClaimPaid: state.allowed.includes('claim-paid'),
+                          hasTxidInput: txidInput.trim().length > 0,
+                          isDemoTxid,
+                        },
+                        dict
+                      );
                       return (
                         <>
                           <button
                             type="submit"
                             className={`btn btn-sm ${primaryAction === 'mark-sent' ? 'btn-primary' : 'btn-secondary'}`}
                             disabled={markSentDisabled}
-                            title={markSentReason}
+                            title={markSentReason ?? undefined}
                           >
                             {t('treasurer.markSentButton')}
                           </button>

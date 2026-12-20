@@ -643,16 +643,47 @@ describe('B-web real use: new grant, first decision, TAZ conversion, own-key sig
         expect(malformed.reason).not.toContain(secretMarker);
       }
 
-      // 6. Duplicate own-key approval in same rules period is refused
+      // 6. Duplicate own-key approval in same rules period is refused.
+      // R7-9: endorse the rules first (threshold 2 of 2) so the duplicate check
+      // relies solely on core verdict.perVote, never on a synthetic fallback.
+      const endAlice = applyOwnKeyRulesEndorsement({
+        rawInput: alice.secretKeyHex,
+        selectedMemberId: 'alice',
+        mode: 'hex',
+        journalOk: true,
+        allowed: ['endorse-rules'],
+        currentRules: grant.rules,
+        currentRulesHash: grant.rulesHash,
+        data: added.nextData,
+        at: '2026-12-20T14:20:02.500Z',
+      });
+      expect(endAlice.ok).toBe(true);
+      if (!endAlice.ok) return;
+      const endBob = applyOwnKeyRulesEndorsement({
+        rawInput: bob.secretKeyHex,
+        selectedMemberId: 'bob',
+        mode: 'hex',
+        journalOk: true,
+        allowed: endAlice.verify.state?.allowed,
+        currentRules: grant.rules,
+        currentRulesHash: grant.rulesHash,
+        data: endAlice.nextData,
+        at: '2026-12-20T14:20:02.600Z',
+      });
+      expect(endBob.ok).toBe(true);
+      if (!endBob.ok) return;
+      const vEndorsed = verifyJournal(endBob.nextData.journal, endBob.nextData.decisions);
+      expect(vEndorsed.state?.status).toBe('voting');
+
       const firstAlice = applyOwnKeyApproval({
         rawInput: alice.secretKeyHex,
         selectedMemberId: 'alice',
         journalOk: true,
-        allowed: ['approve'],
+        allowed: vEndorsed.state?.allowed,
         currentRules: grant.rules,
         currentRulesHash: grant.rulesHash,
         decision: added.decision,
-        data: added.nextData,
+        data: endBob.nextData,
         at: '2026-12-20T14:20:03.000Z',
       });
       expect(firstAlice.ok).toBe(true);
@@ -662,7 +693,7 @@ describe('B-web real use: new grant, first decision, TAZ conversion, own-key sig
         rawInput: alice.secretKeyHex,
         selectedMemberId: 'alice',
         journalOk: true,
-        allowed: ['approve'],
+        allowed: firstAlice.verify.state?.allowed,
         currentRules: grant.rules,
         currentRulesHash: grant.rulesHash,
         decision: added.decision,

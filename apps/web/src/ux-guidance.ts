@@ -1,4 +1,5 @@
 import type {
+  Decision,
   Hex,
   JournalVerifyResult,
   PayoutStatus,
@@ -27,6 +28,8 @@ export interface FlowStepperModel {
   blockedReason: string | null;
   needsReconciliation: boolean;
   nextStepText: string;
+  /** R7-2: warning when suggested signers already approved a different version. */
+  equivocationNote?: string | null;
 }
 
 export type PrimaryActionKind =
@@ -43,6 +46,11 @@ export type PrimaryActionKind =
 
 function memberShortName(name: string): string {
   return name.replace(/\s*\(DEMO\)$/i, '');
+}
+
+function shortHex(hex: string): string {
+  if (hex.length <= 18) return hex;
+  return `${hex.slice(0, 10)}…${hex.slice(-8)}`;
 }
 
 /**
@@ -109,15 +117,28 @@ export function formatCommitteePlainSummary(
   return parts.join(' · ');
 }
 
-function getCountedVoteProgress(verdict?: Verdict, thresholdFallback = 2): {
+/**
+ * R7-2: vote progress for guidance follows the ACTIVE decision hash while voting.
+ * Once a version is approved, its tally drives the payment flow (approvedHash is
+ * the payment authority) and the stepper reflects that version.
+ */
+function getVoteProgress(
+  verdict: Verdict | undefined,
+  activeDecisionHash: Hex | undefined,
+  thresholdFallback = 2
+): {
   counted: number;
   threshold: number;
 } {
   const threshold = verdict?.threshold ?? thresholdFallback;
   if (!verdict) return { counted: 0, threshold };
-  if (verdict.approvedHash) {
+  if (verdict.status === 'approved' && verdict.approvedHash) {
     const approvedTally = verdict.tallies.find((t) => t.decisionHash === verdict.approvedHash);
     return { counted: approvedTally?.counted ?? threshold, threshold };
+  }
+  if (activeDecisionHash) {
+    const activeTally = verdict.tallies.find((t) => t.decisionHash === activeDecisionHash);
+    return { counted: activeTally?.counted ?? 0, threshold };
   }
   const maxCounted = verdict.tallies.reduce((acc, t) => Math.max(acc, t.counted), 0);
   return { counted: maxCounted, threshold };
@@ -166,7 +187,11 @@ export function buildFlowStepper(
   const state = params.journalVerify.ok ? params.journalVerify.state : undefined;
   const status: PayoutStatus | undefined = state?.status;
   const verdict = state?.verdict;
-  const { counted, threshold } = getCountedVoteProgress(verdict, params.rules.threshold);
+  const { counted, threshold } = getVoteProgress(
+    verdict,
+    params.activeDecisionHash,
+    params.rules.threshold
+  );
   const endorsedCount = params.endorsements?.endorsedCount ?? 0;
   const endorseThreshold = params.endorsements?.threshold ?? params.rules.threshold;
   const rulesLabel = t('stepper.rulesLabel');
@@ -347,6 +372,22 @@ export function buildFlowStepper(
     const eligibleUnvoted = params.rules.members.filter(
       (m) => !recusedIds.has(m.id) && !countedIdsForActive.has(m.id)
     );
+    // R7-2: flag suggested signers who already have a counted vote on ANOTHER
+    // version — signing this one would mark equivocation.
+    const signedOtherVersion = eligibleUnvoted.filter((m) =>
+      (verdict?.perVote ?? []).some(
+        (v) =>
+          v.memberId === m.id &&
+          v.status === 'counted' &&
+          v.decisionHash !== params.activeDecisionHash
+      )
+    );
+    const equivocationNote =
+      signedOtherVersion.length > 0
+        ? t('next.votingEquivocation', {
+            names: signedOtherVersion.map((m) => memberShortName(m.name)).join(', '),
+          })
+        : null;
 
     let nextStepText: string;
     if (params.needsFirstDecision) {
@@ -391,6 +432,7 @@ export function buildFlowStepper(
       blockedReason: null,
       needsReconciliation: false,
       nextStepText,
+      equivocationNote,
     };
   }
 
@@ -555,6 +597,8 @@ export function getOpenRequestDisabledReason(
     endorsements: CurrentPeriodEndorsements | null;
     needsFirstDecision: boolean;
     canOpenRequest: boolean;
+    /** R7-2: vote counts follow the selected (active) decision hash while voting. */
+    activeDecisionHash?: Hex;
   },
   dict: Dictionary = en
 ): string | null {
@@ -583,7 +627,7 @@ export function getOpenRequestDisabledReason(
     return t('openReqErr.needsDecision');
   }
   if (status === 'voting') {
-    const { counted: c, threshold: th } = getCountedVoteProgress(verdict, 2);
+    const { counted: c, threshold: th } = getVoteProgress(verdict, params.activeDecisionHash, 2);
     const remaining = Math.max(1, th - c);
     return t('openReqErr.needsApprovals', {
       count: remaining,
@@ -615,6 +659,19 @@ export function getCommitteeSignDisabledReason(
     translate(dict, key, args);
   if (params.canApprove) return null;
   if (!params.journalOk) return t('signErr.journal');
+  // R7-6: terminal, blocked and payment states take priority over stale-rules advice.
+  if (params.status === 'closed') return t('signErr.closed');
+  if (params.status === 'sent-claimed') return t('signErr.sent');
+  if (params.status === 'request-open') return t('signErr.requestOpen');
+  if (params.status === 'blocked') {
+    if (params.verdictStatus === 'unreachable') {
+      return t('signErr.unreachable');
+    }
+    if (params.verdictStatus === 'conflict') {
+      return t('signErr.conflict');
+    }
+    return t('signErr.blocked');
+  }
   if (params.status === 'rules-pending') {
     const c = params.endorsements?.endorsedCount ?? 0;
     const th = params.endorsements?.threshold ?? 2;
@@ -625,18 +682,6 @@ export function getCommitteeSignDisabledReason(
   }
   if (params.activeRulesMismatch) {
     return t('signErr.oldRules', { action: t('action.editCopy') });
-  }
-  if (params.status === 'request-open') return t('signErr.requestOpen');
-  if (params.status === 'sent-claimed') return t('signErr.sent');
-  if (params.status === 'closed') return t('signErr.closed');
-  if (params.status === 'blocked') {
-    if (params.verdictStatus === 'unreachable') {
-      return t('signErr.unreachable');
-    }
-    if (params.verdictStatus === 'conflict') {
-      return t('signErr.conflict');
-    }
-    return t('signErr.blocked');
   }
   return t('signErr.unavailable');
 }
@@ -654,4 +699,81 @@ export function getEditCopyDisabledReason(
   if (params.status === 'sent-claimed') return translate(dict, 'editCopyErr.sent');
   if (params.status === 'closed') return translate(dict, 'editCopyErr.closed');
   return translate(dict, 'editCopyErr.unavailable');
+}
+
+/**
+ * R7-7: disabled reason for "Mark as sent" — ticking the demo txid checkbox alone
+ * is not enough; an identifier must also be entered.
+ */
+export function getMarkSentDisabledReason(
+  params: {
+    allowedClaimPaid: boolean;
+    hasTxidInput: boolean;
+    isDemoTxid: boolean;
+  },
+  dict: Dictionary = en
+): string | null {
+  if (!params.allowedClaimPaid) return translate(dict, 'treasurer.markSentNeedOpen');
+  if (!params.hasTxidInput) {
+    return params.isDemoTxid
+      ? translate(dict, 'treasurer.markSentNeedDemoTxid')
+      : translate(dict, 'treasurer.markSentNeedTxid');
+  }
+  return null;
+}
+
+export interface DecisionVersionEntry {
+  decision: Decision;
+  hash: Hex;
+  index: number;
+}
+
+/**
+ * Pre-existing fix: "Edit a copy" seeds from the SELECTED entry (not always the
+ * original) and returns a label identifying the source version.
+ */
+export function getEditCopySource(
+  entries: readonly DecisionVersionEntry[],
+  selectedHash: Hex | undefined,
+  dict: Dictionary = en
+): { decision: Decision; hash: Hex; label: string } | null {
+  const selected = entries.find((e) => e.hash === selectedHash) ?? entries[0];
+  if (!selected) return null;
+  const label =
+    selected.index === 0
+      ? translate(dict, 'committee.originalLabel')
+      : translate(dict, 'committee.modifiedCopyLabel', { index: selected.index });
+  return { decision: selected.decision, hash: selected.hash, label };
+}
+
+/**
+ * R7-3: approval success message identifying the ACTUAL signed version (short hash),
+ * shared by the own-key and external signature panels.
+ */
+export function formatApprovalSuccess(
+  params: {
+    scope: 'own-key' | 'external';
+    memberName: string;
+    decisionHash: Hex;
+    isRecused: boolean;
+    milestoneId: string;
+  },
+  dict: Dictionary = en
+): { title: string; detail: string } {
+  const title =
+    params.scope === 'own-key'
+      ? translate(dict, 'advanced.signedTitle', {
+          name: params.memberName,
+          hash: shortHex(params.decisionHash),
+        })
+      : translate(dict, 'advanced.externalApprovalVerified', {
+          name: params.memberName,
+          hash: shortHex(params.decisionHash),
+        });
+  return {
+    title,
+    detail: params.isRecused
+      ? translate(dict, 'advanced.recusedRecorded', { milestone: params.milestoneId })
+      : translate(dict, 'advanced.appendedJournal'),
+  };
 }
