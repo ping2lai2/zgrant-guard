@@ -225,6 +225,37 @@ describe('verifyBundle — acceptance and corruption checks', () => {
     expect(freshRes.kind).toBe('approval-only');
   });
 
+  it('R4-1: earlier-period approval for a decision omitted from decisions[] is code 1 with and without a request', () => {
+    const second: Decision = { ...decision, amountZat: '1000001' };
+    let journal = startJournal();
+    journal = appendEntry(journal, 'approval', approve('boris', decision), AT);
+    journal = appendEntry(journal, 'approval', approve('dana', decision), AT);
+    journal = appendEntry(journal, 'approval', approve('boris', second), AT);
+    journal = appendEntry(journal, 'approval', approve('dana', second), AT);
+    journal = appendEntry(journal, 'rules-fixed', { rules }, AT);
+    journal = appendEntry(journal, 'approval', approve('boris', decision), AT);
+    journal = appendEntry(journal, 'approval', approve('dana', decision), AT);
+
+    const noRequest = verifyBundle(JSON.stringify(exportBundle(journal, [decision])));
+    expect(noRequest.code).toBe(1);
+    expect(noRequest.kind).toBe('failed');
+    expect(noRequest.reasons.join('\n')).toContain('unknown decisionHash');
+
+    const withRequestJournal = appendEntry(
+      journal,
+      'request-opened',
+      { decisionHash: decisionHash(decision), uri: buildRequest(decision) },
+      AT
+    );
+    const withRequest = verifyBundle(JSON.stringify(exportBundle(withRequestJournal, [decision])));
+    expect(withRequest.code).toBe(1);
+    expect(withRequest.kind).toBe('failed');
+    expect(withRequest.reasons.join('\n')).toContain('unknown decisionHash');
+
+    const complete = verifyBundle(JSON.stringify(exportBundle(withRequestJournal, [decision, second])));
+    expect(complete.code).toBe(0);
+  });
+
   it('returns code 2 corrupt for garbage and wrong bundle shapes without throwing', () => {
     const valid = exportBundle(closedJournal(), [decision]);
     const broken: unknown[] = [

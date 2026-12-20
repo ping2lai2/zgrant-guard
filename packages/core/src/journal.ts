@@ -345,8 +345,18 @@ export function verifyJournal(journal: JournalEntry[], decisions: Decision[]): J
       }
     }
 
-    // Semantic pass: every request-opened must have a quorum approved decision and matching URI.
+    // Semantic pass: every approval in the whole journal must reference a decision present in the
+    // bundle (independent of the rules period it was cast in), and every request-opened must have
+    // a quorum approved decision and matching URI.
     const semanticErrors: string[] = [];
+    for (let i = 0; i < journal.length; i++) {
+      const entry = journal[i]!;
+      if (entry.type === 'approval' && !decisionByHash.has(entry.payload.decisionHash)) {
+        semanticErrors.push(
+          `entry ${i} (approval): references unknown decisionHash ${entry.payload.decisionHash}`
+        );
+      }
+    }
     const approvalsSoFar: Approval[] = [];
     for (let i = 0; i < journal.length; i++) {
       const entry = journal[i]!;
@@ -364,13 +374,6 @@ export function verifyJournal(journal: JournalEntry[], decisions: Decision[]): J
             `entry ${i} (request-opened): quorum evaluation failed: ${errorMessage(error)}`
           );
           continue;
-        }
-        for (const vote of verdictAt.perVote) {
-          if (vote.status === 'unknown-decision') {
-            semanticErrors.push(
-              `entry ${i} (request-opened): approval #${vote.index} references unknown decisionHash ${vote.decisionHash}`
-            );
-          }
         }
         if (verdictAt.status !== 'approved') {
           semanticErrors.push(
@@ -418,14 +421,6 @@ export function verifyJournal(journal: JournalEntry[], decisions: Decision[]): J
     if (verdict.status === 'conflict' || verdict.status === 'unreachable') {
       semanticErrors.push(`quorum verdict is ${verdict.status}`);
     }
-    for (const vote of verdict.perVote) {
-      if (vote.status === 'unknown-decision') {
-        semanticErrors.push(
-          `approval #${vote.index} references unknown decisionHash ${vote.decisionHash}`
-        );
-      }
-    }
-
     const state = replay.state;
     const semanticBlocked =
       semanticErrors.length > 0 || verdict.status === 'conflict' || verdict.status === 'unreachable';
