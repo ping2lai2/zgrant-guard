@@ -33,7 +33,7 @@ import type {
   Rules,
   VoteStatus,
 } from './core.ts';
-import { DEMO_DECISION, DEMO_KEYS, DEMO_RULES, DEMO_TAMPERED_DECISION } from './demo-fixtures.ts';
+import { DEMO_KEYS, DEMO_RULES, DEMO_TAMPERED_DECISION } from './demo-fixtures.ts';
 import { QrCode } from './QrCode.tsx';
 import {
   EMPTY_CORRUPT_DATA,
@@ -71,8 +71,22 @@ import {
   formatVerdictDisplay,
   validateTxidInput,
 } from './real-mode.ts';
-
-const UTF8_ENCODER = new TextEncoder();
+import {
+  DEMO_MODE_BANNER_TEXT,
+  MAX_GRANT_MEMBERS,
+  MIN_GRANT_MEMBERS,
+  OWN_KEY_VAULT_WARNING,
+  applyAddFirstDecision,
+  applyOwnKeyApproval,
+  canStartNewGrant,
+  createNewGrantData,
+  estimatePaymentMemoBytes,
+  hasAnyDemoPubkey,
+  inspectOwnKey,
+  isDemoModeRules,
+  tazToZat,
+} from './grant-flow.ts';
+import type { NewGrantMemberInput, NewGrantRecusalInput } from './grant-flow.ts';
 
 function shortHash(hex: string): string {
   if (hex.length <= 18) return hex;
@@ -119,6 +133,8 @@ function payoutBadgeInfo(
 ): { label: string; tone: string } {
   if (!ok || !status) return { label: 'Corrupt journal', tone: 'danger' };
   switch (status) {
+    case 'rules-pending':
+      return { label: 'Rules awaiting committee signatures', tone: 'warn' };
     case 'voting':
       return { label: 'Voting', tone: 'info' };
     case 'approved':
@@ -136,6 +152,14 @@ function payoutBadgeInfo(
         ? { label: 'Unreachable', tone: 'danger' }
         : { label: 'Blocked', tone: 'danger' };
   }
+}
+
+function emptyGrantMembers(): NewGrantMemberInput[] {
+  return [
+    { id: '', name: '', pubkey: '' },
+    { id: '', name: '', pubkey: '' },
+    { id: '', name: '', pubkey: '' },
+  ];
 }
 
 function getLatestRules(journal: JournalEntry[]): Rules | null {
@@ -277,6 +301,40 @@ export function App() {
   // Inline two-step reset confirmation (never use window.confirm)
   const [confirmReset, setConfirmReset] = useState(false);
 
+  // Header "Start a new grant" inline confirmation + form state
+  const [confirmNewGrant, setConfirmNewGrant] = useState(false);
+  const [creatingGrant, setCreatingGrant] = useState(false);
+  const [pendingMilestoneId, setPendingMilestoneId] = useState<string | null>(null);
+  const [grantIdInput, setGrantIdInput] = useState('');
+  const [grantMilestoneIdInput, setGrantMilestoneIdInput] = useState('m1');
+  const [grantThresholdInput, setGrantThresholdInput] = useState('2');
+  const [grantMembers, setGrantMembers] = useState<NewGrantMemberInput[]>(emptyGrantMembers);
+  const [grantRecusals, setGrantRecusals] = useState<NewGrantRecusalInput[]>([]);
+  const [grantFormErrors, setGrantFormErrors] = useState<string[]>([]);
+
+  // First decision form state (when a newly started grant has 0 decisions)
+  const [newDecisionMilestoneId, setNewDecisionMilestoneId] = useState(() => {
+    const initialRules = getLatestRules(viewState.data.journal);
+    return initialRules?.recusals[0]?.milestoneId ?? 'm1';
+  });
+  const [newDecisionRecipient, setNewDecisionRecipient] = useState('');
+  const [newDecisionAmountTaz, setNewDecisionAmountTaz] = useState('');
+  const [newDecisionMemo, setNewDecisionMemo] = useState('');
+  const [newDecisionErrors, setNewDecisionErrors] = useState<string[]>([]);
+
+  // Committee "Sign with my key" state (secret stays ONLY in React memory, never storage/URL)
+  const [ownKeyMode, setOwnKeyMode] = useState<'json' | 'hex'>('json');
+  const [ownKeySecretInput, setOwnKeySecretInput] = useState('');
+  const [ownKeyMemberId, setOwnKeyMemberId] = useState('');
+  const [ownKeyError, setOwnKeyError] = useState<string | null>(null);
+  const [ownKeySuccess, setOwnKeySuccess] = useState<{
+    memberName: string;
+    memberId: string;
+    pubkey: Hex;
+    decisionHash: Hex;
+    isRecused: boolean;
+  } | null>(null);
+
   // Committee "Edit a copy" form state
   const [editingCopy, setEditingCopy] = useState(false);
   const [draftRecipient, setDraftRecipient] = useState('');
@@ -327,8 +385,14 @@ export function App() {
       setEditErrors([]);
       setExternalApprovalError(null);
       setExternalApprovalSuccess(null);
+      setOwnKeyError(null);
+      setOwnKeySuccess(null);
       setRecusalError(null);
       setConfirmReset(false);
+      setConfirmNewGrant(false);
+      setCreatingGrant(false);
+      setGrantFormErrors([]);
+      setNewDecisionErrors([]);
       clearTreasurerDrafts();
 
       if (!snap.load.ok) {
@@ -447,6 +511,17 @@ export function App() {
     return getLatestRules(data.journal) ?? DEMO_RULES;
   }, [isCorrupt, data.journal]);
 
+  const isDemoMode = useMemo(
+    () => !isCorrupt && isDemoModeRules(latestRules),
+    [isCorrupt, latestRules]
+  );
+  const hasMixedDemoKey = useMemo(
+    () => !isCorrupt && !isDemoMode && hasAnyDemoPubkey(latestRules),
+    [isCorrupt, isDemoMode, latestRules]
+  );
+
+  const startGrantGate = useMemo(() => canStartNewGrant(state?.status), [state?.status]);
+
   const currentRulesHash = useMemo(() => {
     if (isCorrupt) return '';
     if (verdict?.rulesHash) return verdict.rulesHash;
@@ -481,7 +556,11 @@ export function App() {
     ? decisionEntries.find((d) => d.hash === state.openRequest?.decisionHash)
     : undefined;
 
-  const milestoneId = originalEntry?.decision.milestoneId ?? DEMO_DECISION.milestoneId;
+  const milestoneId =
+    originalEntry?.decision.milestoneId ??
+    pendingMilestoneId ??
+    latestRules.recusals[0]?.milestoneId ??
+    'm1';
   const recusedSet = useMemo(() => {
     return new Set(
       latestRules.recusals
@@ -600,6 +679,44 @@ export function App() {
     openReconcile,
   });
 
+  const effectiveOwnKeyMemberId = latestRules.members.some((m) => m.id === ownKeyMemberId)
+    ? ownKeyMemberId
+    : (latestRules.members[0]?.id ?? '');
+
+  const ownKeyInspection = useMemo(() => {
+    if (isCorrupt || ownKeySecretInput.trim().length === 0) return null;
+    return inspectOwnKey({
+      rawInput: ownKeySecretInput,
+      selectedMemberId: ownKeyMode === 'hex' ? effectiveOwnKeyMemberId : undefined,
+      currentRules: latestRules,
+    });
+  }, [isCorrupt, ownKeySecretInput, ownKeyMode, effectiveOwnKeyMemberId, latestRules]);
+
+  const needsFirstDecision =
+    journalVerify.ok && decisionEntries.length === 0 && Boolean(currentRulesHash);
+
+  const newDecisionTazPreview = useMemo(() => {
+    if (!needsFirstDecision || newDecisionAmountTaz.trim().length === 0) return null;
+    return tazToZat(newDecisionAmountTaz);
+  }, [needsFirstDecision, newDecisionAmountTaz]);
+
+  const newDecisionMemoBytes = useMemo(() => {
+    if (!needsFirstDecision) return 0;
+    return estimatePaymentMemoBytes(
+      latestRules.grantId,
+      newDecisionMilestoneId.trim() || milestoneId,
+      newDecisionMemo
+    );
+  }, [needsFirstDecision, latestRules.grantId, newDecisionMilestoneId, milestoneId, newDecisionMemo]);
+
+  const newDecisionMemoPii = useMemo(
+    () =>
+      needsFirstDecision
+        ? detectMemoPii(newDecisionMemo)
+        : { hasWarning: false, kinds: [], message: null },
+    [needsFirstDecision, newDecisionMemo]
+  );
+
   // Close pending edit form whenever editing becomes disallowed.
   useEffect(() => {
     if (!canEditCopy && editingCopy) {
@@ -608,16 +725,22 @@ export function App() {
     }
   }, [canEditCopy, editingCopy]);
 
+  // Close new-grant wizard if an open request appears.
+  useEffect(() => {
+    if (!startGrantGate.ok && (confirmNewGrant || creatingGrant)) {
+      setConfirmNewGrant(false);
+      setCreatingGrant(false);
+    }
+  }, [startGrantGate.ok, confirmNewGrant, creatingGrant]);
+
   // Live memo byte length & non-blocking PII warning for Edit a copy form
   const draftMemoBytes = useMemo(() => {
     if (!editingCopy || !canEditCopy || !originalEntry) return 0;
-    const sample = formatPaymentMemo(
+    return estimatePaymentMemoBytes(
       originalEntry.decision.grantId,
       originalEntry.decision.milestoneId,
-      '0'.repeat(32),
       draftMemo
     );
-    return UTF8_ENCODER.encode(sample).length;
   }, [editingCopy, canEditCopy, originalEntry, draftMemo]);
 
   const draftMemoPii = useMemo(
@@ -696,6 +819,13 @@ export function App() {
   function handleSign(memberId: string) {
     setNotice(null);
     setTreasurerError(null);
+    if (!isDemoMode) {
+      setNotice({
+        tone: 'error',
+        text: 'DEMO signing is disabled outside demo mode. Use "Sign with my key" or "Add external approval".',
+      });
+      return;
+    }
     if (!signGate.ok || !activeEntry) {
       if (activeRulesMismatch) {
         setNotice({ tone: 'error', text: signGate.ok ? '' : signGate.reason });
@@ -742,6 +872,233 @@ export function App() {
         text: `Failed to sign: ${err instanceof Error ? err.message : String(err)}`,
       });
     }
+  }
+
+  function handleForgetOwnKey() {
+    setOwnKeySecretInput('');
+    setOwnKeyError(null);
+    setOwnKeySuccess(null);
+  }
+
+  function handleSignWithOwnKey(e: FormEvent) {
+    e.preventDefault();
+    setOwnKeyError(null);
+    setOwnKeySuccess(null);
+    setNotice(null);
+    setTreasurerError(null);
+    if (!ensureFreshBeforeMutation()) return;
+
+    const result = applyOwnKeyApproval({
+      rawInput: ownKeySecretInput,
+      selectedMemberId: ownKeyMode === 'hex' ? effectiveOwnKeyMemberId : undefined,
+      journalOk: journalVerify.ok,
+      allowed: state?.allowed,
+      currentRules: latestRules,
+      currentRulesHash,
+      decision: activeEntry?.decision,
+      data,
+      at: new Date().toISOString(),
+    });
+    if (!result.ok) {
+      setOwnKeyError(result.reason);
+      return;
+    }
+
+    const saved = persistMutation(result.nextData, { suppressNotice: true });
+    if (!saved.ok) {
+      if (!saved.conflict) {
+        setOwnKeyError(`Storage write failed — approval NOT saved. ${saved.error}`);
+      }
+      return;
+    }
+
+    setOwnKeySuccess({
+      memberName: result.member.name,
+      memberId: result.member.id,
+      pubkey: result.member.pubkey,
+      decisionHash: result.decisionHash,
+      isRecused: result.isRecused,
+    });
+  }
+
+  // --- Start a new grant & New decision actions ---
+  function handleOpenNewGrantForm() {
+    setNotice(null);
+    if (!startGrantGate.ok) {
+      setConfirmNewGrant(false);
+      setNotice({ tone: 'error', text: startGrantGate.reason });
+      return;
+    }
+    setConfirmNewGrant(false);
+    setConfirmReset(false);
+    setGrantIdInput('');
+    setGrantMilestoneIdInput('m1');
+    setGrantThresholdInput('2');
+    setGrantMembers(emptyGrantMembers());
+    setGrantRecusals([]);
+    setGrantFormErrors([]);
+    setCreatingGrant(true);
+  }
+
+  function handleAddGrantMemberRow() {
+    setGrantMembers((prev) => {
+      if (prev.length >= MAX_GRANT_MEMBERS) return prev;
+      return [...prev, { id: '', name: '', pubkey: '' }];
+    });
+  }
+
+  function handleRemoveGrantMemberRow(index: number) {
+    setGrantMembers((prev) => {
+      if (prev.length <= MIN_GRANT_MEMBERS) return prev;
+      const removedId = prev[index]?.id.trim();
+      const next = prev.filter((_, i) => i !== index);
+      if (removedId) {
+        setGrantRecusals((recs) => recs.filter((r) => r.memberId.trim() !== removedId));
+      }
+      const parsedThreshold = Number(grantThresholdInput);
+      if (Number.isSafeInteger(parsedThreshold) && parsedThreshold > next.length) {
+        setGrantThresholdInput(String(next.length));
+      }
+      return next;
+    });
+  }
+
+  function handleUpdateGrantMember(
+    index: number,
+    field: keyof NewGrantMemberInput,
+    value: string
+  ) {
+    setGrantMembers((prev) =>
+      prev.map((row, i) => (i === index ? { ...row, [field]: value } : row))
+    );
+  }
+
+  function handleAddGrantRecusalRow() {
+    const firstMemberId =
+      grantMembers.map((m) => m.id.trim()).find((id) => id.length > 0) ?? '';
+    setGrantRecusals((prev) => [
+      ...prev,
+      { milestoneId: grantMilestoneIdInput.trim() || 'm1', memberId: firstMemberId },
+    ]);
+  }
+
+  function handleRemoveGrantRecusalRow(index: number) {
+    setGrantRecusals((prev) => prev.filter((_, i) => i !== index));
+  }
+
+  function handleUpdateGrantRecusal(
+    index: number,
+    field: keyof NewGrantRecusalInput,
+    value: string
+  ) {
+    setGrantRecusals((prev) =>
+      prev.map((row, i) => (i === index ? { ...row, [field]: value } : row))
+    );
+  }
+
+  function handleCreateNewGrant(e: FormEvent) {
+    e.preventDefault();
+    setGrantFormErrors([]);
+    setNotice(null);
+    setTreasurerError(null);
+    if (!startGrantGate.ok) {
+      setGrantFormErrors([startGrantGate.reason]);
+      return;
+    }
+    if (!ensureFreshBeforeMutation()) return;
+
+    const thresholdNum = Number(grantThresholdInput);
+    const result = createNewGrantData(
+      {
+        grantId: grantIdInput,
+        milestoneId: grantMilestoneIdInput,
+        members: grantMembers,
+        threshold: thresholdNum,
+        recusals: grantRecusals,
+      },
+      new Date().toISOString(),
+      state?.status
+    );
+    if (!result.ok) {
+      setGrantFormErrors(result.errors);
+      return;
+    }
+
+    const saved = persistMutation(result.data, { suppressNotice: true });
+    if (!saved.ok) {
+      if (!saved.conflict) {
+        setGrantFormErrors([`Storage write failed — grant NOT created. ${saved.error}`]);
+      }
+      return;
+    }
+
+    setCreatingGrant(false);
+    setConfirmNewGrant(false);
+    setGrantFormErrors([]);
+    setPendingMilestoneId(result.milestoneId);
+    setSelectedHash('');
+    setOpenedInThisSession(false);
+    setEditingCopy(false);
+    setEditErrors([]);
+    setNewDecisionMilestoneId(result.milestoneId);
+    setNewDecisionRecipient('');
+    setNewDecisionAmountTaz('');
+    setNewDecisionMemo('');
+    setNewDecisionErrors([]);
+    setExternalApprovalText('');
+    setExternalApprovalError(null);
+    setExternalApprovalSuccess(null);
+    handleForgetOwnKey();
+    setRecusalMemberId('');
+    setRecusalError(null);
+    clearTreasurerDrafts();
+    setWalletMemoInput('');
+    setNotice({
+      tone: 'success',
+      text: `Started grant "${result.rules.grantId}" (rulesHash ${shortHash(result.rulesHash)}). Add the first decision below.`,
+    });
+  }
+
+  function handleCreateFirstDecision(e: FormEvent) {
+    e.preventDefault();
+    setNewDecisionErrors([]);
+    setNotice(null);
+    setTreasurerError(null);
+    if (!ensureFreshBeforeMutation()) return;
+
+    const result = applyAddFirstDecision({
+      journalOk: journalVerify.ok,
+      rules: latestRules,
+      currentRulesHash,
+      milestoneId: newDecisionMilestoneId.trim() || milestoneId,
+      recipient: newDecisionRecipient,
+      amountTaz: newDecisionAmountTaz,
+      memo: newDecisionMemo,
+      data,
+    });
+    if (!result.ok) {
+      setNewDecisionErrors(result.errors);
+      return;
+    }
+
+    const saved = persistMutation(result.nextData, { suppressNotice: true });
+    if (!saved.ok) {
+      if (!saved.conflict) {
+        setNewDecisionErrors([`Storage write failed — decision NOT saved. ${saved.error}`]);
+      }
+      return;
+    }
+
+    setSelectedHash(result.decisionHash);
+    setPendingMilestoneId(null);
+    setNewDecisionRecipient('');
+    setNewDecisionAmountTaz('');
+    setNewDecisionMemo('');
+    setNewDecisionErrors([]);
+    setNotice({
+      tone: 'success',
+      text: `Created first decision ${shortHash(result.decisionHash)} (${result.decision.amountZat} zat). Committee members can now sign.`,
+    });
   }
 
   function handleStartEditCopy() {
@@ -1174,6 +1531,11 @@ export function App() {
       setOpenedInThisSession(false);
       setEditingCopy(false);
       setEditErrors([]);
+      setConfirmNewGrant(false);
+      setCreatingGrant(false);
+      setPendingMilestoneId(null);
+      setNewDecisionErrors([]);
+      handleForgetOwnKey();
       clearTreasurerDrafts();
       setSelectedHash(safeFirstDecisionHash(importedData.decisions));
 
@@ -1211,11 +1573,17 @@ export function App() {
     setSelectedHash(safeFirstDecisionHash(fresh.decisions));
     setOpenedInThisSession(false);
     setConfirmReset(false);
+    setConfirmNewGrant(false);
+    setCreatingGrant(false);
+    setPendingMilestoneId(null);
+    setGrantFormErrors([]);
+    setNewDecisionErrors([]);
     setEditingCopy(false);
     setEditErrors([]);
     setExternalApprovalText('');
     setExternalApprovalError(null);
     setExternalApprovalSuccess(null);
+    handleForgetOwnKey();
     setRecusalMemberId('');
     setRecusalError(null);
     clearTreasurerDrafts();
@@ -1283,7 +1651,7 @@ export function App() {
           <div className="header-brand">
             <div className="brand-row">
               <h1>ZGrant Guard</h1>
-              <span className="pill pill-demo">TESTNET DEMO</span>
+              <span className="pill pill-info">TESTNET</span>
             </div>
             <div className="meta-row">
               <span className="meta-item">
@@ -1436,7 +1804,11 @@ export function App() {
         <div className="header-brand">
           <div className="brand-row">
             <h1>ZGrant Guard</h1>
-            <span className="pill pill-demo">TESTNET DEMO</span>
+            {isDemoMode ? (
+              <span className="pill pill-demo">TESTNET DEMO</span>
+            ) : (
+              <span className="pill pill-info">TESTNET</span>
+            )}
           </div>
           <div className="meta-row">
             <span className="meta-item">
@@ -1476,6 +1848,58 @@ export function App() {
           </div>
 
           <div className="bundle-actions">
+            {!confirmNewGrant ? (
+              <button
+                type="button"
+                className="btn btn-primary"
+                data-testid="start-new-grant-btn"
+                disabled={!startGrantGate.ok}
+                title={
+                  startGrantGate.ok
+                    ? 'Create a new grant with your own committee keys'
+                    : startGrantGate.reason
+                }
+                onClick={() => {
+                  setConfirmReset(false);
+                  setConfirmNewGrant(true);
+                }}
+              >
+                Start a new grant
+              </button>
+            ) : (
+              <div
+                className="inline-confirm inline-confirm-warn"
+                role="group"
+                aria-label="Confirm start a new grant"
+                data-testid="confirm-new-grant"
+              >
+                <span className="confirm-prompt">Replace local journal?</span>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={handleExportBundle}
+                >
+                  Export bundle.json
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  data-testid="confirm-new-grant-proceed"
+                  disabled={!startGrantGate.ok}
+                  onClick={handleOpenNewGrantForm}
+                >
+                  Continue
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setConfirmNewGrant(false)}
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
+
             <button
               type="button"
               className="btn btn-secondary"
@@ -1504,7 +1928,10 @@ export function App() {
               <button
                 type="button"
                 className="btn btn-ghost-danger"
-                onClick={() => setConfirmReset(true)}
+                onClick={() => {
+                  setConfirmNewGrant(false);
+                  setConfirmReset(true);
+                }}
               >
                 Reset demo
               </button>
@@ -1530,6 +1957,286 @@ export function App() {
           </div>
         </div>
       </header>
+
+      {/* EXPLICIT DEMO MODE BANNER */}
+      {isDemoMode && (
+        <div className="banner banner-demo" role="status" data-testid="demo-mode-banner">
+          <strong>{DEMO_MODE_BANNER_TEXT}</strong>
+          <span>
+            Committee members match the public DEMO fixture keys. Use{' '}
+            <strong>Start a new grant</strong> above to create a real testnet grant with your own
+            ed25519 keys.
+          </span>
+        </div>
+      )}
+
+      {/* START A NEW GRANT WIZARD CARD */}
+      {creatingGrant && (
+        <section
+          className="card grant-wizard-card"
+          aria-labelledby="sec-new-grant"
+          data-testid="new-grant-card"
+        >
+          <div className="section-head">
+            <div>
+              <span className="section-kicker">New Grant</span>
+              <h2 id="sec-new-grant">Start a new grant (fix committee rules)</h2>
+            </div>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => {
+                setCreatingGrant(false);
+                setGrantFormErrors([]);
+              }}
+            >
+              Cancel
+            </button>
+          </div>
+
+          <div className="callout callout-warn">
+            <strong>Replaces the local journal in this browser</strong>
+            <p>
+              Creating a new grant writes its first <code className="mono">rules-fixed</code> entry
+              and replaces local state in <code className="mono">{STORAGE_KEY}</code>. Export the
+              current <code className="mono">bundle.json</code> first if you want to keep it.
+            </p>
+            <div className="btn-row">
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={handleExportBundle}
+              >
+                Export current bundle.json first
+              </button>
+            </div>
+          </div>
+
+          <form
+            className="grant-wizard-form"
+            onSubmit={handleCreateNewGrant}
+            data-testid="new-grant-form"
+          >
+            <div className="grant-meta-grid">
+              <label className="field">
+                <span>Grant ID ([a-z0-9-], 1–32 chars)</span>
+                <input
+                  type="text"
+                  className="input mono"
+                  placeholder="e.g. zcg-2026-01"
+                  value={grantIdInput}
+                  onChange={(e) => setGrantIdInput(e.target.value)}
+                  required
+                />
+              </label>
+
+              <label className="field">
+                <span>Initial Milestone ID ([a-z0-9-], 1–32 chars)</span>
+                <input
+                  type="text"
+                  className="input mono"
+                  placeholder="e.g. m1"
+                  value={grantMilestoneIdInput}
+                  onChange={(e) => setGrantMilestoneIdInput(e.target.value)}
+                  required
+                />
+              </label>
+
+              <label className="field">
+                <span>Quorum threshold (1–{grantMembers.length})</span>
+                <input
+                  type="number"
+                  className="input mono"
+                  min={1}
+                  max={grantMembers.length}
+                  step={1}
+                  value={grantThresholdInput}
+                  onChange={(e) => setGrantThresholdInput(e.target.value)}
+                  required
+                />
+              </label>
+            </div>
+
+            <div className="subblock">
+              <div className="subblock-head">
+                <h3>
+                  Committee members ({grantMembers.length} of {MIN_GRANT_MEMBERS}–{MAX_GRANT_MEMBERS}
+                  )
+                </h3>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={grantMembers.length >= MAX_GRANT_MEMBERS}
+                  onClick={handleAddGrantMemberRow}
+                >
+                  + Add member
+                </button>
+              </div>
+              <p className="muted">
+                Generate committee keypairs offline with{' '}
+                <code className="mono">zgg keygen &lt;memberId&gt;</code> and paste only the 64-hex
+                public keys below.
+              </p>
+
+              <div className="wizard-rows">
+                {grantMembers.map((row, idx) => (
+                  <div key={idx} className="member-input-row">
+                    <label className="field">
+                      <span>Member ID</span>
+                      <input
+                        type="text"
+                        className="input mono"
+                        placeholder={`member-${idx + 1}`}
+                        value={row.id}
+                        onChange={(e) => handleUpdateGrantMember(idx, 'id', e.target.value)}
+                        required
+                      />
+                    </label>
+                    <label className="field">
+                      <span>Display name</span>
+                      <input
+                        type="text"
+                        className="input"
+                        placeholder="e.g. Alice"
+                        value={row.name}
+                        onChange={(e) => handleUpdateGrantMember(idx, 'name', e.target.value)}
+                        required
+                      />
+                    </label>
+                    <label className="field">
+                      <span>Ed25519 pubkey (64 lowercase hex)</span>
+                      <input
+                        type="text"
+                        className="input mono"
+                        placeholder="64 lowercase hex characters"
+                        value={row.pubkey}
+                        onChange={(e) => handleUpdateGrantMember(idx, 'pubkey', e.target.value)}
+                        required
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      className="btn btn-ghost-danger btn-sm row-remove-btn"
+                      disabled={grantMembers.length <= MIN_GRANT_MEMBERS}
+                      onClick={() => handleRemoveGrantMemberRow(idx)}
+                    >
+                      Remove
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="subblock">
+              <div className="subblock-head">
+                <h3>Declared recusals per milestone (optional)</h3>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={handleAddGrantRecusalRow}
+                >
+                  + Add recusal
+                </button>
+              </div>
+              {grantRecusals.length === 0 ? (
+                <p className="muted">
+                  No recusals declared yet. You can declare conflicts of interest per milestone now
+                  or later before voting.
+                </p>
+              ) : (
+                <div className="wizard-rows">
+                  {grantRecusals.map((rec, idx) => {
+                    const memberIds = grantMembers
+                      .map((m) => m.id.trim())
+                      .filter((id) => id.length > 0);
+                    return (
+                      <div key={idx} className="recusal-input-row">
+                        <label className="field">
+                          <span>Milestone ID</span>
+                          <input
+                            type="text"
+                            className="input mono"
+                            placeholder={grantMilestoneIdInput.trim() || 'm1'}
+                            value={rec.milestoneId}
+                            onChange={(e) =>
+                              handleUpdateGrantRecusal(idx, 'milestoneId', e.target.value)
+                            }
+                            required
+                          />
+                        </label>
+                        <label className="field">
+                          <span>Recused member ID</span>
+                          {memberIds.length > 0 ? (
+                            <select
+                              className="input mono"
+                              value={rec.memberId}
+                              onChange={(e) =>
+                                handleUpdateGrantRecusal(idx, 'memberId', e.target.value)
+                              }
+                            >
+                              <option value="">Select member…</option>
+                              {memberIds.map((id) => (
+                                <option key={id} value={id}>
+                                  {id}
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <input
+                              type="text"
+                              className="input mono"
+                              placeholder="Enter member IDs above first"
+                              value={rec.memberId}
+                              onChange={(e) =>
+                                handleUpdateGrantRecusal(idx, 'memberId', e.target.value)
+                              }
+                            />
+                          )}
+                        </label>
+                        <button
+                          type="button"
+                          className="btn btn-ghost-danger btn-sm row-remove-btn"
+                          onClick={() => handleRemoveGrantRecusalRow(idx)}
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {grantFormErrors.length > 0 && (
+              <div className="inline-error" role="alert" data-testid="new-grant-errors">
+                {grantFormErrors.map((err, i) => (
+                  <div key={i}>{err}</div>
+                ))}
+              </div>
+            )}
+
+            <div className="btn-row">
+              <button
+                type="submit"
+                className="btn btn-primary"
+                data-testid="create-grant-submit"
+              >
+                Create grant &amp; fix rules
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => {
+                  setCreatingGrant(false);
+                  setGrantFormErrors([]);
+                }}
+              >
+                Cancel
+              </button>
+            </div>
+          </form>
+        </section>
+      )}
 
       {/* RED SEMANTIC ERROR BANNER */}
       {hasSemanticErrors && (
@@ -1569,14 +2276,27 @@ export function App() {
             </div>
           </div>
 
-          {/* Committee Members + DEMO signing */}
+          {/* Committee Members (+ DEMO signing buttons only in explicit demo mode) */}
           <div className="subblock">
             <div className="subblock-head">
               <h3>Members</h3>
-              <span className="demo-warning-tag">
-                DEMO keys — public test fixtures only
-              </span>
+              {isDemoMode ? (
+                <span className="demo-warning-tag">
+                  DEMO keys — public test fixtures only
+                </span>
+              ) : (
+                <span className="pill pill-info">Real keys · DEMO buttons hidden</span>
+              )}
             </div>
+            {hasMixedDemoKey && (
+              <div className="callout callout-warn" role="alert">
+                <strong>Public DEMO key detected in committee</strong>
+                <p>
+                  At least one member uses a public DEMO fixture key. Do not rely on public test
+                  keys for real governance decisions.
+                </p>
+              </div>
+            )}
             {verdict?.status === 'unreachable' && (
               <div
                 className="callout callout-danger"
@@ -1624,9 +2344,11 @@ export function App() {
               {latestRules.members.map((member) => {
                 const isRecused = recusedSet.has(member.id);
                 const shortName = memberShortName(member.name);
-                const demoFixture = DEMO_KEYS[member.id];
-                const keyCheck = checkMemberDemoKeyMatch(member, demoFixture);
-                const isKeyMismatch = Boolean(demoFixture && !keyCheck.ok);
+                const demoFixture = isDemoMode ? DEMO_KEYS[member.id] : undefined;
+                const keyCheck = isDemoMode
+                  ? checkMemberDemoKeyMatch(member, demoFixture)
+                  : { ok: false as const, reason: 'DEMO signing is hidden outside demo mode.' };
+                const isKeyMismatch = Boolean(isDemoMode && demoFixture && !keyCheck.ok);
                 const hasEquivocated = Boolean(verdict?.equivocators.includes(member.id));
                 const signTitle = !keyCheck.ok
                   ? keyCheck.reason
@@ -1641,6 +2363,7 @@ export function App() {
                     <div className="member-info">
                       <div className="member-name-row">
                         <strong>{member.name}</strong>
+                        <code className="mono muted">({member.id})</code>
                         {isRecused && (
                           <span className="pill pill-warn">Recused on {milestoneId}</span>
                         )}
@@ -1664,25 +2387,28 @@ export function App() {
                         <div className="muted">{keyCheck.reason}</div>
                       )}
                     </div>
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      disabled={!canApprove || !keyCheck.ok}
-                      title={signTitle}
-                      onClick={() => handleSign(member.id)}
-                    >
-                      Sign as {shortName}
-                    </button>
+                    {isDemoMode && (
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        data-testid={`demo-sign-${member.id}`}
+                        disabled={!canApprove || !keyCheck.ok}
+                        title={signTitle}
+                        onClick={() => handleSign(member.id)}
+                      >
+                        Sign as {shortName}
+                      </button>
+                    )}
                   </div>
                 );
               })}
             </div>
           </div>
 
-          {/* Decision version selector + details + Edit a copy */}
+          {/* Decision version selector + New decision (when empty) + details + Edit a copy */}
           <div className="subblock">
             <div className="subblock-head">
-              <h3>Decision under review</h3>
+              <h3>{needsFirstDecision ? 'New decision (first payout decision)' : 'Decision under review'}</h3>
               <div className="btn-row">
                 {isViewingModified && originalEntry && (
                   <button
@@ -1696,7 +2422,7 @@ export function App() {
                     Back to original
                   </button>
                 )}
-                {!editingCopy && (
+                {!needsFirstDecision && !editingCopy && (
                   <button
                     type="button"
                     className="btn btn-secondary btn-sm"
@@ -1709,53 +2435,162 @@ export function App() {
               </div>
             </div>
 
-            {/* Version pills & per-version tallies */}
-            <div className="version-tabs" role="tablist" aria-label="Decision versions">
-              {decisionEntries.map((entry) => {
-                const tally = tallyByHash.get(entry.hash);
-                const count = tally?.counted ?? 0;
-                const isSelected = activeEntry?.hash === entry.hash;
-                const isApproved = verdict?.approvedHash === entry.hash;
-                const isStaleRules = Boolean(
-                  currentRulesHash && entry.decision.rulesHash !== currentRulesHash
-                );
-                const label = entry.index === 0 ? 'Original' : `Modified copy #${entry.index}`;
-                return (
-                  <button
-                    key={entry.hash}
-                    type="button"
-                    role="tab"
-                    aria-selected={isSelected}
-                    className={`version-tab ${isSelected ? 'active' : ''}`}
-                    onClick={() => {
-                      setSelectedHash(entry.hash);
-                      setEditingCopy(false);
-                    }}
-                  >
-                    <span className="version-tab-title">{label}</span>
-                    <code className="mono">{entry.hash.slice(0, 8)}</code>
-                    <span className={`tally-chip ${isApproved ? 'tally-approved' : ''}`}>
-                      {count} of {latestRules.threshold}
+            {needsFirstDecision && (
+              <form
+                className="edit-form"
+                onSubmit={handleCreateFirstDecision}
+                data-testid="new-decision-form"
+              >
+                <div className="edit-form-head">
+                  <strong>Create the first decision for {latestRules.grantId}</strong>
+                  <span className="pill pill-info">Testnet Orchard UA</span>
+                </div>
+                <p className="muted">
+                  Validated with <code className="mono">validateDecision</code> against current rules{' '}
+                  <code className="mono">{shortHash(currentRulesHash)}</code>. Later versions can
+                  be created with <strong>Edit a copy</strong>.
+                </p>
+
+                <div className="field-row">
+                  <label className="field">
+                    <span>Milestone ID</span>
+                    <input
+                      type="text"
+                      className="input mono"
+                      value={newDecisionMilestoneId}
+                      onChange={(e) => setNewDecisionMilestoneId(e.target.value)}
+                      required
+                    />
+                  </label>
+
+                  <label className="field">
+                    <span>
+                      Amount (TAZ)
+                      {newDecisionTazPreview && newDecisionTazPreview.ok && (
+                        <> — {newDecisionTazPreview.amountZat} zat</>
+                      )}
                     </span>
-                    {isApproved && <span className="pill pill-success">Approved</span>}
-                    {isStaleRules && <span className="pill pill-warn">Stale rules</span>}
+                    <input
+                      type="text"
+                      className="input mono"
+                      placeholder="e.g. 0.01"
+                      value={newDecisionAmountTaz}
+                      onChange={(e) => setNewDecisionAmountTaz(e.target.value)}
+                      required
+                    />
+                    {newDecisionTazPreview && !newDecisionTazPreview.ok && (
+                      <span className="field-error">{newDecisionTazPreview.error}</span>
+                    )}
+                  </label>
+                </div>
+
+                <label className="field">
+                  <span>Recipient (testnet Orchard Unified Address, utest1…)</span>
+                  <input
+                    type="text"
+                    className="input mono"
+                    placeholder="utest1..."
+                    value={newDecisionRecipient}
+                    onChange={(e) => setNewDecisionRecipient(e.target.value)}
+                    required
+                  />
+                </label>
+
+                <label className="field">
+                  <span>
+                    Memo ({newDecisionMemoBytes} / {MAX_MEMO_BYTES} UTF-8 bytes including header)
+                  </span>
+                  <input
+                    type="text"
+                    className="input"
+                    placeholder="Human-readable milestone description (no personal data)"
+                    value={newDecisionMemo}
+                    onChange={(e) => setNewDecisionMemo(e.target.value)}
+                  />
+                </label>
+
+                {newDecisionMemoPii.hasWarning && newDecisionMemoPii.message && (
+                  <div
+                    className="callout callout-warn"
+                    role="status"
+                    data-testid="new-decision-pii-warning"
+                  >
+                    <strong>Personal data warning (non-blocking)</strong>
+                    <p>{newDecisionMemoPii.message}</p>
+                  </div>
+                )}
+
+                {newDecisionErrors.length > 0 && (
+                  <div className="inline-error" role="alert" data-testid="new-decision-errors">
+                    {newDecisionErrors.map((err, i) => (
+                      <div key={i}>{err}</div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="btn-row">
+                  <button
+                    type="submit"
+                    className="btn btn-primary btn-sm"
+                    data-testid="create-first-decision-submit"
+                  >
+                    Add first decision
                   </button>
-                );
-              })}
-            </div>
+                </div>
+              </form>
+            )}
+
+            {/* Version pills & per-version tallies */}
+            {decisionEntries.length > 0 && (
+              <div className="version-tabs" role="tablist" aria-label="Decision versions">
+                {decisionEntries.map((entry) => {
+                  const tally = tallyByHash.get(entry.hash);
+                  const count = tally?.counted ?? 0;
+                  const isSelected = activeEntry?.hash === entry.hash;
+                  const isApproved = verdict?.approvedHash === entry.hash;
+                  const isStaleRules = Boolean(
+                    currentRulesHash && entry.decision.rulesHash !== currentRulesHash
+                  );
+                  const label = entry.index === 0 ? 'Original' : `Modified copy #${entry.index}`;
+                  return (
+                    <button
+                      key={entry.hash}
+                      type="button"
+                      role="tab"
+                      aria-selected={isSelected}
+                      className={`version-tab ${isSelected ? 'active' : ''}`}
+                      onClick={() => {
+                        setSelectedHash(entry.hash);
+                        setEditingCopy(false);
+                      }}
+                    >
+                      <span className="version-tab-title">{label}</span>
+                      <code className="mono">{entry.hash.slice(0, 8)}</code>
+                      <span className={`tally-chip ${isApproved ? 'tally-approved' : ''}`}>
+                        {count} of {latestRules.threshold}
+                      </span>
+                      {isApproved && <span className="pill pill-success">Approved</span>}
+                      {isStaleRules && <span className="pill pill-warn">Stale rules</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
 
             {/* Edit a copy inline form (strictly gated on canEditCopy) */}
             {editingCopy && canEditCopy && (
               <form className="edit-form" onSubmit={handleSaveCopy}>
                 <div className="edit-form-head">
                   <strong>Create modified decision copy</strong>
-                  <button
-                    type="button"
-                    className="btn-tiny"
-                    onClick={() => setDraftRecipient(DEMO_TAMPERED_DECISION.recipient)}
-                  >
-                    Fill alternate testnet UA
-                  </button>
+                  {isDemoMode && (
+                    <button
+                      type="button"
+                      className="btn-tiny"
+                      onClick={() => setDraftRecipient(DEMO_TAMPERED_DECISION.recipient)}
+                    >
+                      Fill alternate testnet UA
+                    </button>
+                  )}
                 </div>
                 {originalEntry &&
                   currentRulesHash &&
@@ -1791,7 +2626,7 @@ export function App() {
 
                   <label className="field">
                     <span>
-                      Memo ({draftMemoBytes} / {MAX_MEMO_BYTES} UTF-8 bytes with ZGG1 header)
+                      Memo ({draftMemoBytes} / {MAX_MEMO_BYTES} UTF-8 bytes including header)
                     </span>
                     <input
                       type="text"
@@ -1905,6 +2740,167 @@ export function App() {
                 </table>
               </div>
             )}
+          </div>
+
+          {/* Sign with my key panel (in-memory only, never stored) */}
+          <div className="subblock">
+            <div className="subblock-head">
+              <h3>Sign with my key</h3>
+              <span className="pill pill-warn">In-memory only · cleared on reload</span>
+            </div>
+            <form
+              className="panel-form"
+              onSubmit={handleSignWithOwnKey}
+              data-testid="own-key-form"
+              autoComplete="off"
+            >
+              <div className="callout callout-warn" data-testid="own-key-vault-warning">
+                <strong>Browser is not a key vault — CLI zgg sign is preferred</strong>
+                <p>{OWN_KEY_VAULT_WARNING}</p>
+              </div>
+
+              <div className="mode-toggle" role="group" aria-label="Key input format">
+                <button
+                  type="button"
+                  className={`btn btn-sm ${ownKeyMode === 'json' ? 'btn-primary' : 'btn-secondary'}`}
+                  onClick={() => {
+                    setOwnKeyMode('json');
+                    setOwnKeyError(null);
+                  }}
+                >
+                  Key JSON (zgg keygen)
+                </button>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${ownKeyMode === 'hex' ? 'btn-primary' : 'btn-secondary'}`}
+                  onClick={() => {
+                    setOwnKeyMode('hex');
+                    setOwnKeyError(null);
+                  }}
+                >
+                  64-hex secret key + member
+                </button>
+              </div>
+
+              {ownKeyMode === 'hex' && (
+                <label className="field">
+                  <span>Committee member</span>
+                  <select
+                    className="input"
+                    data-testid="own-key-member-select"
+                    value={effectiveOwnKeyMemberId}
+                    onChange={(e) => {
+                      setOwnKeyMemberId(e.target.value);
+                      if (ownKeyError) setOwnKeyError(null);
+                    }}
+                  >
+                    {latestRules.members.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name} ({m.id}) — pk {shortHash(m.pubkey)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+
+              <label className="field">
+                <span>
+                  {ownKeyMode === 'json'
+                    ? 'Paste key JSON ({ memberId, secretKey, pubkey }) — masked'
+                    : 'Paste 64-hex ed25519 secret key — masked'}
+                </span>
+                <input
+                  type="password"
+                  name="zgg-ephemeral-secret"
+                  autoComplete="off"
+                  autoCorrect="off"
+                  autoCapitalize="off"
+                  spellCheck={false}
+                  className="input mono"
+                  data-testid="own-key-input"
+                  placeholder={
+                    ownKeyMode === 'json'
+                      ? '{"memberId":"...","secretKey":"...","pubkey":"..."}'
+                      : '64 lowercase hex characters'
+                  }
+                  value={ownKeySecretInput}
+                  onChange={(e) => {
+                    setOwnKeySecretInput(e.target.value);
+                    if (ownKeyError) setOwnKeyError(null);
+                    if (ownKeySuccess) setOwnKeySuccess(null);
+                  }}
+                />
+              </label>
+
+              {ownKeyInspection && (
+                <div
+                  className={`key-status-bar ${ownKeyInspection.ok ? 'tone-success' : 'tone-danger'}`}
+                  data-testid="own-key-inspection"
+                >
+                  {ownKeyInspection.ok ? (
+                    <span>
+                      Key loaded in memory (masked) · derived pubkey{' '}
+                      <code className="mono">{shortHash(ownKeyInspection.derivedPubkey)}</code>{' '}
+                      matches <strong>{ownKeyInspection.member.name}</strong> (
+                      <code className="mono">{ownKeyInspection.member.id}</code>).
+                    </span>
+                  ) : (
+                    <span>{ownKeyInspection.reason}</span>
+                  )}
+                </div>
+              )}
+
+              {!signGate.ok && <p className="muted">{signGate.reason}</p>}
+
+              {ownKeyError && (
+                <div className="inline-error" role="alert" data-testid="own-key-error">
+                  {ownKeyError}
+                </div>
+              )}
+
+              {ownKeySuccess && (
+                <div
+                  className="callout callout-success"
+                  role="status"
+                  data-testid="own-key-success"
+                >
+                  <strong>
+                    Signed selected decision as {ownKeySuccess.memberName} (
+                    <code className="mono">{ownKeySuccess.memberId}</code>)
+                  </strong>
+                  <p>
+                    Verified against registered public key:{' '}
+                    <code className="mono break-all">{ownKeySuccess.pubkey}</code>
+                  </p>
+                  <p className="muted">
+                    Decision <code className="mono">{shortHash(ownKeySuccess.decisionHash)}</code>
+                    {ownKeySuccess.isRecused
+                      ? ` — member is recused on ${milestoneId} (recorded, not counted).`
+                      : ' — appended to the hash-chained journal.'}
+                  </p>
+                </div>
+              )}
+
+              <div className="btn-row">
+                <button
+                  type="submit"
+                  className="btn btn-primary btn-sm"
+                  data-testid="own-key-sign-submit"
+                  disabled={!canApprove || ownKeySecretInput.trim().length === 0}
+                >
+                  Sign selected decision
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  data-testid="own-key-forget-btn"
+                  disabled={ownKeySecretInput.length === 0 && !ownKeyError && !ownKeySuccess}
+                  onClick={handleForgetOwnKey}
+                >
+                  Forget key
+                </button>
+              </div>
+            </form>
           </div>
 
           {/* Real-mode external approval panel (zgg sign) */}
@@ -2118,7 +3114,9 @@ export function App() {
                     <td colSpan={4} className="empty-cell">
                       {approvalPeriodCounts.earlierPeriodApprovals > 0
                         ? `No approvals recorded in the current rules period yet (${approvalPeriodCounts.earlierPeriodApprovals} earlier-period ${approvalPeriodCounts.earlierPeriodApprovals === 1 ? 'vote is' : 'votes are'} archived in the journal and not counted).`
-                        : 'No approvals recorded in the current rules period yet. Sign with the DEMO committee keys or add an external approval above.'}
+                        : isDemoMode
+                          ? 'No approvals recorded in the current rules period yet. Sign with the DEMO committee keys, Sign with my key, or add an external approval above.'
+                          : 'No approvals recorded in the current rules period yet. Use Sign with my key or add an external approval above.'}
                     </td>
                   </tr>
                 ) : (
@@ -2453,8 +3451,9 @@ export function App() {
               </div>
             )}
 
-            {/* VOTING / BLOCKED / APPROVED (NO OPEN REQUEST YET) */}
+            {/* RULES-PENDING / VOTING / BLOCKED / APPROVED (NO OPEN REQUEST YET) */}
             {(!state ||
+              state.status === 'rules-pending' ||
               state.status === 'voting' ||
               state.status === 'approved' ||
               state.status === 'blocked') && (
@@ -2495,11 +3494,13 @@ export function App() {
                   </>
                 ) : (
                   <p className="muted">
-                    {state?.status === 'blocked'
-                      ? verdict?.status === 'unreachable'
-                        ? 'Payout is blocked: quorum is unreachable — threshold is never lowered.'
-                        : 'Payout is blocked. Resolve conflict or journal error before opening a request.'
-                      : 'Waiting for committee quorum. Payment request opens only when one decision reaches threshold.'}
+                    {state?.status === 'rules-pending'
+                      ? 'Rules awaiting committee signatures. Voting and payment requests are paused until the committee endorses the rules.'
+                      : state?.status === 'blocked'
+                        ? verdict?.status === 'unreachable'
+                          ? 'Payout is blocked: quorum is unreachable — threshold is never lowered.'
+                          : 'Payout is blocked. Resolve conflict or journal error before opening a request.'
+                        : 'Waiting for committee quorum. Payment request opens only when one decision reaches threshold.'}
                   </p>
                 )}
 
@@ -2536,7 +3537,12 @@ export function App() {
               <textarea
                 className="textarea mono"
                 rows={3}
-                placeholder={`ZGG1;g=${latestRules.grantId};m=${milestoneId};d=...\n${DEMO_DECISION.memo}`}
+                placeholder={formatPaymentMemo(
+                  latestRules.grantId,
+                  milestoneId,
+                  '…',
+                  activeEntry?.decision.memo ?? 'Milestone payout memo'
+                )}
                 value={walletMemoInput}
                 onChange={(e) => setWalletMemoInput(e.target.value)}
               />
@@ -2595,17 +3601,17 @@ export function App() {
                   <>
                     <strong>Header matches, but memo text differs</strong>
                     <p>
-                      The ZGG1 fingerprint matches the decision, but the text body does not match.
+                      The decision fingerprint header matches, but the text body does not match.
                     </p>
                   </>
                 )}
                 {walletMemoResult.status === 'malformed' && (
                   <>
-                    <strong>Malformed memo — no valid ZGG1 header found</strong>
+                    <strong>Malformed memo — no valid payment memo header found</strong>
                     <p>
                       Expected line 1 in format{' '}
                       <code className="mono">
-                        ZGG1;g=&lt;grant&gt;;m=&lt;milestone&gt;;d=&lt;32 hex&gt;
+                        {formatPaymentMemo('<grant>', '<milestone>', '<decision-hash>', '').trimEnd()}
                       </code>
                       .
                     </p>
