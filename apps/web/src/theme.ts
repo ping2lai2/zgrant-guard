@@ -41,6 +41,7 @@ export const zggTheme = createTheme({
   primaryShade: { light: 5, dark: 5 },
   autoContrast: true,
   luminanceThreshold: 0.35,
+  cursorType: 'pointer',
   defaultRadius: 'md',
   fontFamily:
     "Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",

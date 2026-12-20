@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { appendEntry, buildRequest, decisionHash, hexToBytes, signDecision } from './core.ts';
@@ -16,6 +17,7 @@ import {
   saveStoredColorScheme,
 } from './ui-prefs.ts';
 import { formatTaz, tazToZat, zatToTaz } from './grant-flow.ts';
+import { zggTheme } from './theme.ts';
 import { App } from './App.tsx';
 
 function createMemoryStorage(): Storage {
@@ -247,5 +249,16 @@ describe('Redesign UI: hero, role tabs, Advanced area, and copy', () => {
     expect(beforeTech).not.toContain('1000000 zat');
     expect(insideTech).toContain('<dt>amountZat</dt>');
     expect(insideTech).toContain('1000000 zat');
+  });
+
+  it('sets pointer cursor on enabled interactive controls and not-allowed on disabled controls', () => {
+    expect(zggTheme.cursorType).toBe('pointer');
+    const css = readFileSync(new URL('./styles.css', import.meta.url), 'utf8');
+    expect(css).toMatch(/button:not\(:disabled\)[\s\S]*?cursor:\s*pointer;/);
+    expect(css).toContain("[role='button']");
+    expect(css).toContain("[role='tab']");
+    expect(css).toContain('label[for]');
+    expect(css).toContain('.mantine-Accordion-control:not(:disabled)');
+    expect(css).toMatch(/button:disabled[\s\S]*?cursor:\s*not-allowed;/);
   });
 });
