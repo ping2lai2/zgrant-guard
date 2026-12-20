@@ -303,20 +303,19 @@ export function RoleEntryChooser({
                   withBorder
                   radius="md"
                   p="md"
-                  style={{
-                    width: '100%',
-                    borderColor: isActive ? 'var(--mantine-color-zcash-filled)' : undefined,
-                  }}
+                  className="zgg-role-card"
+                  data-active={isActive ? 'true' : undefined}
+                  style={{ width: '100%' }}
                 >
-                  <Group align="flex-start" gap="sm" wrap="nowrap">
+                  <Group align="flex-start" gap="sm" wrap="nowrap" className="zgg-role-card-inner">
                     <ThemeIcon color={item.color} variant="light" size={40} radius="md">
                       {item.icon}
                     </ThemeIcon>
                     <Stack gap={4} style={{ flex: 1, minWidth: 0 }}>
-                      <Text fw={700} size="sm">
+                      <Text fw={600} size="sm" className="zgg-role-card-title">
                         {item.title}
                       </Text>
-                      <Text size="xs" c="dimmed">
+                      <Text size="xs" c="dimmed" className="zgg-role-card-subtitle">
                         {item.desc}
                       </Text>
                     </Stack>
