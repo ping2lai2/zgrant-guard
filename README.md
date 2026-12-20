@@ -29,7 +29,7 @@ corepack pnpm zgg verify fixtures/demo/bundle.valid.json   # exit 0
 1. Sign as **Aliya** and **Boris**. Aliya is recused on milestone `m1`, so the result is **"1 of 2 — payout stopped"**.
 2. Sign as **Dana** → **Quorum reached**.
 3. **Edit a copy** and change the recipient. The copy has **0 votes**, and the diff shows `recipient`. Go back to the original.
-4. **Open payment request**: a `zcash:` link and QR appear, and the ZIP-321 reconciliation shows all checks green. Open the link in a testnet wallet (tested target: Zingo PC 3.1.1-210, *Pay URI*, Ctrl+Shift+P): amount 0.01 TAZ and memo `ZGG1;…`.
+4. **Open payment request**: a `zcash:` link and QR appear, and the ZIP-321 reconciliation shows all checks green. Open the link in a testnet wallet (target: Zingo PC 3.1.1-210, *Pay URI*, Ctrl+Shift+P): amount 0.01 TAZ and memo `ZGG1;…`. *Status: the wallet step is a manual check (see the manual test plan); it is not covered by automated tests.*
 5. Reload the page → **"Needs reconciliation"**: enter a txid or cancel with a reason. A second request is impossible.
 6. Enter a txid (tick **demo txid** if no real payment was made) → **Close milestone**. Reload → closed.
 7. Paste the memo from the wallet into **Verify memo** → "Memo matches the approved decision".
@@ -57,7 +57,7 @@ Without `--expect-rules` the result is marked *internal consistency only*: compa
 
 ## Model
 
-- **Rules**: members, ed25519 public keys, threshold 2, recusals. `rulesHash = sha256(JCS(rules))`, fixed in the journal before voting. Changing a recusal produces new rules, and old votes no longer count.
+- **Rules**: members, ed25519 public keys, threshold 2, recusals. `rulesHash = sha256(JCS(rules))`, fixed in the journal before voting. Changing a recusal produces new rules, and old votes no longer count: only approvals recorded after the latest `rules-fixed` entry are counted, even if earlier rules are restored. Committee keys must be canonical, non-small-order ed25519 points; signatures are verified in strict (non-ZIP-215) mode.
 - **Decision**: `{grantId, milestoneId, rulesHash, network:"test", recipient, amountZat, memo}`. `decisionHash = sha256(JCS(decision))` per RFC 8785. Members sign the 32 raw hash bytes.
 - **Quorum**: a signature is checked with the key registered for that member. Duplicates count once. Recused votes are shown but not counted. Votes are grouped by decision version. Quorum for two versions → **conflict, stop**. Fewer eligible members than the threshold → **unreachable**; the threshold is never lowered. A vote for a version missing from the bundle → blocked.
 - **Journal**: append-only and hash-chained (`seq`, `prevHash`). Rules, votes and requests come **only** from the journal. Payout status is derived from it: `approved → request-open → sent (claimed) → closed`. A request is written to the journal **before** the link/QR is shown.
@@ -71,7 +71,7 @@ Full details: [ARCHITECTURE.md](ARCHITECTURE.md), decisions: [DECISIONS.md](DECI
 - Hidden relationships and collusion are not detected.
 - A committee signature is **not** a transaction signature. Guard checks the *payment request*, not the built transaction (PCZT-level checks are out of scope).
 - The journal is local: sending outside Guard, or repeating the request from another device, is not controlled.
-- Several browser tabs are guarded by compare-before-write and reload on change; truly simultaneous writes from two tabs (sub-millisecond race) are not serialized. Use one tab.
+- Several browser tabs are guarded by a compare-and-set check immediately before every write, plus reload on change. `localStorage` has no cross-tab lock, so two tabs writing in the same instant are not strictly serialized. Use one tab.
 - The 16-byte memo fingerprint only *identifies* the decision; authority is proven by the full bundle.
 - A matching memo does not prove funds arrived. "Received" requires the txid, amount and confirmations seen in the recipient's wallet.
 - Committee keys are unrelated to wallet keys. **DEMO keys in `fixtures/demo` are public test fixtures, never use them for anything real.** All data is fictional, testnet only.
@@ -84,6 +84,6 @@ Full details: [ARCHITECTURE.md](ARCHITECTURE.md), decisions: [DECISIONS.md](DECI
 ## Team and AI usage
 
 - Team: _to be filled in by the team before submission._
-- AI usage: Claude Opus coordinated the work: architecture, contract, integration and this README. Implementation was done by DeepSeek Harness (core quorum, journal, CLI) and Antigravity (payment layer, web UI). ChatGPT Codex did the research, plan critique and code reviews. All of this ran as supervised Orca workers. A human owner set the scope, ran the testnet wallet checks and made the submission.
+- AI usage: Claude Opus coordinated the work: architecture, contract, integration and this README. Implementation was done by DeepSeek Harness (core quorum, journal, CLI) and Antigravity (payment layer, web UI). ChatGPT Codex did the research, plan critique and code reviews. All of this ran as supervised Orca workers. A human owner set the scope and is responsible for the testnet wallet checks and the submission.
 
 License: MIT.
