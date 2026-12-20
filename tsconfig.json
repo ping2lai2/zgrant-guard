@@ -15,5 +15,5 @@
     "resolveJsonModule": true,
     "types": ["node"]
   },
-  "include": ["packages/*/src", "packages/*/test", "packages/zip321/vendor/mgarpy/*.d.mts", "cli", "apps/web/src", "scripts/*.ts", "vitest.config.ts"]
+  "include": ["packages/*/src", "packages/*/test", "packages/zip321/vendor/mgarpy/*.d.mts", "cli", "apps/web/src", "apps/server", "scripts/*.ts", "vitest.config.ts"]
 }
