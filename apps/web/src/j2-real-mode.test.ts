@@ -8,6 +8,7 @@ import {
   hexToBytes,
   rulesHash,
   signDecision,
+  signRules,
   validateDecision,
   verifyBundle,
   verifyJournal,
@@ -95,7 +96,20 @@ describe('J2 web real-mode signatures, rule changes and input checks', () => {
       rulesHash: rh,
       memo: 'Milestone 1 real-mode payout',
     };
-    const j0 = appendEntry([], 'rules-fixed', { rules: realRules }, '2026-12-20T13:00:00.000Z');
+    let j0 = appendEntry([], 'rules-fixed', { rules: realRules }, '2026-12-20T13:00:00.000Z');
+    // Contract v2 (K1): endorse real rules by threshold (2 of 3) before voting.
+    j0 = appendEntry(
+      j0,
+      'rules-signature',
+      signRules(rh, 'alice', k1.secretKey),
+      '2026-12-20T13:00:00.100Z'
+    );
+    j0 = appendEntry(
+      j0,
+      'rules-signature',
+      signRules(rh, 'bob', k2.secretKey),
+      '2026-12-20T13:00:00.200Z'
+    );
     const initial: StoredData = {
       journal: j0,
       decisions: [realDecision],
@@ -361,7 +375,19 @@ describe('J2 web real-mode signatures, rule changes and input checks', () => {
     const baseRules: Rules = { ...DEMO_RULES, recusals: [] };
     const baseRh = rulesHash(baseRules);
     const baseDecision: Decision = { ...DEMO_DECISION, rulesHash: baseRh };
-    const j0 = appendEntry([], 'rules-fixed', { rules: baseRules }, '2026-12-20T13:20:00.000Z');
+    let j0 = appendEntry([], 'rules-fixed', { rules: baseRules }, '2026-12-20T13:20:00.000Z');
+    j0 = appendEntry(
+      j0,
+      'rules-signature',
+      signRules(baseRh, 'boris', hexToBytes(DEMO_KEYS.boris!.secretKey)),
+      '2026-12-20T13:20:00.100Z'
+    );
+    j0 = appendEntry(
+      j0,
+      'rules-signature',
+      signRules(baseRh, 'dana', hexToBytes(DEMO_KEYS.dana!.secretKey)),
+      '2026-12-20T13:20:00.200Z'
+    );
     const a1 = signDecision(
       decisionHash(baseDecision),
       'boris',
@@ -392,6 +418,8 @@ describe('J2 web real-mode signatures, rule changes and input checks', () => {
     expect(recRes.rules.recusals).toEqual([{ milestoneId: 'm1', memberId: 'aliya' }]);
     expect(recRes.rulesHash).not.toBe(baseRh);
     expect(recRes.nextData.journal[recRes.nextData.journal.length - 1]?.type).toBe('rules-fixed');
+    // Contract v2 (K1): new rules start at rules-pending until re-endorsed.
+    expect(recRes.verify.state?.status).toBe('rules-pending');
 
     // Old votes stop counting in the new period.
     const periodCounts = countApprovalsByRulesPeriod(recRes.nextData.journal);
@@ -400,10 +428,27 @@ describe('J2 web real-mode signatures, rule changes and input checks', () => {
     expect(recRes.verify.state?.verdict.perVote).toEqual([]);
     expect(recRes.verify.state?.verdict.tallies[0]?.counted).toBe(0);
 
+    // Re-endorse the new rules (threshold 2) to re-enter voting.
+    let jEndorsed = appendEntry(
+      recRes.nextData.journal,
+      'rules-signature',
+      signRules(recRes.rulesHash, 'boris', hexToBytes(DEMO_KEYS.boris!.secretKey)),
+      '2026-12-20T13:20:02.100Z'
+    );
+    jEndorsed = appendEntry(
+      jEndorsed,
+      'rules-signature',
+      signRules(recRes.rulesHash, 'dana', hexToBytes(DEMO_KEYS.dana!.secretKey)),
+      '2026-12-20T13:20:02.200Z'
+    );
+    const vEndorsed = verifyJournal(jEndorsed, recRes.nextData.decisions);
+    expect(vEndorsed.ok).toBe(true);
+    expect(vEndorsed.state?.status).toBe('voting');
+
     // Old decision is now stale; signing is disabled and message points to Edit a copy.
     const signGate = canSignSelectedDecision({
-      journalOk: recRes.verify.ok,
-      allowed: recRes.verify.state?.allowed,
+      journalOk: vEndorsed.ok,
+      allowed: vEndorsed.state?.allowed,
       decision: baseDecision,
       currentRulesHash: recRes.rulesHash,
     });
@@ -422,7 +467,7 @@ describe('J2 web real-mode signatures, rule changes and input checks', () => {
     expect(
       canSignSelectedDecision({
         journalOk: true,
-        allowed: recRes.verify.state?.allowed,
+        allowed: vEndorsed.state?.allowed,
         decision: freshCopy,
         currentRulesHash: recRes.rulesHash,
       }).ok
@@ -435,7 +480,7 @@ describe('J2 web real-mode signatures, rule changes and input checks', () => {
     // After request-opened (even if cancelled) and when closed, recusal is disallowed.
     const dFreshHash = decisionHash(freshCopy);
     const j2 = appendEntry(
-      recRes.nextData.journal,
+      jEndorsed,
       'approval',
       signDecision(dFreshHash, 'boris', hexToBytes(DEMO_KEYS.boris!.secretKey)),
       '2026-12-20T13:20:03.000Z'

@@ -302,6 +302,8 @@ describe('R4 web review fixes', () => {
     });
 
     // Rules change appended -> current period has 0 approvals, earlier period has 2 archived votes.
+    // Note: createInitialDemoData() has seq 0 (rules-fixed) + seq 1..3 (3 DEMO rules-signatures),
+    // followed by 2 approvals at seq 4..5, so the new rules-fixed lands at seq 6.
     const updatedRules: Rules = { ...DEMO_RULES, recusals: [] };
     const jNewRules = appendEntry(
       v2.journal,
@@ -310,7 +312,7 @@ describe('R4 web review fixes', () => {
       '2026-12-20T12:20:03.000Z'
     );
     expect(countApprovalsByRulesPeriod(jNewRules)).toEqual({
-      latestRulesSeq: 3,
+      latestRulesSeq: 6,
       currentPeriodApprovals: 0,
       earlierPeriodApprovals: 2,
       totalApprovals: 2,
@@ -332,7 +334,7 @@ describe('R4 web review fixes', () => {
       '2026-12-20T12:20:04.000Z'
     );
     expect(countApprovalsByRulesPeriod(afterNewVote.journal)).toEqual({
-      latestRulesSeq: 3,
+      latestRulesSeq: 6,
       currentPeriodApprovals: 1,
       earlierPeriodApprovals: 2,
       totalApprovals: 3,

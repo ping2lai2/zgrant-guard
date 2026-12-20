@@ -551,6 +551,18 @@ code,
   border-color: var(--warn-border);
 }
 
+.member-card.member-endorsed {
+  background: #f5fdf8;
+  border-color: var(--success-border);
+}
+
+.rules-endorsement-panel {
+  border: 1px solid var(--warn-border);
+  border-radius: var(--radius-sm);
+  padding: 12px;
+  background: #fffdf7;
+}
+
 .member-info {
   display: flex;
   flex-direction: column;
@@ -1006,7 +1018,7 @@ code,
   gap: 4px;
 }
 
-.memo-zgg1-header {
+.memo-zgg-header {
   display: inline-block;
   background: #dbeafe;
   color: #1e3a8a;

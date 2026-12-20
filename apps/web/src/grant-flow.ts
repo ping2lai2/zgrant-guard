@@ -10,12 +10,15 @@ import {
   hexToBytes,
   isHex,
   parseStrictJson,
+  paymentMemo,
   rulesHash,
   signDecision,
+  signRules,
   validateDecision,
   validateRules,
   verifyApproval,
   verifyJournal,
+  verifyRulesSignature,
 } from './core.ts';
 import type {
   Approval,
@@ -26,11 +29,16 @@ import type {
   PayoutAction,
   PayoutStatus,
   Rules,
+  RulesSignature,
 } from './core.ts';
 import { DEMO_KEYS } from './demo-fixtures.ts';
-import { canSignSelectedDecision, computeJournalHead } from './storage.ts';
+import {
+  canEndorseCurrentRules,
+  canSignSelectedDecision,
+  computeJournalHead,
+} from './storage.ts';
 import type { StoredData } from './storage.ts';
-import { getCurrentPeriodApprovals } from './real-mode.ts';
+import { getCurrentPeriodApprovals, getCurrentPeriodEndorsements } from './real-mode.ts';
 
 export const MIN_GRANT_MEMBERS = 1;
 export const MAX_GRANT_MEMBERS = 7;
@@ -38,7 +46,7 @@ export const ZAT_PER_TAZ = 100_000_000n;
 
 export const DEMO_MODE_BANNER_TEXT = 'DEMO mode — public test keys, testnet only';
 export const OWN_KEY_VAULT_WARNING =
-  'A browser is not a key vault. Signing offline with the CLI (`zgg sign`) and pasting the Approval JSON is preferred. Any key entered here stays only in React memory and is never written to storage or the URL.';
+  'A browser is not a key vault. Signing offline with the CLI (`zgg sign` / `zgg sign-rules`) and pasting the signature JSON is preferred. Any key entered here stays only in React memory and is never written to storage or the URL.';
 
 const UTF8_ENCODER = new TextEncoder();
 const TAZ_AMOUNT_RE = /^(?:0|[1-9]\d*)(?:\.\d+)?$/;
@@ -166,6 +174,20 @@ export type ApplyOwnKeyApprovalResult =
       reason: string;
     };
 
+export type ApplyOwnKeyRulesEndorsementResult =
+  | {
+      ok: true;
+      nextData: StoredData;
+      verify: JournalVerifyResult;
+      signature: RulesSignature;
+      member: Member;
+    }
+  | {
+      ok: false;
+      code: OwnKeyErrorCode;
+      reason: string;
+    };
+
 function shortHex(hex: string): string {
   if (hex.length <= 18) return hex;
   return `${hex.slice(0, 10)}…${hex.slice(-8)}`;
@@ -236,6 +258,31 @@ export function estimatePaymentMemoBytes(
   const placeholderFingerprint = fingerprintOf(PLACEHOLDER_DECISION_HASH);
   const sample = formatPaymentMemo(grantId, milestoneId, placeholderFingerprint, memoText);
   return UTF8_ENCODER.encode(sample).length;
+}
+
+/**
+ * Build the ZGG2 wallet memo placeholder from core (paymentMemo / formatPaymentMemo)
+ * with the full 64-hex hash fingerprint (never hard-coded ZGG1 strings).
+ */
+export function buildMemoPlaceholder(params: {
+  targetDecision?: Decision;
+  grantId: string;
+  milestoneId: string;
+  fallbackText?: string;
+}): string {
+  if (params.targetDecision) {
+    try {
+      return paymentMemo(params.targetDecision);
+    } catch {
+      // fall back to formatPaymentMemo with placeholder full hash
+    }
+  }
+  return formatPaymentMemo(
+    params.grantId,
+    params.milestoneId,
+    fingerprintOf(PLACEHOLDER_DECISION_HASH),
+    params.fallbackText ?? 'Milestone payout memo'
+  );
 }
 
 /**
@@ -729,6 +776,97 @@ export function applyOwnKeyApproval(params: {
       ok: false,
       code: 'journal-error',
       reason: `Failed to sign with key: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  } finally {
+    parsed.secretKeyBytes.fill(0);
+  }
+}
+
+/**
+ * Endorse the current rules using an in-memory key (core signRules + verifyRulesSignature +
+ * verifyJournal), never touching storage or echoing secret bytes.
+ */
+export function applyOwnKeyRulesEndorsement(params: {
+  rawInput: string;
+  selectedMemberId?: string;
+  journalOk: boolean;
+  allowed?: readonly PayoutAction[];
+  currentRules: Rules;
+  currentRulesHash: Hex;
+  data: StoredData;
+  at: string;
+}): ApplyOwnKeyRulesEndorsementResult {
+  const endorseGate = canEndorseCurrentRules({
+    journalOk: params.journalOk,
+    allowed: params.allowed,
+    currentRulesHash: params.currentRulesHash,
+  });
+  if (!endorseGate.ok) {
+    return { ok: false, code: 'not-allowed', reason: endorseGate.reason };
+  }
+
+  const parsed = parseOwnKeyInput({
+    rawInput: params.rawInput,
+    selectedMemberId: params.selectedMemberId,
+  });
+  if (!parsed.ok) return parsed;
+
+  try {
+    const matched = verifyOwnKeyMatchesMember({
+      memberId: parsed.memberId,
+      derivedPubkey: parsed.derivedPubkey,
+      currentRules: params.currentRules,
+    });
+    if (!matched.ok) return matched;
+
+    const currentEndorsements = getCurrentPeriodEndorsements(
+      params.data.journal,
+      params.currentRules
+    );
+    if (currentEndorsements.endorsedMemberIds.includes(matched.member.id)) {
+      return {
+        ok: false,
+        code: 'duplicate',
+        reason: `Duplicate rules endorsement refused: "${matched.member.id}" has already endorsed rules ${shortHex(params.currentRulesHash)} in the current period.`,
+      };
+    }
+
+    const signature = signRules(params.currentRulesHash, matched.member.id, parsed.secretKeyBytes);
+    if (!verifyRulesSignature(signature, params.currentRules)) {
+      return {
+        ok: false,
+        code: 'invalid-signature',
+        reason: `Refused to endorse rules: generated signature did not verify against registered public key for "${matched.member.id}".`,
+      };
+    }
+
+    const nextJournal = appendEntry(params.data.journal, 'rules-signature', signature, params.at);
+    const verify = verifyJournal(nextJournal, params.data.decisions);
+    if (!verify.ok || verify.errors.length > 0) {
+      return {
+        ok: false,
+        code: 'journal-error',
+        reason: `Rules endorsement rejected by journal verification: ${verify.errors.join('; ')}`,
+      };
+    }
+
+    const head = computeJournalHead(nextJournal);
+    return {
+      ok: true,
+      nextData: {
+        journal: nextJournal,
+        decisions: params.data.decisions,
+        head,
+      },
+      verify,
+      signature,
+      member: matched.member,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      code: 'journal-error',
+      reason: `Failed to endorse rules with key: ${err instanceof Error ? err.message : String(err)}`,
     };
   } finally {
     parsed.secretKeyBytes.fill(0);
