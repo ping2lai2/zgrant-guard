@@ -308,6 +308,45 @@ describe('verifyJournal — status, invariants and semantics', () => {
     expect(res.errors.join('\n')).toContain('first entry must be rules-fixed');
   });
 
+  it('R4-1: earlier-period approvals for a decision missing from the bundle still block', () => {
+    const second: Decision = { ...decision, amountZat: '1000001' };
+    let journal = startJournal();
+    journal = appendEntry(journal, 'approval', approve('boris', decision), AT);
+    journal = appendEntry(journal, 'approval', approve('dana', decision), AT);
+    journal = appendEntry(journal, 'approval', approve('boris', second), AT);
+    journal = appendEntry(journal, 'approval', approve('dana', second), AT);
+    // New rules period: earlier votes (including the ones for second) do not count for quorum.
+    journal = appendEntry(journal, 'rules-fixed', { rules }, AT);
+    journal = appendEntry(journal, 'approval', approve('boris', decision), AT);
+    journal = appendEntry(journal, 'approval', approve('dana', decision), AT);
+
+    const noRequest = verifyJournal(journal, [decision]);
+    expect(noRequest.ok).toBe(true);
+    expect(noRequest.errors.join('\n')).toContain('unknown decisionHash');
+    expect(noRequest.state?.verdict.status).toBe('approved');
+    expect(noRequest.state?.status).toBe('blocked');
+    expect(noRequest.state?.allowed).toEqual([]);
+
+    const withRequest = appendEntry(
+      journal,
+      'request-opened',
+      { decisionHash: decisionHash(decision), uri: decisionUri() },
+      AT
+    );
+    const requestRes = verifyJournal(withRequest, [decision]);
+    expect(requestRes.ok).toBe(true);
+    expect(requestRes.errors.join('\n')).toContain('unknown decisionHash');
+    expect(requestRes.state?.verdict.status).toBe('approved');
+    expect(requestRes.state?.status).toBe('blocked');
+    expect(requestRes.state?.allowed).toEqual([]);
+
+    // Supplying both decision versions resolves the earlier-period approval references.
+    const complete = verifyJournal(journal, [decision, second]);
+    expect(complete.ok).toBe(true);
+    expect(complete.errors).toEqual([]);
+    expect(complete.state?.status).toBe('approved');
+  });
+
   it('cancelled then re-open re-checks quorum and uri', () => {
     let journal = requestedJournal();
     journal = appendEntry(journal, 'cancelled', { reason: 're-issue' }, AT);

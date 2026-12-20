@@ -217,6 +217,23 @@ describe('zgg CLI — verify', () => {
     expect(freshRes.stdout).toContain('approval-only');
   });
 
+  it('R4-1: earlier-period approval for an omitted decision version exits 1', () => {
+    const second: Decision = { ...decision, amountZat: '1000001' };
+    let journal = appendEntry([], 'rules-fixed', { rules }, AT);
+    journal = appendEntry(journal, 'approval', approval('boris'), AT);
+    journal = appendEntry(journal, 'approval', approval('dana'), AT);
+    journal = appendEntry(journal, 'approval', approval('boris', second), AT);
+    journal = appendEntry(journal, 'approval', approval('dana', second), AT);
+    journal = appendEntry(journal, 'rules-fixed', { rules }, AT);
+    journal = appendEntry(journal, 'approval', approval('boris'), AT);
+    journal = appendEntry(journal, 'approval', approval('dana'), AT);
+    const path = tempFile('r4-1.bundle.json', JSON.stringify(exportBundle(journal, [decision])));
+    const res = runCli(['verify', path]);
+    expect(res.status).toBe(1);
+    expect(res.stdout).toContain('failed');
+    expect(res.stdout).toContain('unknown decisionHash');
+  });
+
   it('prints only corruption reasons for code 2 without derived state or rulesHash claims', () => {
     const brokenPath = fileURLToPath(
       new URL('../fixtures/demo/bundle.broken.json', import.meta.url)
