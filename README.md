@@ -102,7 +102,12 @@ Everything a reviewer needs is in this README. The team's internal hackathon wor
 
 ## Team and AI usage
 
-- Team: _to be filled in by the team before submission._
-- AI usage: Claude Opus coordinated the work: architecture, contract, integration and this README. Implementation was done by DeepSeek Harness (core quorum, journal, CLI) and Antigravity (payment layer, web UI). ChatGPT Codex did the research, plan critique and code reviews. All of this ran as supervised Orca workers. A human owner set the scope and is responsible for the testnet wallet checks and the submission.
+- Team: solo entry.
+
+  | Member | Role |
+  | --- | --- |
+  | Evgeny ([Telegram @ping2lai2](https://t.me/ping2lai2), GitHub `ping2lai2`) | Owner: scope and product decisions, AI team coordination, testnet wallet checks, demo video, submission |
+
+- AI usage: Claude Opus coordinated the work: architecture, contract, integration and this README. Implementation was done by DeepSeek Harness (core quorum, journal, CLI) and Antigravity (payment layer, web UI). ChatGPT Codex did the research, plan critique and code reviews. All of this ran as supervised Orca workers. The human owner (Evgeny) set the scope and is responsible for the testnet wallet checks and the submission.
 
 License: MIT.
